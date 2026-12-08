@@ -1,8 +1,8 @@
 // Table columns for both views (Arrays, Volumes), CSV export, column order and visibility.
-import { $, SEV_RANK, STATUS_LABEL, TIB, el, forecastInfo, hwSev, iopsText, latText, ms, pctText, qdText, rate, rowSev, size, sparkline, tib, trendInfo } from './format.js';
+import { $, SEV_RANK, STATUS_LABEL, TIB, el, forecastInfo, hwSev, iopsText, latText, pctText, qdText, rate, rowSev, size, tib, trendInfo } from './format.js';
 import { state } from './state.js';
 import { visibleRows } from './filters.js';
-import { init, render } from './main.js';
+import { render } from './main.js';
 
 // sort: value to order by. text: what a regex filter on that column is tested against (what you see, plus
 // the status/severity words so "critical" or "unreach" work on Status and Free %).

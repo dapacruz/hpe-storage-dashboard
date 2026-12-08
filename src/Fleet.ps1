@@ -170,6 +170,8 @@ function Get-FleetSummary {
     $fleet
 }
 
+# Latest snapshot merged onto the current inventory: arrays never collected yet show as Checking, and
+# cached rows for arrays no longer in scope are dropped.
 function Get-StatusPayload {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]

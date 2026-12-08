@@ -246,6 +246,3 @@ function Invoke-CollectionSchedule {
         Start-ArrayCollection
     }
 }
-
-# Latest snapshot merged onto the current inventory: arrays never collected yet show as Checking, and
-# cached rows for arrays no longer in scope are dropped.

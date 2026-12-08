@@ -1,10 +1,14 @@
 // Performance panel: heatmap and line charts.
-import { $, days, el, iopsText, latText, rate, svgEl } from './format.js';
+// One row per array, one cell per time slot (15 min over 24 h, 1 h over 7 d). "vs normal" colors each cell by
+// how far it is above that array's own normal (median of its last 7 days), so a spike stands out even on a
+// quiet array; values under a floor (1 ms, 200 IOPS, 20 MiB/s) never count as spikes, so a jump from 0.2 to
+// 0.6 ms on an idle array stays calm. "absolute" uses one scale for every array.
+import { $, el, iopsText, latText, rate, svgEl } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes } from './filters.js';
 import { spikesFor } from './tiles.js';
 import { toggleDetail } from './detail.js';
-import { load, scrollBehavior, setOn, showError } from './main.js';
+import { scrollBehavior, setOn, showError } from './main.js';
 
 // Remembers the Performance panel's settings (open, view, metric, range, ...) in this browser.
 export function savePerfPrefs() {
@@ -380,5 +384,3 @@ export function renderPerfLines() {
   const hot = rows.filter(a => (a.flags || []).slice(-Math.max(1, Math.round(3600 / d.slotSeconds))).some(Boolean)).map(a => a.name);
   $('pmapSummary').textContent = hot.length ? `Spike in the last hour (${m.label}): ${hot.join(', ')}` : `No ${m.label} spikes in the last hour`;
 }
-
-// ----- Row detail panel -----

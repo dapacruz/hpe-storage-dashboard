@@ -1,11 +1,13 @@
 // Logs panel (fleet-wide array log entries).
-import { $, days, el, escapeRe, eventWhen, ms, time } from './format.js';
+// Every array's kept log entries in one place. "By issue" groups entries by their message and shows which
+// arrays report it (with count, first and last seen per array); "All entries" lists them newest first.
+// Clicking an array name opens its detail panel with its log card filtered to that issue.
+import { $, el, escapeRe, eventWhen } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes } from './filters.js';
 import { renderRows } from './table.js';
-import { calm } from './perf.js';
 import { toggleDetail } from './detail.js';
-import { load, scrollBehavior, setOn, showError } from './main.js';
+import { scrollBehavior, setOn, showError } from './main.js';
 
 export const SEV_ORDER = { critical: 0, warning: 1, notice: 2, info: 3 };
 
@@ -181,9 +183,3 @@ export function renderLogsList() {
   if (a.arrays.some(x => x.truncated)) notes.push('some arrays hit the entry limit, so their oldest entries may be missing');
   $('alogsInfo').textContent = notes.join(' · ');
 }
-
-// ----- Performance heatmap -----
-// One row per array, one cell per time slot (15 min over 24 h, 1 h over 7 d). "vs normal" colors each cell by
-// how far it is above that array's own normal (median of its last 7 days), so a spike stands out even on a
-// quiet array; values under a floor (1 ms, 200 IOPS, 20 MiB/s) never count as spikes, so a jump from 0.2 to
-// 0.6 ms on an idle array stays calm. "absolute" uses one scale for every array.

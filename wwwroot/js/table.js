@@ -6,7 +6,7 @@ import { COL, COLUMNS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHidden
 import { closeFilterPopover, compileFilter, setColumnFilter, visibleRows } from './filters.js';
 import { SPIKE_LABEL, arrayFilterText, renderMeta, renderVolumePerf, spikeTip, spikesFor } from './tiles.js';
 import { detailRow, toggleDetail } from './detail.js';
-import { load, render, scrollBehavior, setOn } from './main.js';
+import { render, scrollBehavior, setOn } from './main.js';
 
 export function statusPill(r) {
   const p = el('span', 'pill ' + (PILL_CLASS[r.Status] || 'error'), STATUS_LABEL[r.Status] || r.Status);
@@ -603,5 +603,3 @@ export function rowSparkCell(r, key) {
     `\nScale: 0 to at least 2× normal, so small wobbles stay small.`;
   return td;
 }
-
-// ----- Tiles and status line -----

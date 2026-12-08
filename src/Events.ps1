@@ -3,7 +3,7 @@
 # and shares its $script: state, so files load in the order listed there.
 
 # ----- Event timeline ---------------------------------------------------------------------------------------
-# Events are { t = unix seconds; array; kind = status|capacity|alarm; level = crit|warn|ok|info; text }.
+# Events are { t = unix seconds; array; kind = status|capacity|hardware|alarm|performance|test; level = crit|warn|ok|info|test; text }.
 
 $events      = [System.Collections.Generic.List[object]]::new()
 $eventsDirty = $false

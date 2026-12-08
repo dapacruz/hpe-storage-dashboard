@@ -17,9 +17,9 @@ $volumeLatest  = [System.Collections.Generic.Dictionary[string, object]]::new([S
 $volumeHist    = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $volumeVersion = 0
 $volumeJson    = @{ Version = -1; Body = $null }
-$volumeError   = $null
+$volumeError   = $null   # why the last update gave no volumes, shown in the Volumes view
 $VolumeFields  = 'Name', 'Pool', 'Folder', 'Policy', 'Online', 'SizeBytes', 'UsedBytes', 'WrittenBytes', 'SnapBytes', 'Snaps', 'Connections',
-                 'ReadIops', 'WriteIops', 'ReadThroughput', 'WriteThroughput', 'ReadLatency', 'WriteLatency'    # why the last update gave no volumes, shown in the Volumes view
+                 'ReadIops', 'WriteIops', 'ReadThroughput', 'WriteThroughput', 'ReadLatency', 'WriteLatency'
 $nanRing       = [double[]]::new($VolumeSlots)
 for ($i = 0; $i -lt $VolumeSlots; $i++) { $nanRing[$i] = [double]::NaN }
 

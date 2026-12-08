@@ -1,5 +1,4 @@
 // The page state: one object every module reads and updates.
-import { days } from './format.js';
 
 export const state = {
   rows: [], fleet: null, spikes: [], sparks: null, spikeFactor: 3, collecting: false, generatedAt: null, refreshMinutes: 0, lastPayload: null, forecastMinHours: 24,
@@ -24,8 +23,8 @@ export const state = {
   alogs: { summary: null, open: false, days: 7, view: 'issues', text: '', entries: [], arrays: [], loadedKey: null, expanded: new Set() },
   // Performance heatmap panel: metric, range, coloring, row order, fetched data.
   perf: { open: false, view: 'heatmap', metric: 'latency', hours: 24, mode: 'normal', sort: 'name', highlight: [], log: false, split: false, text: '', data: null, loadedKey: null, version: 0 },
-  detail: { name: null, pending: null, cache: {}, series: {}, hours: 24 },
-  vdetail: null, vdetailHours: 24, vpending: null,                       // the expanded volume in the Volumes view (array|name)   // expanded row, fetched /api/detail and /api/perfseries data
+  detail: { name: null, pending: null, cache: {}, series: {}, hours: 24 },   // expanded row, fetched /api/detail and /api/perfseries data
+  vdetail: null, vdetailHours: 24, vpending: null,                       // the expanded volume in the Volumes view (array|name)
   detailMinutes: 30,
   logsVersion: '',
   logView: { days: 1, text: '', focus: null, name: null }   // array-log card: range, text filter, focused issue

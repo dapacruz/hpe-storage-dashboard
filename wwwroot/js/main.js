@@ -1,8 +1,8 @@
 // Entry point: render, polling, event wiring and start-up.
-import { $, addQd, days } from './format.js';
+import { $, addQd } from './format.js';
 import { state } from './state.js';
 import { applyColumnVisibility, defaultOrder, exportCsv, loadColumnOrder, loadHiddenColumns, lsKey, renderColumnMenu, setColumnOrder, toggleColumnMenu } from './columns.js';
-import { closeFilterPopover, compileFilter, matches, openAtPress, renderHead, renderScopebar, setColumnFilter, setGlobalFilter, wirePopovers, withClearButton } from './filters.js';
+import { closeFilterPopover, compileFilter, openAtPress, renderHead, renderScopebar, setColumnFilter, setGlobalFilter, wirePopovers, withClearButton } from './filters.js';
 import { VOL_PAGE, fitColumns, loadVolumes, renderRows, setTableView, updateFitNote } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles, renderVolumePerf, updateIcon } from './tiles.js';
 import { renderAlarmsHead, renderAlarmsList } from './alarms.js';

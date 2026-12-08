@@ -1,8 +1,10 @@
 // Events panel.
-import { $, arrows, days, el, escapeRe, eventWhen } from './format.js';
+// The status payload carries only a summary (count, latest, version). The list is fetched from /api/events
+// when the panel is open and the version or the chosen range has changed.
+import { $, arrows, el, escapeRe, eventWhen } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes, setColumnFilter } from './filters.js';
-import { load, scrollBehavior, setOn, showError } from './main.js';
+import { scrollBehavior, setOn, showError } from './main.js';
 
 export function renderEventsHead() {
   const sum = state.events.summary;
@@ -65,8 +67,3 @@ export async function loadEvents(force) {
   }
   renderEventsList();
 }
-
-// ----- Fleet array-log panel -----
-// Every array's kept log entries in one place. "By issue" groups entries by their message and shows which
-// arrays report it (with count, first and last seen per array); "All entries" lists them newest first.
-// Clicking an array name opens its detail panel with its log card filtered to that issue.

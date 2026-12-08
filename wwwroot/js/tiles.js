@@ -1,5 +1,5 @@
 // Status tiles, fleet capacity and performance tiles, the header line and the tab icon.
-import { $, FAILED, REACHABLE, addReason, countedAlarms, days, el, escapeRe, freeReason, hwSev, iopsText, latReason, latText, ms, onDate, qdText, rate, rowSev, signed, size, stamp, svgEl } from './format.js';
+import { $, FAILED, REACHABLE, addReason, countedAlarms, days, el, escapeRe, freeReason, hwSev, iopsText, latReason, latText, onDate, qdText, rate, rowSev, signed, size, stamp, svgEl } from './format.js';
 import { state } from './state.js';
 import { TILE_FILTERS, renderHead, setColumnFilter, setTileFilter, syncClearButtons, visibleRows } from './filters.js';
 import { VOL_PAGE, renderRows, setTableView } from './table.js';
@@ -410,7 +410,6 @@ export function renderFleet() {
 
 export function renderMeta() {
   const vols = state.tview === 'volumes';
-  const n = vols ? state.vol.rows.length : state.rows.length;
   const shown = visibleRows().length;
   const tileOn = !vols && state.tileFilter;
   const filterCount = Object.keys(state.colFilters).length + (state.search ? 1 : 0) + (tileOn ? 1 : 0);
@@ -443,7 +442,7 @@ export function renderMeta() {
 }
 
 // ----- Tab icon -----
-// An embedded SVG (a stack of three drives) with a status dot reflecting the worst state in the fleet:
+// An embedded SVG (InfoSight's icon) with a status dot reflecting the worst state in the fleet:
 // red = an array is down or critical, amber = warning or stale data, grey = still checking, green = all good.
 
 export const ICON_DOT = { ok: '#16a34a', warn: '#f59e0b', crit: '#ef4444', checking: '#98a2b3' };
@@ -469,7 +468,3 @@ export function updateIcon() {
   iconState = level;
   $('favicon').href = 'data:image/svg+xml,' + encodeURIComponent(iconSvg(ICON_DOT[level]));
 }
-
-// ----- Events panel -----
-// The status payload carries only a summary (count, latest, version). The list is fetched from /api/events
-// when the panel is open and the version or the chosen range has changed.

@@ -1,10 +1,10 @@
 // An array's expanded details: performance history, hardware, logs and capacity cards.
-import { $, arrows, days, el, eventWhen, forecastInfo, iopsText, latText, ms, pctText, qdOf, qdText, rate, size, stamp, svgEl, time } from './format.js';
+import { arrows, el, eventWhen, forecastInfo, iopsText, latText, pctText, qdOf, qdText, rate, size, stamp, svgEl } from './format.js';
 import { state } from './state.js';
 import { COLUMNS } from './columns.js';
 import { compileFilter, passes, withClearButton } from './filters.js';
 import { closeDetails, renderRows, rowAnim, showVolumesFor } from './table.js';
-import { load, setOn } from './main.js';
+import { setOn } from './main.js';
 
 let opening = 0;
 export async function toggleDetail(name) {
