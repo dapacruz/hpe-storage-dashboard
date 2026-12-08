@@ -1,0 +1,4 @@
+{
+  // VS Code suggests these when the folder is opened. The PowerShell extension is Microsoft's.
+  "recommendations": ["ms-vscode.powershell"]
+}

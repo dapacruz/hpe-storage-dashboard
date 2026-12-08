@@ -1,0 +1,13 @@
+cache.json
+history.json
+logs.json
+perf.json
+volperf.json
+events.json
+logs/
+cred.xml
+volhist.bin
+volhist.bin.tmp
+
+# macOS
+.DS_Store

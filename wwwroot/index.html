@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HPE Storage Dashboard</title>
+<link rel="icon" id="favicon" type="image/svg+xml" href="data:,">
+<script>
+  // Apply the saved theme before the page is drawn, so it doesn't flash the default colors first.
+  try { const t = localStorage.getItem('hpeDashTheme'); if (t) document.documentElement.dataset.theme = t; } catch { /* storage unavailable */ }
+</script>
+<link rel="stylesheet" href="css/dashboard.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 class="brand"><span class="hpe-logo" role="img" aria-label="HPE"></span><span class="brand-name"><b>Storage</b> Dashboard</span></h1>
+      <div class="sub" id="sub">Loading inventory…</div>
+    </div>
+    <div class="controls">
+      <search aria-label="Global array filter">
+      <input type="search" id="globalFilter" placeholder="Filter arrays everywhere (regex, ! = not)…" spellcheck="false" autocomplete="off"
+             aria-label="Global array filter: limits the table, Alarms, Events, Logs and Performance to matching arrays"
+             title="Limits the table, Alarms, Events, Logs and Performance to arrays whose name, group, model or PowerShell ArrayType matches. The tiles and fleet totals stay fleet-wide.">
+      </search>
+      <select id="theme" aria-label="Color theme" title="Color theme (saved in this browser)">
+        <option value="">Default</option>
+        <option value="vs-2026-mid">2026 Dark Mid</option>
+        <option value="vs-antigravity">Antigravity Dark</option>
+        <option value="vs-blackboard">Blackboard</option>
+        <option value="vs-blackboard-goth">Blackboard Bubblegum Goth</option>
+        <option value="vs-blackboard-corp">Blackboard Corporate</option>
+        <option value="vs-cat-frappe">Catppuccin Frappé</option>
+        <option value="vs-cat-latte">Catppuccin Latte</option>
+        <option value="vs-cat-macchiato">Catppuccin Macchiato</option>
+        <option value="vs-cat-mocha">Catppuccin Mocha</option>
+        <option value="vs-gruvbox">Gruvbox Material</option>
+        <option value="vs-islands">Islands Dark</option>
+        <option value="vs-kasane-teto">Kasane Teto</option>
+        <option value="vs-liquid-glass">Liquid Glass</option>
+        <option value="vs-neon-chalk">Neon Chalk</option>
+        <option value="vs-rose-pine">Rosé Pine</option>
+        <option value="vs-rose-pine-dawn">Rosé Pine Dawn</option>
+        <option value="vs-rose-pine-moon">Rosé Pine Moon</option>
+        <option value="vs-tapetum">Tapetum Anodise</option>
+        <option value="tokyo-night">Tokyo Night</option>
+        <option value="tokyo-day">Tokyo Night Day</option>
+        <option value="tokyo-storm">Tokyo Night Storm</option>
+      </select>
+      <button id="refresh" type="button" title="Collect fresh data from every array now, including the detail-panel data. (Reloading the browser page only re-reads what the server already has.)"><span class="spin"></span><span>Collect Now</span></button>
+    </div>
+  </header>
+  <main>
+  <div class="banner" id="banner" role="alert"></div>
+  <div class="scopebar" id="scopebar" hidden></div>
+  <section class="tiles" id="tiles"></section>
+  <div class="fleet-title" id="fleetTitle" hidden>Fleet capacity</div>
+  <section class="fleet" id="fleet" aria-label="Fleet capacity totals"></section>
+  <div class="fleet-title" id="fleetPerfTitle" hidden>Fleet performance · last 5 minutes</div>
+  <section class="fleet" id="fleetPerf" aria-label="Fleet performance, last 5 minutes"></section>
+  <div class="fleet-title" id="volPerfTitle" hidden>Volume performance · last 5 minutes</div>
+  <section class="fleet" id="volPerf" aria-label="Volume performance, last 5 minutes"></section>
+  <section class="card events alarms" id="alarms">
+    <h2 class="card-h"><button class="events-head" id="alarmsToggle" type="button" aria-expanded="false" aria-controls="alarmsBody">
+      <span class="chev">▸</span><span>Alarms</span><span class="count" id="alarmsCount">0</span>
+      <span class="summary" id="alarmsSummary">No active alarms</span>
+    </button></h2>
+    <div class="events-body" id="alarmsBody"><div class="events-inner">
+      <div class="events-tools">
+        <button class="ghost" type="button" id="alarmsHideAcked" aria-pressed="false"
+                title="Hide alarms that have been acknowledged on the array, to focus on the ones that haven't">Hide acknowledged</button>
+        <search class="panel-filter" aria-label="Alarms filter">
+        <input type="search" id="alarmsFilter" placeholder="Filter alarms: array, severity, text (regex, ! = not)…"
+               spellcheck="false" autocomplete="off" aria-label="Filter active alarms by regular expression">
+        </search>
+      </div>
+      <ul class="events-list alarms-list" id="alarmsList"></ul>
+      <div class="alarms-info" id="alarmsInfo"></div>
+    </div>
+    </div>
+  </section>
+  <section class="card events" id="events">
+    <h2 class="card-h"><button class="events-head" id="eventsToggle" type="button" aria-expanded="false" aria-controls="eventsBody">
+      <span class="chev">▸</span><span>Events</span><span class="count" id="eventsCount">0</span>
+      <span class="summary" id="eventsSummary">No events yet</span>
+    </button></h2>
+    <div class="events-body" id="eventsBody"><div class="events-inner">
+      <div class="events-tools">Show last
+        <button class="ghost on" type="button" data-days="1">24 h</button>
+        <button class="ghost" type="button" data-days="7">7 d</button>
+        <button class="ghost" type="button" data-days="30">30 d</button>
+        <search class="panel-filter" aria-label="Events filter">
+        <input type="search" id="eventsFilter" placeholder="Filter events: array, kind, level, text (regex, ! = not)…"
+               spellcheck="false" autocomplete="off" aria-label="Filter events by regular expression">
+        </search>
+      </div>
+      <ul class="events-list" id="eventsList"></ul>
+    </div>
+    </div>
+  </section>
+  <section class="card events alogs" id="alogs">
+    <h2 class="card-h"><button class="events-head" id="alogsToggle" type="button" aria-expanded="false" aria-controls="alogsBody">
+      <span class="chev">▸</span><span>Logs</span><span class="count" id="alogsCount">0</span>
+      <span class="summary" id="alogsSummary">No log entries yet</span>
+    </button></h2>
+    <div class="events-body" id="alogsBody"><div class="events-inner">
+      <div class="events-tools alogs-tools">Show last
+        <button class="ghost" type="button" data-days="1">24 h</button>
+        <button class="ghost" type="button" data-days="7">7 d</button>
+        <button class="ghost" type="button" data-days="30">30 d</button>
+        <span class="sep"></span>
+        <button class="ghost" type="button" data-view="issues" title="One row per issue, with the arrays reporting it">By issue</button>
+        <button class="ghost" type="button" data-view="entries" title="Every entry, newest first">All entries</button>
+        <search class="panel-filter" aria-label="Logs filter">
+        <input type="search" id="alogsFilter" placeholder="Filter logs: message, array, target, severity (regex, ! = not)…"
+               spellcheck="false" autocomplete="off" aria-label="Filter array logs by regular expression">
+        </search>
+      </div>
+      <div class="alogs-info" id="alogsInfo"></div>
+      <div class="alogs-list" id="alogsList"></div>
+    </div>
+    </div>
+  </section>
+  <section class="card events pmap" id="pmap">
+    <h2 class="card-h"><button class="events-head" id="pmapToggle" type="button" aria-expanded="false" aria-controls="pmapBody">
+      <span class="chev">▸</span><span>Performance</span>
+      <span class="summary" id="pmapSummary">Latency, IOPS and throughput per array over time: heatmap or lines</span>
+    </button></h2>
+    <div class="events-body" id="pmapBody"><div class="events-inner">
+      <div class="events-tools pmap-tools">
+        <button class="ghost" type="button" data-view="heatmap" title="One row per array, colored by how far each slot is from normal">Heatmap</button>
+        <button class="ghost" type="button" data-view="lines" title="One line per array on a single chart">Lines</button>
+        <span class="sep"></span>
+        <button class="ghost" type="button" data-metric="latency">Latency</button>
+        <button class="ghost" type="button" data-metric="iops">IOPS</button>
+        <button class="ghost" type="button" data-metric="throughput">Throughput</button>
+        <span class="sep"></span>
+        <button class="ghost" type="button" data-hours="24" title="15-minute slots">24 h</button>
+        <button class="ghost" type="button" data-hours="168" title="1-hour slots">7 d</button>
+        <span class="sep lines-only"></span>
+        <button class="ghost lines-only" type="button" data-toggle="log" title="Logarithmic scale: spreads out quiet arrays that a busy one would flatten along the bottom">Log scale</button>
+        <button class="ghost lines-only" type="button" data-toggle="split" title="Draw highlighted arrays as separate read and write lines">Read / write</button>
+        <span class="sep heat-only"></span>
+        <button class="ghost heat-only" type="button" data-mode="normal" title="Color each slot by how far it is from that array's normal (its median over the last 7 days)">vs normal</button>
+        <button class="ghost heat-only" type="button" data-mode="absolute" title="Color each slot by its value, on one scale for all arrays">absolute</button>
+        <span class="sep heat-only"></span>
+        <button class="ghost heat-only" type="button" data-sort="name">A–Z</button>
+        <button class="ghost heat-only" type="button" data-sort="unusual" title="Arrays furthest above their normal in the last hour first">Most unusual</button>
+        <search class="panel-filter" aria-label="Performance filter">
+        <input type="search" id="pmapFilter" placeholder="Filter arrays: name, group, model (regex, ! = not)…"
+               spellcheck="false" autocomplete="off" aria-label="Filter the performance view's arrays by regular expression">
+        </search>
+      </div>
+      <div class="pmap-wrap" id="pmapGrid"></div>
+      <div class="pmap-legend" id="pmapLegend"></div>
+    </div>
+    </div>
+  </section>
+  <div class="card">
+    <div class="tablebar">
+      <h2 class="tablebar-title" hidden id="tableTitle">Arrays</h2>
+      <div class="viewswitch" role="group" aria-label="Table shows">
+        <button type="button" data-tview="arrays" class="on" aria-pressed="true" title="One row per array">Arrays<span class="vcount" id="countArrays"></span></button>
+        <button type="button" data-tview="volumes" aria-pressed="false" title="One row per volume, across every array">Volumes<span class="vcount" id="countVolumes"></span></button>
+      </div>
+      <span class="tablebar-count" id="tableCount"></span>
+      <button id="clearFilters" class="ghost" type="button" hidden>Clear filters</button>
+      <button type="button" class="fitnote" id="fitNote" hidden></button>
+      <search aria-label="Table search">
+      <input type="search" id="filter" placeholder="Search all columns (regex, ! = not)…" aria-label="Search all columns by regular expression"
+             spellcheck="false" autocomplete="off">
+      </search>
+      <button id="exportCsv" class="ghost" type="button" title="Download the table as a CSV file: the rows as currently filtered and sorted, and the columns currently shown">Export CSV</button>
+      <button id="columnsBtn" class="ghost" type="button" aria-haspopup="dialog" aria-expanded="false" title="Choose which table columns to show">Columns</button>
+    </div>
+    <div class="progress" id="progress"></div>
+    <div class="scrollwrap" id="scrollwrap">
+    <div class="scroll" id="tableScroll">
+      <table>
+        <thead><tr id="head"></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    </div>
+  </div>
+  </main>
+  <footer>
+    <span id="legend"></span>
+    <span>Click a header to sort · <kbd>Ctrl</kbd>+click to add a sort level · Funnel filters that column (regex, <kbd>!</kbd> to exclude) ·
+      Capacity in TiB (1024&#8308; bytes) · Array names open the admin console</span>
+  </footer>
+</div>
+<div class="fpop cpop" id="cpop" popover role="dialog" aria-label="Choose columns">
+  <div class="fpop-title">Columns · show and order</div>
+  <div id="cpopList"></div>
+  <div class="fpop-row cpop-foot">
+    <button id="cpopAll" class="ghost" type="button">Show all</button>
+    <button id="cpopOrder" class="ghost" type="button" title="Put the columns back in their original order">Default order</button>
+  </div>
+  <div class="fpop-hint">Drag a row or use the arrows to reorder · saved in this browser</div>
+</div>
+<div class="fpop" id="fpop" popover role="dialog" aria-labelledby="fpopTitle">
+  <div class="fpop-title" id="fpopTitle"></div>
+  <div class="fpop-row">
+    <input id="fpopInput" type="text" aria-labelledby="fpopTitle" placeholder="Regex, e.g. ^nimble0[1-4] or !AF" spellcheck="false" autocomplete="off">
+    <button id="fpopClear" class="ghost" type="button" title="Clear this filter">Clear</button>
+  </div>
+  <div class="fpop-err" id="fpopErr" hidden></div>
+  <div class="fpop-hint">Case-insensitive · prefix <kbd>!</kbd> to exclude · <kbd>Enter</kbd> or <kbd>Esc</kbd> to close</div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

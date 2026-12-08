@@ -1,0 +1,448 @@
+# Per-volume history, latest volume lists, their file and the /api/volumes JSON.
+# Dot-sourced by Start-HPEStorageDashboard.ps1 into its script scope: it uses that script's parameters
+# and shares its $script: state, so files load in the order listed there.
+
+# ----- Volumes ---------------------------------------------------------------------------------------------
+# The table's Volumes view: every volume's latest capacity and performance, and its last 24 hours of
+# performance in 72 slots of 20 minutes (the same shape as the arrays' row sparklines). Each slot keeps sums
+# so several rounds in one slot average properly; latency is weighted by IOPS. Slots sit in a ring indexed by
+# slot number mod 72, and a volume's slots it missed (array down) are cleared when it's next seen.
+# An array that can't be read keeps its last volume list, marked with when it was read.
+# Everything is plain arrays and string joins, no ConvertTo-Json: 1,600 volumes x 72 slots x 3 metrics is
+# ~350,000 numbers, and the web server shares this thread.
+
+$VolumeSlotSeconds = 1200
+$VolumeSlots       = 72
+$volumeLatest  = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$volumeHist    = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$volumeVersion = 0
+$volumeJson    = @{ Version = -1; Body = $null }
+$volumeError   = $null
+$VolumeFields  = 'Name', 'Pool', 'Folder', 'Policy', 'Online', 'SizeBytes', 'UsedBytes', 'WrittenBytes', 'SnapBytes', 'Snaps', 'Connections',
+                 'ReadIops', 'WriteIops', 'ReadThroughput', 'WriteThroughput', 'ReadLatency', 'WriteLatency'    # why the last update gave no volumes, shown in the Volumes view
+$nanRing       = [double[]]::new($VolumeSlots)
+for ($i = 0; $i -lt $VolumeSlots; $i++) { $nanRing[$i] = [double]::NaN }
+
+function New-VolumeHistory {
+    param([long]$Last)
+    $h = [pscustomobject]@{
+        Last = $Last
+        IS = [double[]]::new($VolumeSlots); TS = [double[]]::new($VolumeSlots); LS = [double[]]::new($VolumeSlots)
+        W  = [double[]]::new($VolumeSlots); N  = [int[]]::new($VolumeSlots)
+        RI = [double[]]$script:nanRing.Clone(); RT = [double[]]$script:nanRing.Clone(); RL = [double[]]$script:nanRing.Clone()
+    }
+    $h
+}
+
+# Clears the slots between the last one written and $Slot (at most a full ring), then makes $Slot current.
+function Step-VolumeHistory {
+    param($History, [long]$Slot)
+    if ($History.Last -ge $Slot) { return }
+    $from = [math]::Max($History.Last + 1, $Slot - $VolumeSlots + 1)
+    for ($s = $from; $s -le $Slot; $s++) {
+        $i = [int]($s % $VolumeSlots)
+        $History.IS[$i] = 0; $History.TS[$i] = 0; $History.LS[$i] = 0; $History.W[$i] = 0; $History.N[$i] = 0
+        $History.RI[$i] = [double]::NaN; $History.RT[$i] = [double]::NaN; $History.RL[$i] = [double]::NaN
+    }
+    $History.Last = $Slot
+}
+
+# A volume's 72 slots, oldest first, ending at slot $Slot; slots it has no data for are NaN.
+function Get-VolumeWindow {
+    param([double[]]$Ring, [long]$Last, [long]$Slot)
+    $out   = [double[]]::new($VolumeSlots)
+    $start = [int](($Slot + 1) % $VolumeSlots)
+    [array]::Copy($Ring, $start, $out, 0, $VolumeSlots - $start)
+    if ($start -gt 0) { [array]::Copy($Ring, 0, $out, $VolumeSlots - $start, $start) }
+    $missing = [math]::Min($VolumeSlots, $Slot - $Last)    # slots after the volume was last seen
+    for ($k = $VolumeSlots - $missing; $k -lt $VolumeSlots; $k++) { $out[$k] = [double]::NaN }
+    $out
+}
+
+function Update-VolumeState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Lists,
+        [string[]]$Names
+    )
+
+    $now  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $slot = [long][math]::Floor($now / $VolumeSlotSeconds)
+    $idx  = [int]($slot % $VolumeSlots)
+
+    foreach ($array in $Lists.Keys) {
+        $script:volumeLatest[$array] = [pscustomobject]@{ At = $now; Volumes = $Lists[$array] }
+        foreach ($v in $Lists[$array]) {
+            $key = "$array|$($v.Name)"
+            $h = $null
+            if (-not $script:volumeHist.TryGetValue($key, [ref]$h)) { $h = New-VolumeHistory -Last ($slot - 1); $script:volumeHist[$key] = $h }
+            Step-VolumeHistory -History $h -Slot $slot
+            if ($null -eq $v.ReadIops) { continue }
+            $iops = $v.ReadIops + $v.WriteIops
+            $h.N[$idx]++
+            $h.IS[$idx] += $iops
+            $h.TS[$idx] += $v.ReadThroughput + $v.WriteThroughput
+            if ($iops -gt 0) {
+                $h.LS[$idx] += [double]$v.ReadLatency * $v.ReadIops + [double]$v.WriteLatency * $v.WriteIops
+                $h.W[$idx]  += $iops
+            }
+            $n = $h.N[$idx]
+            $h.RI[$idx] = [math]::Round($h.IS[$idx] / $n, 1)
+            $h.RT[$idx] = [math]::Round($h.TS[$idx] / $n)
+            $h.RL[$idx] = if ($h.W[$idx] -gt 0) { [math]::Round($h.LS[$idx] / $h.W[$idx]) } else { [double]::NaN }
+        }
+    }
+
+    # Arrays no longer in the map, and volumes not seen for 24 hours, are dropped.
+    foreach ($array in @($script:volumeLatest.Keys)) { if ($Names -notcontains $array) { [void]$script:volumeLatest.Remove($array) } }
+    foreach ($key in @($script:volumeHist.Keys)) { if ($script:volumeHist[$key].Last -le $slot - $VolumeSlots) { [void]$script:volumeHist.Remove($key) } }
+    Update-VolumeDetailHistory -Lists $Lists -Now $now
+    $script:volumeVersion++
+    Save-VolumeHistory -Slot $slot
+}
+
+# Numbers for JSON: invariant culture, NaN and $null as null.
+function ConvertTo-JsonList {
+    param([double[]]$Values)
+    # -join, not [string]::Join: with a double[] PowerShell may pick the params object[] overload and write
+    # "System.Double[]". -join converts each number with the invariant culture.
+    ($Values -join ',') -replace 'NaN', 'null'
+}
+function ConvertTo-JsonValue {
+    param($Value)
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { return $(if ($Value) { 'true' } else { 'false' }) }
+    if ($Value -is [string]) { return '"' + ($Value.Replace('\', '\\').Replace('"', '\"') -replace '[\x00-\x1f]', ' ') + '"' }
+    $d = [double]$Value
+    if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) { return 'null' }
+    $d.ToString('R', [cultureinfo]::InvariantCulture)
+}
+
+function Save-VolumeHistory {
+    param([long]$Slot)
+    if (-not $VolumePerfFile) { return }
+    $thread  = [System.Threading.Thread]::CurrentThread
+    $culture = $thread.CurrentCulture
+    $tempFile = "$VolumePerfFile.tmp"
+    try {
+        $thread.CurrentCulture = [cultureinfo]::InvariantCulture
+        $sb = [System.Text.StringBuilder]::new()
+        [void]$sb.Append('{"version":1,"slot":').Append($Slot).Append(',"volumes":{')
+        $first = $true
+        foreach ($key in $script:volumeHist.Keys) {
+            $h = $script:volumeHist[$key]
+            if (-not $first) { [void]$sb.Append(',') }
+            $first = $false
+            [void]$sb.Append((ConvertTo-JsonValue -Value $key)).Append(':[[')
+            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RI -Last $h.Last -Slot $Slot))).Append('],[')
+            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RT -Last $h.Last -Slot $Slot))).Append('],[')
+            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RL -Last $h.Last -Slot $Slot))).Append(']]')
+        }
+        # Each array's last volume list too, so the Volumes view isn't empty after a restart.
+        [void]$sb.Append('},"latest":{')
+        $first = $true
+        foreach ($array in $script:volumeLatest.Keys) {
+            $entry = $script:volumeLatest[$array]
+            if (-not $first) { [void]$sb.Append(',') }
+            $first = $false
+            [void]$sb.Append((ConvertTo-JsonValue -Value $array)).Append(':{"at":').Append($entry.At).Append(',"volumes":[')
+            $firstVolume = $true
+            foreach ($v in $entry.Volumes) {
+                if (-not $firstVolume) { [void]$sb.Append(',') }
+                $firstVolume = $false
+                [void]$sb.Append('{')
+                $firstField = $true
+                foreach ($field in $VolumeFields) {
+                    if (-not $firstField) { [void]$sb.Append(',') }
+                    $firstField = $false
+                    [void]$sb.Append('"').Append($field).Append('":').Append((ConvertTo-JsonValue -Value $v.$field))
+                }
+                [void]$sb.Append('}')
+            }
+            [void]$sb.Append(']}')
+        }
+        [void]$sb.Append('}}')
+        [System.IO.File]::WriteAllText($tempFile, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::Move($tempFile, $VolumePerfFile, $true)
+    }
+    catch {
+        Write-DashboardLog -Level Warning -Message "Could not write volume history $VolumePerfFile : $($_.Exception.Message)"
+    }
+    finally {
+        $thread.CurrentCulture = $culture
+    }
+}
+
+# Saved slots become single samples again (count 1, IOPS as the latency weight), placed at their slot numbers.
+if ($VolumePerfFile -and (Test-Path -LiteralPath $VolumePerfFile -PathType Leaf)) {
+    try {
+        $savedVolumes = Get-Content -LiteralPath $VolumePerfFile -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        $savedSlot = [long]$savedVolumes['slot']
+        foreach ($key in $savedVolumes['volumes'].Keys) {
+            $series = $savedVolumes['volumes'][$key]
+            $h = New-VolumeHistory -Last $savedSlot
+            for ($k = 0; $k -lt $VolumeSlots; $k++) {
+                $i = [int](($savedSlot - $VolumeSlots + 1 + $k) % $VolumeSlots)
+                $iops = $series[0][$k]; $tp = $series[1][$k]; $lat = $series[2][$k]
+                if ($null -eq $iops) { continue }
+                $h.N[$i] = 1; $h.IS[$i] = $iops; $h.RI[$i] = $iops
+                if ($null -ne $tp) { $h.TS[$i] = $tp; $h.RT[$i] = $tp }
+                if ($null -ne $lat -and $iops -gt 0) { $h.LS[$i] = $lat * $iops; $h.W[$i] = $iops; $h.RL[$i] = $lat }
+            }
+            $volumeHist[$key] = $h
+        }
+        # Last volume lists (files from before this was saved have none). Shown with their read time, so the page
+        # marks them stale until the first round after startup replaces them.
+        $savedLatest = $savedVolumes['latest']
+        if ($savedLatest -is [System.Collections.IDictionary]) {
+            foreach ($array in $savedLatest.Keys) {
+                if (@($inventory.Name) -notcontains $array) { continue }
+                $list = foreach ($saved in @($savedLatest[$array]['volumes'])) {
+                    $props = [ordered]@{}
+                    foreach ($field in $VolumeFields) { $props[$field] = $saved[$field] }
+                    [pscustomobject]$props
+                }
+                $volumeLatest[$array] = [pscustomobject]@{ At = [long]$savedLatest[$array]['at']; Volumes = @($list) }
+            }
+        }
+        Write-DashboardLog -Message "Loaded volume history from $VolumePerfFile ($($volumeHist.Count) volumes, last lists for $($volumeLatest.Count) arrays)."
+    }
+    catch {
+        Write-DashboardLog -Level Warning -Message "Ignoring unreadable volume history $VolumePerfFile : $($_.Exception.Message)"
+    }
+}
+
+# /api/volumes: every volume's latest figures plus its 24-hour series, built once per round and cached.
+function Get-VolumesJson {
+    if ($script:volumeJson.Version -eq $script:volumeVersion -and $null -ne $script:volumeJson.Body) { return $script:volumeJson.Body }
+    $now  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $slot = [long][math]::Floor($now / $VolumeSlotSeconds)
+    $thread  = [System.Threading.Thread]::CurrentThread
+    $culture = $thread.CurrentCulture
+    try {
+        $thread.CurrentCulture = [cultureinfo]::InvariantCulture
+        $sb = [System.Text.StringBuilder]::new()
+        [void]$sb.Append('{"version":').Append($script:volumeVersion).Append(',"slot":').Append($slot)
+        [void]$sb.Append(',"slotSeconds":').Append($VolumeSlotSeconds).Append(',"volumes":[')
+        $first = $true
+        foreach ($array in $script:volumeLatest.Keys) {
+            $entry = $script:volumeLatest[$array]
+            foreach ($v in $entry.Volumes) {
+                if (-not $first) { [void]$sb.Append(',') }
+                $first = $false
+                [void]$sb.Append('{"a":').Append((ConvertTo-JsonValue $array)).Append(',"n":').Append((ConvertTo-JsonValue $v.Name))
+                [void]$sb.Append(',"pool":').Append((ConvertTo-JsonValue $v.Pool)).Append(',"folder":').Append((ConvertTo-JsonValue $v.Folder))
+                [void]$sb.Append(',"pp":').Append((ConvertTo-JsonValue $v.Policy)).Append(',"on":').Append((ConvertTo-JsonValue $v.Online))
+                [void]$sb.Append(',"size":').Append((ConvertTo-JsonValue $v.SizeBytes)).Append(',"used":').Append((ConvertTo-JsonValue $v.UsedBytes))
+                [void]$sb.Append(',"wr":').Append((ConvertTo-JsonValue $(if ($v.PSObject.Properties['WrittenBytes']) { $v.WrittenBytes } else { $null })))
+                [void]$sb.Append(',"snap":').Append((ConvertTo-JsonValue $v.SnapBytes)).Append(',"snaps":').Append((ConvertTo-JsonValue $v.Snaps))
+                [void]$sb.Append(',"conns":').Append((ConvertTo-JsonValue $v.Connections))
+                [void]$sb.Append(',"ri":').Append((ConvertTo-JsonValue $v.ReadIops)).Append(',"wi":').Append((ConvertTo-JsonValue $v.WriteIops))
+                [void]$sb.Append(',"rt":').Append((ConvertTo-JsonValue $v.ReadThroughput)).Append(',"wt":').Append((ConvertTo-JsonValue $v.WriteThroughput))
+                [void]$sb.Append(',"rl":').Append((ConvertTo-JsonValue $v.ReadLatency)).Append(',"wl":').Append((ConvertTo-JsonValue $v.WriteLatency))
+                [void]$sb.Append(',"at":').Append($entry.At)
+                $h = $null
+                if ($script:volumeHist.TryGetValue("$array|$($v.Name)", [ref]$h)) {
+                    [void]$sb.Append(',"s":[[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RI -Last $h.Last -Slot $slot)))
+                    [void]$sb.Append('],[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RT -Last $h.Last -Slot $slot)))
+                    [void]$sb.Append('],[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RL -Last $h.Last -Slot $slot))).Append(']]')
+                }
+                [void]$sb.Append('}')
+            }
+        }
+        [void]$sb.Append(']}')
+        $script:volumeJson = @{ Version = $script:volumeVersion; Body = $sb.ToString() }
+        $script:volumeJson.Body
+    }
+    finally {
+        $thread.CurrentCulture = $culture
+    }
+}
+
+# ----- Volume detail history -------------------------------------------------------------------------------
+# For a volume's expanded details: read and write IOPS, throughput and latency over the last 7 days in 15-minute
+# slots, so its charts can show read, write and total lines over 24 hours or 7 days like an array's. Each slot
+# keeps sums ([float], to halve the memory): the number of rounds, read and write IOPS and throughput, and read
+# and write latency times their IOPS (so averages weight latency by IOPS). One volume is 7 x 672 numbers in a
+# ring indexed by slot mod 672; about 30 MB for 1,600 volumes. Saved as binary (one block copy per volume, not
+# a number at a time) once per 15-minute slot and when the dashboard stops.
+
+$VolumeDetailSlotSeconds = 900
+$VolumeDetailSlots       = 672
+$VolumeDetailFields      = 7     # rounds, read IOPS, write IOPS, read and write throughput, read and write latency x IOPS
+$volumeDetail            = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$volumeDetailSaved       = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$VolumeDetailMagic       = 'HPEVOLHIST1'
+
+function Update-VolumeDetailHistory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Lists,
+        [Parameter(Mandatory)] [long]$Now
+    )
+
+    $slot   = [long][math]::Floor($Now / $VolumeDetailSlotSeconds)
+    $idx    = [int]($slot % $VolumeDetailSlots)
+    $stride = $VolumeDetailSlots
+    foreach ($array in $Lists.Keys) {
+        foreach ($v in $Lists[$array]) {
+            if ($null -eq $v.ReadIops) { continue }
+            $key = "$array|$($v.Name)"
+            $h = $null
+            if (-not $script:volumeDetail.TryGetValue($key, [ref]$h)) {
+                $h = [pscustomobject]@{ Last = $slot - 1; Data = [float[]]::new($VolumeDetailFields * $VolumeDetailSlots) }
+                $script:volumeDetail[$key] = $h
+            }
+            # Clear the slots since the volume was last seen (at most the whole ring), then make $slot current.
+            if ($slot - $h.Last -ge $VolumeDetailSlots) {
+                # Away longer than the ring: start it again rather than clearing 4,704 numbers one by one.
+                $h.Data = [float[]]::new($VolumeDetailFields * $VolumeDetailSlots)
+                $h.Last = $slot
+            }
+            elseif ($h.Last -lt $slot) {
+                $from = $h.Last + 1
+                for ($s = $from; $s -le $slot; $s++) {
+                    $i = [int]($s % $VolumeDetailSlots)
+                    for ($f = 0; $f -lt $VolumeDetailFields; $f++) { $h.Data[$f * $stride + $i] = 0 }
+                }
+                $h.Last = $slot
+            }
+            $d  = $h.Data
+            $ri = [double]$v.ReadIops
+            $wi = [double]$v.WriteIops
+            $d[$idx] += 1
+            $d[$stride + $idx] += $ri
+            $d[2 * $stride + $idx] += $wi
+            $d[3 * $stride + $idx] += [double]$v.ReadThroughput
+            $d[4 * $stride + $idx] += [double]$v.WriteThroughput
+            if ($null -ne $v.ReadLatency) { $d[5 * $stride + $idx] += [double]$v.ReadLatency * $ri }
+            if ($null -ne $v.WriteLatency) { $d[6 * $stride + $idx] += [double]$v.WriteLatency * $wi }
+        }
+    }
+    foreach ($key in @($script:volumeDetail.Keys)) {
+        if ($script:volumeDetail[$key].Last -le $slot - $VolumeDetailSlots) { [void]$script:volumeDetail.Remove($key) }
+    }
+    # Saved once per 15-minute slot (on the first round of a new one), so a restart that skips the shutdown save
+    # (stopping the scheduled task ends the process) loses at most the slot in progress.
+    if ([long][math]::Floor($script:volumeDetailSaved / $VolumeDetailSlotSeconds) -lt $slot) { Save-VolumeDetailHistory }
+}
+
+# One volume's chart data as JSON, in the same shape as an array's /api/perfseries: points of
+# [time, read IOPS, write IOPS, read throughput, write throughput, read latency, write latency], 15-minute points
+# for 24 hours and 30-minute points for 7 days. $null when the volume has no history.
+function Get-VolumeSeriesJson {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string]$Key,
+        [ValidateSet(24, 168)] [int]$Hours
+    )
+
+    $h = $null
+    if (-not $script:volumeDetail.TryGetValue($Key, [ref]$h)) { return $null }
+    $now    = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $slot   = [long][math]::Floor($now / $VolumeDetailSlotSeconds)
+    $group  = if ($Hours -eq 24) { 1 } else { 2 }
+    $count  = [int]($Hours * 3600 / $VolumeDetailSlotSeconds)
+    $stride = $VolumeDetailSlots
+    $d      = $h.Data
+    $lat    = { param($sum, $w) if ($w -gt 0) { [math]::Round($sum / $w, 1) } else { $null } }
+    $points = [System.Collections.Generic.List[object]]::new()
+    # Start on a group boundary so 7-day points are whole half hours.
+    $first = $slot - $count + 1
+    $first -= (($first % $group) + $group) % $group
+    for ($s = $first; $s -le $slot; $s += $group) {
+        $n = 0.0; $ri = 0.0; $wi = 0.0; $rt = 0.0; $wt = 0.0; $rl = 0.0; $wl = 0.0
+        for ($g = 0; $g -lt $group; $g++) {
+            $s2 = $s + $g
+            # Only slots the ring still holds for this volume: none after it was last seen, none overwritten.
+            if ($s2 -gt $h.Last -or $s2 -le $h.Last - $VolumeDetailSlots) { continue }
+            $i = [int]($s2 % $VolumeDetailSlots)
+            if ($d[$i] -le 0) { continue }
+            $n += $d[$i]; $ri += $d[$stride + $i]; $wi += $d[2 * $stride + $i]
+            $rt += $d[3 * $stride + $i]; $wt += $d[4 * $stride + $i]
+            $rl += $d[5 * $stride + $i]; $wl += $d[6 * $stride + $i]
+        }
+        if ($n -eq 0) { continue }
+        # Placed mid-slot; the slot in progress is placed at now, not in the future.
+        $points.Add(@([math]::Min([long]$s * $VolumeDetailSlotSeconds + $group * $VolumeDetailSlotSeconds / 2, $now),
+                [math]::Round($ri / $n, 1), [math]::Round($wi / $n, 1), [math]::Round($rt / $n), [math]::Round($wt / $n),
+                (& $lat $rl $ri), (& $lat $wl $wi)))
+    }
+    [ordered]@{
+        name = $Key; hours = $Hours; start = $now - $Hours * 3600; end = $now
+        interval = $group * $VolumeDetailSlotSeconds; spikeFactor = $SpikeFactor
+        points = $points; normals = @{}; flags = @{}
+    } | ConvertTo-Json -Depth 4 -Compress
+}
+
+function Save-VolumeDetailHistory {
+    [CmdletBinding()]
+    param()
+
+    $script:volumeDetailSaved = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if (-not $VolumeHistoryFile) { return }
+    $tempFile = "$VolumeHistoryFile.tmp"
+    try {
+        $stream = [System.IO.File]::Create($tempFile)
+        $writer = [System.IO.BinaryWriter]::new($stream)
+        try {
+            $writer.Write([string]$VolumeDetailMagic)
+            $writer.Write([int]$VolumeDetailSlotSeconds)
+            $writer.Write([int]$VolumeDetailSlots)
+            $writer.Write([int]$VolumeDetailFields)
+            $writer.Write([int]$script:volumeDetail.Count)
+            $bytes = [byte[]]::new($VolumeDetailFields * $VolumeDetailSlots * 4)
+            foreach ($key in $script:volumeDetail.Keys) {
+                $h = $script:volumeDetail[$key]
+                $writer.Write([string]$key)
+                $writer.Write([long]$h.Last)
+                [System.Buffer]::BlockCopy($h.Data, 0, $bytes, 0, $bytes.Length)
+                $writer.Write($bytes)
+            }
+        }
+        finally {
+            $writer.Dispose()
+            $stream.Dispose()
+        }
+        [System.IO.File]::Move($tempFile, $VolumeHistoryFile, $true)
+    }
+    catch {
+        Write-DashboardLog -Level Warning -Message "Could not write volume detail history $VolumeHistoryFile : $($_.Exception.Message)"
+    }
+}
+
+if ($VolumeHistoryFile -and (Test-Path -LiteralPath $VolumeHistoryFile -PathType Leaf)) {
+    try {
+        $stream = [System.IO.File]::OpenRead($VolumeHistoryFile)
+        $reader = [System.IO.BinaryReader]::new($stream)
+        try {
+            # A file written with a different layout is ignored rather than misread.
+            if ($reader.ReadString() -ne $VolumeDetailMagic -or $reader.ReadInt32() -ne $VolumeDetailSlotSeconds -or
+                $reader.ReadInt32() -ne $VolumeDetailSlots -or $reader.ReadInt32() -ne $VolumeDetailFields) {
+                throw 'it was written with a different layout'
+            }
+            $volumeCount = $reader.ReadInt32()
+            $length      = $VolumeDetailFields * $VolumeDetailSlots * 4
+            for ($n = 0; $n -lt $volumeCount; $n++) {
+                $key   = $reader.ReadString()
+                $last  = $reader.ReadInt64()
+                $bytes = $reader.ReadBytes($length)
+                if ($bytes.Length -ne $length) { throw 'it ends early' }
+                $data = [float[]]::new($VolumeDetailFields * $VolumeDetailSlots)
+                [System.Buffer]::BlockCopy($bytes, 0, $data, 0, $length)
+                $volumeDetail[$key] = [pscustomobject]@{ Last = $last; Data = $data }
+            }
+        }
+        finally {
+            $reader.Dispose()
+            $stream.Dispose()
+        }
+        Write-DashboardLog -Message "Loaded volume detail history from $VolumeHistoryFile ($($volumeDetail.Count) volumes)."
+    }
+    catch {
+        $volumeDetail.Clear()
+        Write-DashboardLog -Level Warning -Message "Ignoring volume detail history $VolumeHistoryFile : $($_.Exception.Message)"
+    }
+}
+

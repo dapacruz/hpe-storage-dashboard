@@ -1,0 +1,233 @@
+# HPE Storage Dashboard
+
+Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and volumes.
+
+## Features
+
+### Collection
+
+* Every array in `HPEArrayMap.psd1` is read in the background every 5 minutes (`-RefreshMinutes`), up to 10 at a
+  time (`-ThrottleLimit`). Page loads never wait on the arrays; **Refresh** starts a round on demand.
+* Reachability is decided by ping, not a TCP probe (ThreatLocker can block pwsh's TCP connects). A reachable
+  array that can't be read is retried (`-ConnectAttempts`), then shown as **Stale** with its last good numbers.
+  Login rejections are never retried.
+* Detail data (member arrays, volumes, data reduction) is read every 30 minutes (`-DetailRefreshMinutes`), and the
+  array logs (critical, warning and notice entries) after each detail round, each array in its own runspace with
+  its own time limit.
+* Everything is saved next to the script and reloaded at startup, so a restart shows the last known data at
+  once and keeps its history: `cache.json`, `history.json` (capacity, 90 days), `perf.json` (array performance,
+  7 days), `volperf.json` (volume sparklines, 24 hours), `volhist.bin` (volume charts, 7 days), `logs.json`,
+  `events.json` (30 days).
+
+### Page
+
+* **Status tiles**: Arrays, Online, Down, Warning, Critical, Alarms, Hardware. Clicking one filters the table.
+* **Fleet capacity**: capacity, used, free, growth per day, data reduction, and the array that will fill soonest.
+* **Fleet performance** (last 5 minutes): IOPS, throughput, latency (weighted by IOPS), queue depth, the array with
+  the highest of each, and a Spikes tile.
+* **Volume performance** (last 5 minutes): the volume with the highest IOPS, throughput, latency (at 50 IOPS or
+  more) and queue depth, and how many online volumes have I/O. Clicking one shows that volume.
+* **Panels** (collapsible):
+  * **Alarms**: every array's alarms, acknowledged ones marked.
+  * **Events**: the event timeline (see Email alerts below).
+  * **Logs**: the arrays' log entries, grouped by issue or newest first.
+  * **Performance**: a heatmap or line charts of every array against its normal for the hour.
+* **Table**, with an **Arrays** and a **Volumes** view:
+  * Sort by any column (Ctrl+click for more levels), filter any column, and search all columns. Filters are
+    case-insensitive regular expressions; a leading `!` means "not".
+  * Show, hide and reorder columns with **Columns**; each view keeps its own choice. **Export CSV** saves what's
+    shown.
+  * Rows show sparklines for used space and performance, badges for alarms (`!`), hardware problems (`HW`) and
+    spikes, and a copy button beside array and volume names.
+* **Array details** (click a row): capacity chart and forecast, data reduction, volume vs snapshot usage, member
+  arrays, hardware, top volumes, alarms, recent events, the array's logs, and 24-hour or 7-day performance charts
+  (IOPS, throughput, latency, queue depth; read and write).
+* **Volume details** (click a row in the Volumes view): the volume's details, capacity as the array shows it, and
+  the same 24-hour or 7-day charts.
+* **Global filter** (top of the page): narrows the table and every panel to the matching arrays. The tiles and
+  fleet totals stay fleet-wide, so a filter left on never hides a problem from the summary.
+* **Themes**: a color theme picker at the top of the page.
+* **Queue depth** (in the tiles, table and charts) is calculated as IOPS × latency, because the arrays don't
+  report it themselves.
+
+## What the colors mean
+
+Amber means warning and red means critical. Hovering over anything colored, including a tile's sparkline, shows
+why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or more (red at 10 ms)` or
+`Amber: nimble04 latency at 4.2× normal (red at 5×, or latency of 10 ms or more)`, then the rule.
+
+| Where | Amber | Red |
+| --- | --- | --- |
+| Free %: arrays, volumes and the fleet Used/Free tiles | ≤ 15% free (`-WarningPercent`) | ≤ 10% free (`-CriticalPercent`) |
+| Latency: the fleet Latency tile and both Highest latency tiles | ≥ 3 ms | ≥ 10 ms |
+| Forecast under an array's Free % bar | next level within 30 days | within 7 days |
+| Soonest full tile | within 90 days | within 30 days |
+| Spikes tile | any array spiking (≥ 3× normal, `-SpikeFactor`) | a spike at ≥ 5× normal, or latency ≥ 10 ms |
+| Alarms tile, alarm badge | a warning alarm | a critical alarm |
+| Hardware tile, HW badge | a warning hardware problem | a critical hardware problem |
+| Down tile | (not used) | any array unreachable, login rejected or in error |
+| Status pill | Stale (answers ping, can't be read) | Unreachable, Login failed, Error |
+
+* **Rows** are tinted by the worst of the array's free space, alarms and hardware, with a colored bar at the
+  left. A down array or an offline volume gets a red bar. Info alarms show a badge but don't tint the row.
+* **Stale figures** (an array that couldn't be read this round) are gray italic.
+* **Row sparklines** turn red while the array has a spike in that metric.
+* **Performance heatmap**: shades start at 2× the array's normal for the hour, then 3× and 5×. An outline marks a
+  slot that met the spike rule.
+* **Tab icon**: its dot is red if any array is down or critical, amber if any is at warning or stale, gray while the first
+  round is checking, and green otherwise.
+* The 3 ms and 10 ms latency levels, and the 30/90-day and 7/30-day forecast levels, are fixed in the page.
+
+## Email alerts
+
+Off unless both `-SmtpServer` and `-MailTo` are set (pass them to `Register-HPEStorageDashboardTask.ps1`). The
+line under the tiles shows whether alerts are on, when the last email went, and any send error.
+
+### What triggers an alert
+
+After each collection round, every array is compared with the previous round. Each change is recorded as an
+event in the Events panel; the ones below are also emailed.
+
+| Kind | Event | Level |
+| --- | --- | --- |
+| `status` | Array becomes Unreachable, Login failed or Error (with the reason) | Critical |
+| `status` | Array becomes Stale (answers ping but can't be read) | Warning |
+| `status` | Array back Online | Cleared |
+| `capacity` | Free space falls to the critical level (10% free, `-CriticalPercent`) | Critical |
+| `capacity` | Free space falls to the warning level (15% free, `-WarningPercent`) | Warning |
+| `capacity` | Free space improves to a better level | Cleared |
+| `alarm` | New unacknowledged critical alarm | Critical |
+| `alarm` | New unacknowledged warning alarm | Warning |
+| `alarm` | Alarm cleared on the array | Cleared |
+| `hardware` | New hardware problem: controller, power supply, fan, temperature, shelf, disk, RAID rebuild, SMART | Critical or Warning, by the problem's severity |
+| `hardware` | Controller failover (the active controller changed) | Warning |
+| `hardware` | Hardware problem cleared | Cleared |
+| `performance` | Latency, IOPS or throughput spike: at least 3× (`-SpikeFactor`) the array's normal for that hour of day | Critical at 5× or more, or latency of 10 ms or more; otherwise Warning |
+| `performance` | Spike back to normal (with its duration and peak) | Cleared |
+
+A spike also needs a meaningful absolute level: latency of at least 2 ms with at least 100 IOPS, IOPS at least
+1,000 above normal, or throughput at least 100 MiB/s above normal. "Normal" is that array's median for the same
+hour over the last 7 days.
+
+### What is never emailed
+
+* Anything about individual volumes (the Volumes view and volume tiles are for looking, not alerting).
+* Array log entries (the Logs panel).
+* Capacity forecasts (days to full).
+* Info-level events: alarms acknowledged, alarms that were already acknowledged when they appeared, and
+  info-severity alarms.
+
+### How emails are sent
+
+* **One email per collection round** at most, holding every new event at or above the level. The subject gives
+  the counts and the most severe event, for example
+  `[HPE arrays] 1 critical, 2 warnings - nimble03: Online -> Unreachable (...)`. The body is a table (time,
+  level, array, kind, event) with a link to the dashboard (`-DashboardUrl`).
+* **Level**: `-NotifyLevel Warning` (the default) sends warnings and criticals; `Critical` sends criticals only.
+* **Kinds**: `-NotifyKinds` limits it to some of `status`, `capacity`, `alarm`, `hardware`, `performance`
+  (default: all).
+* **Cleared** events are sent only for an array that was emailed about (warning or critical) in the last 24 hours,
+  so a recovery is never news about something nobody was told.
+* **Repeats**: the same message for the same array isn't sent again within 60 minutes
+  (`-NotifyRepeatMinutes`), so a flapping array doesn't flood the inbox.
+* **Restarts**: the first round after a restart compares with the saved snapshot, so changes while the dashboard
+  was stopped are reported. With no saved snapshot (first ever run, or a new array), nothing is reported until
+  the second round.
+* **Failures**: sending never holds up the dashboard. If the relay can't be reached or times out (60 seconds), the
+  events wait and are retried 5 minutes later; up to 200 are kept. Failures are logged and shown on the page.
+* **Relay**: port 25 by default (`-SmtpPort`), STARTTLS with `-SmtpUseSsl`, and a login with
+  `-SmtpCredentialPath` (a DPAPI credential file created as the task's account). Sender defaults to
+  `hpe-storage-dashboard@<this server's domain>` (`-MailFrom`).
+* **Testing**: `-SendTestNotification` sends a test email at startup. The Register script doesn't pass it or
+  `-NotifyRepeatMinutes`; add them to the task's arguments if needed.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `Start-HPEStorageDashboard.ps1` | Entry point: parameters, credential, array inventory, the server loop. |
+| `Register-HPEStorageDashboardTask.ps1` | Registers the server as a scheduled task. |
+| `src\*.ps1` | The server's code, one file per area (see below). |
+| `tools\Test-HPEStorageDashboard.ps1` | Checks syntax and file references without starting the dashboard. |
+| `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
+| `jsconfig.json`, `types\` | Turns on VS Code's JavaScript checking for `wwwroot\js`. |
+| `.vscode\` | Workspace settings: analyzer, formatting, line endings. |
+| `wwwroot\index.html` | Page markup. |
+| `wwwroot\css\dashboard.css` | Styles and themes. |
+| `wwwroot\js\main.js` | Page entry point: render, polling, event wiring, start-up. |
+| `wwwroot\js\state.js` | The page state object every module shares. |
+| `wwwroot\js\format.js` | Number/size/time formatting, severity helpers, sparklines, `$` and `el`. |
+| `wwwroot\js\columns.js` | Column definitions for both views, CSV export, column order and visibility. |
+| `wwwroot\js\filters.js` | Global filter, search, column and tile filters. |
+| `wwwroot\js\table.js` | The Arrays/Volumes table and view switch. |
+| `wwwroot\js\tiles.js` | Status and fleet tiles, header line, tab icon. |
+| `wwwroot\js\alarms.js`, `events.js`, `logs.js` | The Alarms, Events and Logs panels. |
+| `wwwroot\js\perf.js` | The Performance panel (heatmap and lines). |
+| `wwwroot\js\detail.js` | An array's expanded details. |
+| `wwwroot\js\volumedetail.js` | A volume's expanded details (Volumes view). |
+| `wwwroot\img\` | HPE logo layers. |
+
+`Connect-HPEGroup.ps1` and `HPEArrayMap.psd1` are shared with other HPE scripts and live in
+`$HOME\Scripts\HPEStorage`.
+
+The server reads `wwwroot` from disk and re-reads a file when it changes, so page edits show on the next
+browser reload without restarting the task. PowerShell changes need a task restart.
+
+Runtime data (`*.json`, `volhist.bin`, `cred.xml`, `logs\`) sits next to the script and is not part of the source.
+
+## JavaScript modules
+
+The page uses native ES modules (`<script type="module">`), so there is no build step. Each file imports what
+it uses from the others and exports its own top-level names. A value another module needs to change goes
+through a function in the module that owns it (for example `useViewColumns` in `columns.js`), because imported
+bindings are read-only.
+
+## PowerShell files
+
+`Start-HPEStorageDashboard.ps1` dot-sources the files in `src` into its own script scope, in a fixed order. They
+see its parameters and share its `$script:` variables, exactly as when everything was one file. Files that
+set up state at load time (reading a history file, say) must load before anything that uses it.
+
+| File | What it holds |
+| --- | --- |
+| `Logging.ps1` | The dashboard log, and `Get-ErrorLocation` for file:line in messages. |
+| `Collector.ps1` | The script block the collection thread job runs: ping, connect, read each array. |
+| `Capacity.ps1` | Capacity history and the days-to-full forecast. |
+| `PerfHistory.ps1` | Per-array performance history. |
+| `Volumes.ps1` | Per-volume history and the volume list. |
+| `PerfAnalysis.ps1` | Spike detection, baselines, sparklines, heatmap, fleet trends. |
+| `Collection.ps1` | The snapshot and starting a collection round. |
+| `ArrayLogs.ps1` | Array log collection and its cache. |
+| `CollectionResults.ps1` | Taking in a finished round, last-good data, the collection schedule. |
+| `Fleet.ps1` | Fleet totals, the log summary and the `/api/status` payload. |
+| `Events.ps1` | The event timeline and email notifications. |
+| `Http.ps1` | HTTP responses, serving `wwwroot`, and request routing (`Invoke-DashboardRequest`). |
+
+## Checking changes
+
+Run `.\tools\Test-HPEStorageDashboard.ps1` before restarting the task. It parses every PowerShell file, checks
+the dot-source list and that no function is defined twice, and checks the web page's file references.
+
+## Deploying from a zip
+
+A zip downloaded from the internet marks every file it extracts, and the execution policy then won't run the
+scripts (the task fails before the dashboard can log anything). Unblock the zip before extracting it:
+`Unblock-File -Path .\HPEStorageDashboard-*.zip`.
+
+## Editing in VS Code
+
+Open the app folder itself (File > Open Folder) so VS Code picks up `.vscode`, `jsconfig.json` and the analyzer
+settings.
+
+* **JavaScript**: problems in `wwwroot\js` show in the Problems panel as you type, including a name used without
+  being imported, a misspelled function, or the wrong number of arguments. The project is kept at zero
+  problems, so anything that appears is new.
+* **PowerShell**: with Microsoft's PowerShell extension installed, the analyzer flags aliases, positional
+  parameters, `$null` on the right of a comparison, casing and brace/indent style, using
+  `PSScriptAnalyzerSettings.psd1`. Shift+Alt+F formats a file in the project's style; saving doesn't reformat.
+
+## Adding an API route
+
+Add a case to the `switch` in `Invoke-DashboardRequest` (`src\Http.ps1`). Keep the case short: put the work in a
+function that returns the JSON (like `Get-EventsJson` or `Get-ArrayDetailJson`) and send it with
+`Send-HttpResponse -ContentType $json`.

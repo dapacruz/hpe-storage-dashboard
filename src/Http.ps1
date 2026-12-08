@@ -1,0 +1,274 @@
+# HTTP responses and serving the web page from -WebRoot.
+# Dot-sourced by Start-HPEStorageDashboard.ps1 into its script scope: it uses that script's parameters
+# and shares its $script: state, so files load in the order listed there.
+
+# ----- HTTP plumbing ---------------------------------------------------------------------------------------
+
+function Send-HttpResponse {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Net.HttpListenerContext]$Context,
+
+        [int]$StatusCode = 200,
+
+        [string]$ContentType = 'text/plain; charset=utf-8',
+
+        [AllowEmptyString()]
+        [string]$Body = '',
+
+        # Raw bytes to send instead of -Body (static files).
+        [byte[]]$Data,
+
+        [string]$CacheControl = 'no-store',
+
+        [string]$ETag
+    )
+
+    # Plain assignments, not `$bytes = if (...) { ... }`: an if-statement's output goes through the pipeline,
+    # which unrolls the byte array (an empty one becomes $null, a full one an object[] of single bytes).
+    $bytes = $Data
+    if ($null -eq $bytes) { $bytes = [System.Text.Encoding]::UTF8.GetBytes($Body) }
+    $response = $Context.Response
+    # Large text bodies (the volume list, logs, the page's script) are gzipped when the browser accepts it:
+    # several times smaller and quicker to send, for little CPU. Images are already compressed.
+    if ($bytes.Length -gt 32KB -and $ContentType -notmatch '^image/' -and
+        [string]$Context.Request.Headers['Accept-Encoding'] -match '\bgzip\b') {
+        $buffer = [System.IO.MemoryStream]::new()
+        $gzip   = [System.IO.Compression.GZipStream]::new($buffer, [System.IO.Compression.CompressionLevel]::Fastest, $true)
+        $gzip.Write($bytes, 0, $bytes.Length)
+        $gzip.Dispose()
+        $bytes = $buffer.ToArray()
+        $response.AddHeader('Content-Encoding', 'gzip')
+        $response.AddHeader('Vary', 'Accept-Encoding')
+    }
+    $response.StatusCode      = $StatusCode
+    $response.ContentType     = $ContentType
+    $response.ContentLength64 = $bytes.Length
+    $response.Headers['Cache-Control'] = $CacheControl
+    if ($ETag) { $response.AddHeader('ETag', $ETag) }
+    $response.OutputStream.Write($bytes, 0, $bytes.Length)
+}
+
+# The web page: files under -WebRoot, kept in memory and re-read when they change on disk. The browser keeps a
+# copy and checks it on each load (ETag), so a reload costs a 304 unless a file was edited.
+$staticTypes = @{
+    '.html' = 'text/html; charset=utf-8'
+    '.css'  = 'text/css; charset=utf-8'
+    '.js'   = 'text/javascript; charset=utf-8'
+    '.png'  = 'image/png'
+    '.svg'  = 'image/svg+xml'
+    '.ico'  = 'image/x-icon'
+}
+$staticCache = @{}
+$webRootFull = $WebRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+
+function Send-StaticFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Net.HttpListenerContext]$Context,
+
+        # URL path, without the trailing slash; '' is the page itself.
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Path
+    )
+
+    $relative = if ($Path -eq '') { 'index.html' } else { $Path.TrimStart('/') }
+    $fullPath = [System.IO.Path]::GetFullPath((Join-Path -Path $WebRoot -ChildPath $relative))
+    $type     = $staticTypes[[System.IO.Path]::GetExtension($fullPath).ToLowerInvariant()]
+    # Only known file types, and only inside the web root.
+    if ($null -eq $type -or -not $fullPath.StartsWith($webRootFull, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not [System.IO.File]::Exists($fullPath)) {
+        Send-HttpResponse -Context $Context -StatusCode 404 -Body 'Not found'
+        return
+    }
+
+    $file  = [System.IO.FileInfo]::new($fullPath)
+    $stamp = '{0:x}-{1:x}' -f $file.LastWriteTimeUtc.Ticks, $file.Length
+    $entry = $script:staticCache[$fullPath]
+    if ($null -eq $entry -or $entry.Stamp -ne $stamp) {
+        $entry = @{ Stamp = $stamp; Bytes = [System.IO.File]::ReadAllBytes($fullPath) }
+        $script:staticCache[$fullPath] = $entry
+    }
+    $etag = '"{0}"' -f $stamp
+    if ([string]$Context.Request.Headers['If-None-Match'] -eq $etag) {
+        Send-HttpResponse -Context $Context -StatusCode 304 -CacheControl 'no-cache' -ETag $etag
+        return
+    }
+    Send-HttpResponse -Context $Context -ContentType $type -Data $entry.Bytes -CacheControl 'no-cache' -ETag $etag
+}
+
+# ----- Request routing -------------------------------------------------------------------------------------
+# One function per request, called by the server loop in Start-HPEStorageDashboard.ps1. The /api/ routes read
+# the script-level state (snapshot, history, events, logs) and answer with JSON; anything else is a file from
+# -WebRoot.
+
+# A ?days= value from the query string: at least 1, at most -Maximum, 1 when missing or not a number.
+function Get-QueryDays {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Net.HttpListenerRequest]$Request,
+
+        [Parameter(Mandatory)]
+        [int]$Maximum
+    )
+
+    $parsed = 0
+    if ([int]::TryParse([string]$Request.QueryString['days'], [ref]$parsed) -and $parsed -ge 1) {
+        return [math]::Min($parsed, $Maximum)
+    }
+    1
+}
+
+# Events from the last -Days days, newest first, as the /api/events JSON.
+function Get-EventsJson {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [int]$Days
+    )
+
+    $since = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $Days * 86400
+    $list  = [System.Collections.Generic.List[object]]::new()
+    for ($i = $script:events.Count - 1; $i -ge 0; $i--) {
+        if ([long]$script:events[$i].t -lt $since) { break }
+        $list.Add($script:events[$i])
+    }
+    [ordered]@{ days = $Days; events = $list } | ConvertTo-Json -Depth 4 -Compress
+}
+
+# One array's detail panel data as the /api/detail JSON: details, alarms, logs, capacity history and its
+# events from the last week. $null when the array isn't in the snapshot.
+function Get-ArrayDetailJson {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Name
+    )
+
+    $row = $null
+    foreach ($candidate in $script:snapshot.Rows) { if ($candidate.Name -eq $Name) { $row = $candidate; break } }
+    if ($null -eq $row) { return $null }
+
+    $since  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $ForecastDays * 86400
+    $points = [System.Collections.Generic.List[object]]::new()
+    if ($script:history.ContainsKey($Name)) {
+        foreach ($point in $script:history[$Name]) {
+            if ($point[0] -ge $since) { $points.Add(@([long]$point[0], [long]$point[1], [long]$point[2])) }
+        }
+    }
+
+    $weekAgo     = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 7 * 86400
+    $arrayEvents = [System.Collections.Generic.List[object]]::new()
+    for ($i = $script:events.Count - 1; $i -ge 0 -and $arrayEvents.Count -lt 20; $i--) {
+        if ([long]$script:events[$i].t -lt $weekAgo) { break }
+        if ($script:events[$i].array -eq $Name) { $arrayEvents.Add($script:events[$i]) }
+    }
+
+    [ordered]@{
+        name    = $row.Name
+        details = Get-RowValue -Row $row -Name 'Details'
+        alarms  = @($row.Alarms)
+        logs    = if ($script:arrayLogs.ContainsKey($Name)) { $script:arrayLogs[$Name] } else { $null }
+        logsCollecting = $script:logRuns.Count -gt 0
+        history = $points
+        events  = $arrayEvents
+    } | ConvertTo-Json -Depth 8 -Compress
+}
+
+# Answers one request and closes it. Errors are logged and answered with a 500, so one bad request never stops
+# the server loop.
+function Invoke-DashboardRequest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Net.HttpListenerContext]$Context
+    )
+
+    $request = $Context.Request
+    $json    = 'application/json; charset=utf-8'
+    $path    = $request.Url.AbsolutePath.TrimEnd('/')
+    Write-Verbose ('{0} {1}' -f $request.HttpMethod, $request.Url.PathAndQuery)
+
+    try {
+        if ($request.HttpMethod -ne 'GET') {
+            Send-HttpResponse -Context $Context -StatusCode 405 -Body 'Method not allowed'
+            return
+        }
+
+        switch ($path) {
+            '/api/status' {
+                if ($request.QueryString['refresh'] -eq '1') { Start-ArrayCollection -IncludeDetails }
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-StatusPayload | ConvertTo-Json -Depth 8 -Compress)
+            }
+            '/api/events' {
+                $days = Get-QueryDays -Request $request -Maximum $EventDays
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-EventsJson -Days $days)
+            }
+            '/api/logs' {
+                $days = Get-QueryDays -Request $request -Maximum $LogDays
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-FleetLogEntries -Days $days)
+            }
+            '/api/perfseries' {
+                $seriesName = [string]$request.QueryString['name']
+                if (-not ($inventory.Name -contains $seriesName)) {
+                    Send-HttpResponse -Context $Context -StatusCode 404 -Body "Unknown array: $seriesName"
+                    break
+                }
+                $hours = if ([string]$request.QueryString['hours'] -eq '168') { 168 } else { 24 }
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-PerfSeries -Name $seriesName -Hours $hours)
+            }
+            '/api/volumes' {
+                $volumesBody = try { Get-VolumesJson } catch {
+                    Write-DashboardLog -Level Warning -Message "Volume list failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))"
+                    throw
+                }
+                Send-HttpResponse -Context $Context -ContentType $json -Body $volumesBody
+            }
+            '/api/volumeseries' {
+                $key    = '{0}|{1}' -f [string]$request.QueryString['array'], [string]$request.QueryString['name']
+                $hours  = if ([string]$request.QueryString['hours'] -eq '168') { 168 } else { 24 }
+                $series = Get-VolumeSeriesJson -Key $key -Hours $hours
+                if ($null -eq $series) {
+                    Send-HttpResponse -Context $Context -StatusCode 404 -Body "No history for volume $key"
+                    break
+                }
+                Send-HttpResponse -Context $Context -ContentType $json -Body $series
+            }
+            '/api/perfmap' {
+                $metric = [string]$request.QueryString['metric']
+                if ($metric -notin 'latency', 'iops', 'throughput') { $metric = 'latency' }
+                $hours = if ([string]$request.QueryString['hours'] -eq '168') { 168 } else { 24 }
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-PerfMap -Metric $metric -Hours $hours)
+            }
+            '/api/detail' {
+                $name   = [string]$request.QueryString['name']
+                $detail = Get-ArrayDetailJson -Name $name
+                if ($null -eq $detail) {
+                    Send-HttpResponse -Context $Context -StatusCode 404 -Body "Unknown array: $name"
+                    break
+                }
+                Send-HttpResponse -Context $Context -ContentType $json -Body $detail
+            }
+            '/favicon.ico' {
+                Send-HttpResponse -Context $Context -StatusCode 204
+            }
+            default {
+                # The page and its files; unknown /api/ paths fall through to a 404 here too.
+                Send-StaticFile -Context $Context -Path $path
+            }
+        }
+    }
+    catch {
+        Write-DashboardLog -Level Warning -Message "Request failed: $($_.Exception.Message)"
+        try { Send-HttpResponse -Context $Context -StatusCode 500 -Body $_.Exception.Message } catch { Write-Verbose "Could not send the 500 response (the client has probably gone): $($_.Exception.Message)" }
+    }
+    finally {
+        $Context.Response.Close()
+    }
+}
