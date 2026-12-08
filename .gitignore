@@ -4,7 +4,8 @@ logs.json
 perf.json
 volperf.json
 events.json
-logs/
+logs/*
+!logs/.gitkeep
 cred.xml
 volhist.bin
 volhist.bin.tmp
