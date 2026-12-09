@@ -39,7 +39,8 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     e.g. `desc:exchange`, `!compression:on`, `volcoll:gold`, `desc:"two words"`. Field names are the column names
     (any unambiguous start works); press ↓ in the box for the list. Number fields compare numbers, with an
     optional unit: `iops:>10000`, `lat:>2` (ms), `tp:>=1GiB`, `size:>=2TiB` (volume sizes default to GiB, array
-    sizes to TiB), `conns:0`, `snap:0` (no snapshots). Suggestions offer field names as you type, then the values
+    sizes to TiB), `conns:0`, `snap:0` (no snapshots). `freepct:warning` (or `ok`, `critical`) finds the level an array or volume is at
+    now, not a forecast that mentions it. Suggestions offer field names as you type, then the values
     present or a number field's examples. Several terms must all match. Plain text still searches every column (plus a
     volume's description or an array's message). In a volume's details, the search button beside a value finds
     the volumes with the same value.

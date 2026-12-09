@@ -6,7 +6,8 @@ import { render } from './main.js';
 
 // One entry per column, in the default order; a new column needs an entry here and its cell in table.js.
 // measure (number columns): the value a number search compares (iops:>10000; see search.js), its kind and the
-// unit a number without one is in; count, for Snapshots, is what a number without a unit compares instead.
+// unit a number without one is in; count, for Snapshots, is what a number without a unit compares instead;
+// level, for Free %, is the capacity level that freepct:warning (ok, warning, critical) matches exactly.
 // examples: field searches and what they find, offered in the search suggestions.
 // sort: value to order by. text: what a regex filter on that column is tested against (what you see, plus
 // the status/severity words so "critical" or "unreach" work on Status and Free %). csv: the CSV export's
@@ -42,7 +43,8 @@ export const ARRAY_COLUMNS = [
     sort: r => r.FreeBytes ?? -1, text: r => [tib(r.FreeBytes)],
     csv: r => [['Free (TiB)', r.FreeBytes != null ? (r.FreeBytes / TIB).toFixed(2) : '']] },
   { key: 'freePct',  label: 'Free %',   num: true,
-    measure: { kind: 'percent', get: r => r.FreePercent }, examples: [['freepct:<20', 'under 20% free'], ['freepct:critical', 'at the critical level']],
+    measure: { kind: 'percent', get: r => r.FreePercent, level: r => r.Status !== 'Checking' && r.FreePercent != null ? r.Severity : '' },
+    examples: [['freepct:<20', 'under 20% free'], ['freepct:warning', 'at the warning level now'], ['freepct:critical', 'at the critical level now']],
     sort: r => r.FreePercent ?? 999, text: r => [pctText(r), r.Severity, forecastInfo(r)?.text],
     csv: r => [['Free %', r.FreePercent ?? ''], ['Capacity level', r.Severity && r.Status !== 'Checking' && r.FreePercent != null ? r.Severity : ''],
                ['Forecast', forecastInfo(r)?.text || '']] },
@@ -125,7 +127,8 @@ export const VOL_COLUMNS = [
     sort: v => volFree(v) ?? -1, text: v => [sizeOrDash(volFree(v))],
     csv: v => [['Free (GiB)', GIBN(volFree(v))]] },
   { key: 'freePct', label: 'Free %', num: true,
-    measure: { kind: 'percent', get: v => volFreePct(v) }, examples: [['freepct:<20', 'under 20% free'], ['freepct:critical', 'at the critical level']],
+    measure: { kind: 'percent', get: v => volFreePct(v), level: v => volFreeSev(v) },
+    examples: [['freepct:<20', 'under 20% free'], ['freepct:warning', 'at the warning level'], ['freepct:critical', 'at the critical level']],
     sort: v => volFreePct(v) ?? 999, text: v => [volFreePct(v) != null ? volFreePct(v).toFixed(1) + '%' : '—', volFreeSev(v)],
     csv: v => [['Free %', volFreePct(v) != null ? volFreePct(v).toFixed(1) : '']] },
   { key: 'snap',   label: 'Snapshots', num: true,

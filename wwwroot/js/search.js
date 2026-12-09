@@ -118,6 +118,14 @@ export function numberTerm(value, field) {
   }[op];
   return { test: r => { const v = get(r); return v != null && Number.isFinite(Number(v)) && compare(Number(v)); } };
 }
+// A capacity level typed for a field that has one (freepct:warning, or its start: freepct:crit): rows at that level
+// now, not rows whose forecast merely mentions it ("Warning in 12 days").
+const LEVELS = ['ok', 'warning', 'critical'];
+export function levelTerm(value, field) {
+  const v = value.trim().toLowerCase();
+  const level = field.measure?.level && v && LEVELS.find(x => x.startsWith(v));
+  return level ? { test: r => field.measure.level(r) === level } : null;
+}
 const unquote = s => s.startsWith('"') ? s.slice(1, s.endsWith('"') && s.length > 1 ? -1 : undefined) : s;
 
 // The search as typed: { text, free, terms, error }, or null when there's nothing to filter by. Text without any
@@ -136,7 +144,7 @@ export function parseSearch(text, view = state.tview) {
     if (!r.field) { errors.push(r.error); free.push(t.raw); continue; }
     fieldTerms++;
     const value = unquote(m[3]);
-    const n = numberTerm(value, r.field);
+    const n = levelTerm(value, r.field) || numberTerm(value, r.field);
     if (n?.test) { terms.push({ field: r.field, test: n.test, negate: !!m[1], start: t.start, end: t.end }); continue; }
     if (n?.error) errors.push(n.error);
     const f = compileFilter(value);
@@ -254,7 +262,8 @@ function suggestionsFor(box) {
       const how = meas.count ? 'a number alone counts snapshots; with a unit (GiB, TiB) it compares snapshot usage'
                              : UNIT_HELP[meas.kind](meas.unit);
       return {
-        note: problem || `Compare with > >= < <= or a number alone; ${how}. Text works too.`,
+        note: problem || `Compare with > >= < <= or a number alone; ${how}.` +
+          (meas.level ? ' ok, warning or critical: the level it is at now.' : '') + ' Text works too.',
         list: r.field.examples.map(([term, what]) => ({ label: term, hint: what, apply: () => replaceToken(box, tok, m[1] + term + ' ') }))
       };
     }
