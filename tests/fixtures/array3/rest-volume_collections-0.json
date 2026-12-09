@@ -1,0 +1,15 @@
+{
+  "startRow": 0,
+  "endRow": 2,
+  "totalRows": 2,
+  "data": [
+    {
+      "name": "volcoll-1",
+      "replication_partner": ""
+    },
+    {
+      "name": "volcoll-6",
+      "replication_partner": ""
+    }
+  ]
+}

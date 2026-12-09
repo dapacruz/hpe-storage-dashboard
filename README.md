@@ -42,8 +42,10 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * **Array details** (click a row): capacity chart and forecast, data reduction, volume vs snapshot usage, member
   arrays, hardware, top volumes, alarms, recent events, the array's logs, and 24-hour or 7-day performance charts
   (IOPS, throughput, latency, queue depth; read and write).
-* **Volume details** (click a row in the Volumes view): the volume's details, capacity as the array shows it, and
-  the same 24-hour or 7-day charts.
+* **Volume details** (click a row in the Volumes view): the volume's details (description, target IQN), capacity as
+  the array shows it (with its volume limit, compression and deduplication), and the same 24-hour or 7-day charts.
+  Encryption, serial number, volume collection and replication partner are columns; the partner comes from the
+  volume's collection, and compression from its performance policy.
 * **Global filter** (top of the page): narrows the table and every panel to the matching arrays. The tiles and
   fleet totals stay fleet-wide, so a filter left on never hides a problem from the summary.
 * **Themes**: a color theme picker at the top of the page.

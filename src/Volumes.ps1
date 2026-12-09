@@ -19,7 +19,8 @@ $volumeVersion = 0
 $volumeJson    = @{ Version = -1; Body = $null }
 $volumeError   = $null   # why the last update gave no volumes, shown in the Volumes view
 $VolumeFields  = 'Name', 'Pool', 'Folder', 'Policy', 'Online', 'SizeBytes', 'UsedBytes', 'WrittenBytes', 'SnapBytes', 'Snaps', 'Connections',
-                 'ReadIops', 'WriteIops', 'ReadThroughput', 'WriteThroughput', 'ReadLatency', 'WriteLatency'
+                 'Encryption', 'Serial', 'Collection', 'ReplicationRole', 'ReplicationPartner', 'Description', 'Target',
+                 'Compression', 'Dedupe', 'LimitPercent', 'ReadIops', 'WriteIops', 'ReadThroughput', 'WriteThroughput', 'ReadLatency', 'WriteLatency'
 $nanRing       = [double[]]::new($VolumeSlots)
 for ($i = 0; $i -lt $VolumeSlots; $i++) { $nanRing[$i] = [double]::NaN }
 
@@ -249,6 +250,11 @@ function Get-VolumesJson {
                 [void]$sb.Append(',"wr":').Append((ConvertTo-JsonValue $(if ($v.PSObject.Properties['WrittenBytes']) { $v.WrittenBytes } else { $null })))
                 [void]$sb.Append(',"snap":').Append((ConvertTo-JsonValue $v.SnapBytes)).Append(',"snaps":').Append((ConvertTo-JsonValue $v.Snaps))
                 [void]$sb.Append(',"conns":').Append((ConvertTo-JsonValue $v.Connections))
+                [void]$sb.Append(',"enc":').Append((ConvertTo-JsonValue $v.Encryption)).Append(',"sn":').Append((ConvertTo-JsonValue $v.Serial))
+                [void]$sb.Append(',"vc":').Append((ConvertTo-JsonValue $v.Collection)).Append(',"rr":').Append((ConvertTo-JsonValue $v.ReplicationRole))
+                [void]$sb.Append(',"rp":').Append((ConvertTo-JsonValue $v.ReplicationPartner)).Append(',"desc":').Append((ConvertTo-JsonValue $v.Description))
+                [void]$sb.Append(',"tgt":').Append((ConvertTo-JsonValue $v.Target)).Append(',"cmp":').Append((ConvertTo-JsonValue $v.Compression))
+                [void]$sb.Append(',"dd":').Append((ConvertTo-JsonValue $v.Dedupe)).Append(',"lim":').Append((ConvertTo-JsonValue $v.LimitPercent))
                 [void]$sb.Append(',"ri":').Append((ConvertTo-JsonValue $v.ReadIops)).Append(',"wi":').Append((ConvertTo-JsonValue $v.WriteIops))
                 [void]$sb.Append(',"rt":').Append((ConvertTo-JsonValue $v.ReadThroughput)).Append(',"wt":').Append((ConvertTo-JsonValue $v.WriteThroughput))
                 [void]$sb.Append(',"rl":').Append((ConvertTo-JsonValue $v.ReadLatency)).Append(',"wl":').Append((ConvertTo-JsonValue $v.WriteLatency))

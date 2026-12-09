@@ -48,12 +48,13 @@
     },
     {
       "file": "rest-volumes-fields-0.json",
-      "call": "volumes/detail?fields=name,avg_stats_last_5mins,size,total_usage_bytes,snap_usage_uncompressed_bytes,num_snaps,num_connections,perfpolicy_name,online,pool_name,folder_name,vol_usage_uncompressed_bytes&startRow=0",
+      "call": "volumes/detail?fields=name,avg_stats_last_5mins,size,total_usage_bytes,snap_usage_uncompressed_bytes,num_snaps,num_connections,perfpolicy_name,online,pool_name,folder_name,vol_usage_uncompressed_bytes,encryption_cipher,serial_number,volcoll_name,replication_role,description,target_name,dedupe_enabled,limit&startRow=0",
       "rows": 35,
       "keptRows": 20,
       "startRow": 0,
       "endRow": 35,
-      "totalRows": 35
+      "totalRows": 35,
+      "note": "Made from rest-volumes-0.json (the same rows, these fields) when the field list grew."
     },
     {
       "file": "rest-volumes-0.json",
@@ -63,6 +64,26 @@
       "startRow": 0,
       "endRow": 35,
       "totalRows": 35
+    },
+    {
+      "file": "rest-volume_collections-0.json",
+      "call": "volume_collections/detail?fields=name,replication_partner&startRow=0",
+      "rows": 2,
+      "keptRows": 2,
+      "startRow": 0,
+      "endRow": 2,
+      "totalRows": 2,
+      "note": "Written by hand, not captured: names from the volume pages, partners matching the volumes' owners."
+    },
+    {
+      "file": "rest-performance_policies-0.json",
+      "call": "performance_policies/detail?fields=name,compress&startRow=0",
+      "rows": 1,
+      "keptRows": 1,
+      "startRow": 0,
+      "endRow": 1,
+      "totalRows": 1,
+      "note": "Written by hand, not captured: names from the volume pages, partners matching the volumes' owners."
     },
     {
       "file": "rest-events-critical-0.json",

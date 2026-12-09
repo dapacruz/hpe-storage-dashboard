@@ -1,0 +1,11 @@
+{
+  "startRow": 0,
+  "endRow": 1,
+  "totalRows": 1,
+  "data": [
+    {
+      "name": "perfpolicy-1",
+      "compress": true
+    }
+  ]
+}

@@ -7,7 +7,8 @@ Captures sample responses from live arrays, scrubbed, as test fixtures for the d
 
 .DESCRIPTION
 Logs in to each array through Connect-HPEGroup.ps1, exactly as the dashboard does, and saves what the dashboard
-reads: the group, member arrays, alarms, and the controllers, shelves, disks, volumes and events pages. It only
+reads: the group, member arrays, alarms, and the controllers, shelves, disks, volumes, volume collections,
+performance policies and events pages. It only
 ever sends GET requests, so it changes nothing on the array.
 
 Everything is scrubbed in memory before it is written, so no real names reach the disk:
@@ -223,8 +224,12 @@ function Save-RestPages {
     $first
 }
 
+# The field lists the dashboard asks for (Collector.ps1).
 $volumeFields = @('name', 'avg_stats_last_5mins', 'size', 'total_usage_bytes', 'snap_usage_uncompressed_bytes', 'num_snaps',
-    'num_connections', 'perfpolicy_name', 'online', 'pool_name', 'folder_name', 'vol_usage_uncompressed_bytes')
+    'num_connections', 'perfpolicy_name', 'online', 'pool_name', 'folder_name', 'vol_usage_uncompressed_bytes',
+    'encryption_cipher', 'serial_number', 'volcoll_name', 'replication_role', 'description', 'target_name', 'dedupe_enabled', 'limit')
+$volcollFields = @('name', 'replication_partner')
+$policyFields  = @('name', 'compress')
 
 for ($i = 0; $i -lt $ArrayNameOrIPAddress.Count; $i++) {
     $target  = $ArrayNameOrIPAddress[$i].Trim()
@@ -253,6 +258,9 @@ for ($i = 0; $i -lt $ArrayNameOrIPAddress.Count; $i++) {
         # Volumes: the short field list the dashboard asks for first, then every field (its fallback).
         $null       = Save-RestPages -Fixture $fixture -Label 'volumes-fields' -Resource 'volumes' -Query @{ fields = $volumeFields }
         $volumePage = Save-RestPages -Fixture $fixture -Label 'volumes' -Resource 'volumes'
+        # Each volume's replication partner comes from its volume collection, its compression from its policy.
+        $null = Save-RestPages -Fixture $fixture -Label 'volume_collections' -Resource 'volume_collections' -Query @{ fields = $volcollFields }
+        $null = Save-RestPages -Fixture $fixture -Label 'performance_policies' -Resource 'performance_policies' -Query @{ fields = $policyFields }
 
         $eventPage = $null
         foreach ($severity in 'critical', 'warning', 'notice') {
@@ -344,7 +352,7 @@ function Protect-Text {
     $script:scrubber.Replace($Text, $script:replaceMatch)
 }
 
-$safeKey   = '(^|_)(state|status|type|model|version|severity|category|role|side|slot|mode|level|protocol|raid|health|vendor|firmware|partial|speed|bank|tier|encoding|units?|format)(_|$)|^(shelf_location|apply_to|iscsi_target_scope|offline_reason)$'
+$safeKey   = '(^|_)(state|status|type|model|version|severity|category|role|cipher|side|slot|mode|level|protocol|raid|health|vendor|firmware|partial|speed|bank|tier|encoding|units?|format)(_|$)|^(shelf_location|apply_to|iscsi_target_scope|offline_reason)$'
 $safeValue = '^(true|false|yes|no|none|null|n/a|ok|okay|normal|good|unknown|online|offline|active|standby|enabled|disabled|[A-Za-z]|[-+]?\d+([.:]\d+)*)$'
 # Lists whose entries are named by the array itself (fan1, "reallocated sector count"), not by a person.
 $safeParent = 'sensors?$|^fans$|^power_supplies$|^smart_attribute_list$'

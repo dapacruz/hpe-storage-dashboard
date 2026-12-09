@@ -420,7 +420,7 @@ tr.detail-row .xwrap { position: sticky; left: 0; width: var(--scroll-w, 100%); 
 @media (min-width: 1100px) { .vdetail-row .detail { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dcard h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .dcard .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; }
-.dcard .kv dt { color: var(--muted); } .dcard .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.dcard .kv dt { color: var(--muted); } .dcard .kv dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dcard .kv.eff { margin: 4px 0 10px; font-size: 12.5px; }
 .dcard .kv.eff dt { white-space: pre; }
 .dcard table { width: 100%; font-size: 12.5px; }

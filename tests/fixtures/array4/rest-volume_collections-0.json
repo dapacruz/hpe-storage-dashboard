@@ -1,0 +1,19 @@
+{
+  "startRow": 0,
+  "endRow": 3,
+  "totalRows": 3,
+  "data": [
+    {
+      "name": "volcoll-4",
+      "replication_partner": "array2"
+    },
+    {
+      "name": "volcoll-5",
+      "replication_partner": "array2"
+    },
+    {
+      "name": "volcoll-8",
+      "replication_partner": "owned-by-group-1"
+    }
+  ]
+}

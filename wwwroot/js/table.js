@@ -2,7 +2,7 @@
 import { cancelPrefetch, prefetchVolumeSeries, refreshVolumeSeries, toggleVolumeDetail, volumeDetailRow, volumeKey } from './volumedetail.js';
 import { $, addQd, alarmTip, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
 import { state } from './state.js';
-import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volFree, volFreePct, volUsed, volFreeSev, volStale, volUsedPct } from './columns.js';
+import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volEncryption, volFree, volFreePct, volReplication, volUsed, volFreeSev, volStale, volUsedPct } from './columns.js';
 import { closeFilterPopover, compileFilter, describe, openAtPress, setColumnFilter, toggleFilterPopover, visibleRows } from './filters.js';
 import { SPIKE_LABEL, renderMeta, renderVolumePerf, spikeTip, spikesFor } from './tiles.js';
 import { detailRow, toggleDetail } from './detail.js';
@@ -362,6 +362,10 @@ export function renderVolumeRows() {
     ac.append(ag); cells.array = ac;
     const textCell = t => { const td = el('td', 'dim shrink'); td.append(el('div', 'clip', t || '—')); if (t) td.title = t; return td; };
     cells.pool = textCell(v.Pool); cells.folder = textCell(v.Folder); cells.policy = textCell(v.Policy);
+    cells.enc = el('td', 'dim', volEncryption(v) || '—'); cells.serial = textCell(v.Serial); cells.volcoll = textCell(v.Collection);
+    cells.partner = textCell(v.ReplicationPartner);
+    const repl = volReplication(v);
+    if (repl) cells.partner.title = repl + (v.ReplicationPartner ? `: ${v.ReplicationPartner}` : ' (partner not known)');
     cells.size = el('td', 'num dim', sizeOrDash(v.SizeBytes));
     const uc = el('td', 'num dim', sizeOrDash(volUsed(v)));
     const pct = volUsedPct(v);
@@ -430,6 +434,8 @@ export async function loadVolumes(force) {
       const sr = x.s || [[], [], []];
       return { isVolume: true, Name: x.n, Array: x.a, Pool: x.pool, Folder: x.folder, Policy: x.pp, Online: x.on,
                SizeBytes: x.size, UsedBytes: x.used, WrittenBytes: x.wr, SnapBytes: x.snap, Snaps: x.snaps, Connections: x.conns, At: x.at * 1000,
+               Encryption: x.enc, Serial: x.sn, Collection: x.vc, ReplicationRole: x.rr, ReplicationPartner: x.rp,
+               Description: x.desc, Target: x.tgt, Compression: x.cmp, Dedupe: x.dd, LimitPercent: x.lim,
                ReadIops: x.ri, WriteIops: x.wi, ReadThroughput: x.rt, WriteThroughput: x.wt, ReadLatency: x.rl, WriteLatency: x.wl,
                spark: addQd({ iops: sr[0], tp: sr[1], lat: sr[2], iopsNow: iops, tpNow: tp, latNow: lat }) };
     });

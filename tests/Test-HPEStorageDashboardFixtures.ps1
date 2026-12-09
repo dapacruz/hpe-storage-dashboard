@@ -269,6 +269,27 @@ try {
         $want  = @((Read-Json -Path (Join-Path -Path $FixturePath -ChildPath $scenario.Fixture -AdditionalChildPath $page)).data).Count
         $found = @($rows | Where-Object -FilterScript { $_.a -eq $scenario.Target }).Count
         Assert-That -Condition ($found -eq $want) -Message "/api/volumes has $found volumes for $($scenario.Target), fixture has $want"
+
+        # Each volume's settings, with its partner from its volume collection and compression from its policy.
+        $folder     = Join-Path -Path $FixturePath -ChildPath $scenario.Fixture
+        $partnerOf  = @{}
+        foreach ($vc in (Read-Json -Path (Join-Path -Path $folder -ChildPath 'rest-volume_collections-0.json')).data) { $partnerOf[$vc.name] = $vc.replication_partner }
+        $compressOf = @{}
+        foreach ($pp in (Read-Json -Path (Join-Path -Path $folder -ChildPath 'rest-performance_policies-0.json')).data) { $compressOf[$pp.name] = $pp.compress }
+        foreach ($fv in (Read-Json -Path (Join-Path -Path $folder -ChildPath $page)).data) {
+            $v = $rows | Where-Object -FilterScript { $_.a -eq $scenario.Target -and $_.n -eq $fv.name } | Select-Object -First 1
+            if (-not $v) { continue }
+            $orNull  = { param($x) if ("$x" -eq '') { $null } else { $x } }
+            $expect  = [ordered]@{
+                enc = & $orNull $fv.encryption_cipher; sn = & $orNull $fv.serial_number; vc = & $orNull $fv.volcoll_name
+                rr = & $orNull $fv.replication_role; rp = & $orNull $(if ($fv.volcoll_name) { $partnerOf[$fv.volcoll_name] })
+                desc = & $orNull $fv.description; tgt = & $orNull $fv.target_name; cmp = $compressOf[$fv.perfpolicy_name]
+                dd = $fv.dedupe_enabled; lim = $fv.limit
+            }
+            foreach ($k in $expect.Keys) {
+                Assert-That -Condition ("$($v.$k)" -eq "$($expect[$k])") -Message "$($scenario.Target) $($fv.name): /api/volumes $k is '$($v.$k)', fixture has '$($expect[$k])'"
+            }
+        }
     }
     if ($rows.Count) {
         $first  = $rows[0]

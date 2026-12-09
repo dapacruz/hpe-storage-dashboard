@@ -44,6 +44,21 @@ $runspaceHelpers = {
             $restStart = $restEnd
         }
     }
+
+    # Every row of a REST listing, asking for just -Fields. If the array rejects any of those names (an older
+    # NimbleOS without one of them), it asks again for every field.
+    $readRestList = {
+        param($Module, [string]$ResourcePath, [string[]]$Fields)
+        $listRows = [System.Collections.Generic.List[object]]::new()
+        try {
+            & $readRestPages $Module $ResourcePath @{ fields = $Fields } { param($Rows) $listRows.AddRange([object[]]$Rows) }
+        }
+        catch {
+            $listRows.Clear()
+            & $readRestPages $Module $ResourcePath @{} { param($Rows) $listRows.AddRange([object[]]$Rows) }
+        }
+        , $listRows
+    }
 }
 
 # A row of the table as the collector starts it: every field a row has, with its starting value. The one place
@@ -427,24 +442,10 @@ $collector = {
                     # Units are as the array reports them: throughput in bytes/s, latency in microseconds.
                     try {
                         $toolkit     = (Get-Command -Name Get-NSVolume -ErrorAction Stop).Module
-                        $volumeStats = [System.Collections.Generic.List[object]]::new()
-                        foreach ($useFields in $true, $false) {
-                            $volumeStats.Clear()
-                            try {
-                                $query = @{}
-                                if ($useFields) {
-                                    # If the array rejects any of these names, the fallback below asks for every field instead.
-                                    $query.fields = @('name', 'avg_stats_last_5mins', 'size', 'total_usage_bytes',
-                                        'snap_usage_uncompressed_bytes', 'num_snaps', 'num_connections', 'perfpolicy_name',
-                                        'online', 'pool_name', 'folder_name', 'vol_usage_uncompressed_bytes')
-                                }
-                                & $readRestPages $toolkit 'volumes/detail' $query { param($Rows) $volumeStats.AddRange([object[]]$Rows) }
-                                break    # this attempt worked; the fallback without 'fields' isn't needed
-                            }
-                            catch {
-                                if (-not $useFields) { throw }
-                            }
-                        }
+                        $volumeStats = & $readRestList $toolkit 'volumes/detail' @('name', 'avg_stats_last_5mins', 'size',
+                            'total_usage_bytes', 'snap_usage_uncompressed_bytes', 'num_snaps', 'num_connections', 'perfpolicy_name',
+                            'online', 'pool_name', 'folder_name', 'vol_usage_uncompressed_bytes', 'encryption_cipher',
+                            'serial_number', 'volcoll_name', 'replication_role', 'description', 'target_name', 'dedupe_enabled', 'limit')
 
                         $ri = 0.0; $wi = 0.0; $rt = 0.0; $wt = 0.0; $rl = 0.0; $wl = 0.0
                         $perVolume = foreach ($v in $volumeStats) {
@@ -461,6 +462,23 @@ $collector = {
                                 Latency    = if (($vri + $vwi) -gt 0) { ($vrl * $vri + $vwl * $vwi) / ($vri + $vwi) } else { $null }
                             }
                         }
+                        # A volume's replication partner is its volume collection's, and its compression its performance
+                        # policy's. Both lists are small; without them those two details show as unknown.
+                        $partnerOf  = @{}
+                        $compressOf = @{}
+                        try {
+                            foreach ($vc in (& $readRestList $toolkit 'volume_collections/detail' @('name', 'replication_partner'))) {
+                                $partnerOf[[string](& $readProp $vc 'name')] = & $readProp $vc 'replication_partner'
+                            }
+                        }
+                        catch { $partnerOf = $null }
+                        try {
+                            foreach ($policyRow in (& $readRestList $toolkit 'performance_policies/detail' @('name', 'compress'))) {
+                                $compressOf[[string](& $readProp $policyRow 'name')] = & $readProp $policyRow 'compress'
+                            }
+                        }
+                        catch { $compressOf = $null }
+
                         # Every volume, for the table's Volumes view. Volumes without stats (offline) are listed too.
                         # Units: size is MiB on the REST API, usage in bytes; stats as above.
                         $volumeList = [System.Collections.Generic.List[object]]::new()
@@ -473,11 +491,13 @@ $collector = {
                                 $vrt = [double](& $readProp $st 'read_throughput'); $vwt = [double](& $readProp $st 'write_throughput')
                                 $vrl = & $readProp $st 'read_latency'; $vwl = & $readProp $st 'write_latency'
                             }
+                            $policy  = & $readProp $v 'perfpolicy_name'
+                            $volcoll = & $readProp $v 'volcoll_name'
                             $volumeList.Add([pscustomobject]@{
                                 Name        = [string](& $readProp $v 'name')
                                 Pool        = & $readProp $v 'pool_name'
                                 Folder      = & $readProp $v 'folder_name'
-                                Policy      = & $readProp $v 'perfpolicy_name'
+                                Policy      = $policy
                                 Online      = & $readProp $v 'online'
                                 SizeBytes   = if ($null -ne $sizeMib) { [double]$sizeMib * 1MB } else { $null }
                                 UsedBytes   = & $readProp $v 'total_usage_bytes'
@@ -485,6 +505,16 @@ $collector = {
                                 SnapBytes   = & $readProp $v 'snap_usage_uncompressed_bytes'    # the array UI's Snapshot Usage (compressed is smaller; populated is their logical size)
                                 Snaps       = & $readProp $v 'num_snaps'
                                 Connections = & $readProp $v 'num_connections'
+                                Encryption  = & $readProp $v 'encryption_cipher'    # 'none' or the cipher, e.g. 'aes_256_xts'
+                                Serial      = & $readProp $v 'serial_number'
+                                Collection  = $volcoll
+                                ReplicationRole    = & $readProp $v 'replication_role'    # e.g. 'no_replication', 'periodic_snapshot_upstream'
+                                ReplicationPartner = if ($volcoll -and $partnerOf) { $partnerOf[[string]$volcoll] } else { $null }
+                                Description = & $readProp $v 'description'
+                                Target      = & $readProp $v 'target_name'    # iSCSI IQN or Fibre Channel WWNN
+                                Compression = if ($policy -and $compressOf) { $compressOf[[string]$policy] } else { $null }
+                                Dedupe      = & $readProp $v 'dedupe_enabled'
+                                LimitPercent = & $readProp $v 'limit'    # usage limit, % of size
                                 ReadIops    = $vri; WriteIops = $vwi; ReadThroughput = $vrt; WriteThroughput = $vwt
                                 ReadLatency = $vrl; WriteLatency = $vwl
                             })

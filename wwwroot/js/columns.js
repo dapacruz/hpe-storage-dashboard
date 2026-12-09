@@ -84,6 +84,15 @@ export const VOL_COLUMNS = [
     csv: v => [['Folder', v.Folder || '']] },
   { key: 'policy', label: 'Perf policy', sort: v => (v.Policy || '').toLowerCase(), text: v => [v.Policy || '—'],
     csv: v => [['Perf policy', v.Policy || '']] },
+  { key: 'enc',    label: 'Encryption', sort: v => volEncryption(v) || '', text: v => [volEncryption(v) || '—'],
+    csv: v => [['Encryption', volEncryption(v) || '']] },
+  { key: 'serial', label: 'Serial number', sort: v => (v.Serial || '').toLowerCase(), text: v => [v.Serial || '—'],
+    csv: v => [['Serial number', v.Serial || '']] },
+  { key: 'volcoll', label: 'Volume collection', sort: v => (v.Collection || '').toLowerCase(), text: v => [v.Collection || '—'],
+    csv: v => [['Volume collection', v.Collection || '']] },
+  { key: 'partner', label: 'Replication partner', sort: v => (v.ReplicationPartner || '').toLowerCase(),
+    text: v => [v.ReplicationPartner || '—', volReplication(v)],
+    csv: v => [['Replication partner', v.ReplicationPartner || ''], ['Replication', volReplication(v)]] },
   { key: 'size',   label: 'Size',   num: true, sort: v => v.SizeBytes ?? -1, text: v => [sizeOrDash(v.SizeBytes)],
     csv: v => [['Size (GiB)', GIBN(v.SizeBytes)]] },
   { key: 'used',   label: 'Used',   num: true, sort: v => volUsed(v) ?? -1, text: v => [sizeOrDash(volUsed(v)), volUsedPct(v)],
@@ -109,6 +118,18 @@ export const VOL_COLUMNS = [
 ];
 
 export const sizeOrDash = b => b == null ? '—' : size(b);
+
+// A volume's encryption as the array UI words it: 'aes_256_xts' is AES-256-XTS.
+export const volEncryption = v => !v.Encryption ? null : v.Encryption === 'none' ? 'None' : v.Encryption.replace(/_/g, '-').toUpperCase();
+
+// Which way a volume replicates, from its replication role: 'periodic_snapshot_upstream' replicates to its
+// partner, '..._downstream' is a replica from it. '' when it doesn't replicate (or the array didn't say).
+export function volReplication(v) {
+  const r = v.ReplicationRole || '';
+  const sync = r.startsWith('synchronous');
+  return r.endsWith('_upstream') ? (sync ? 'Synchronously replicates to the partner' : 'Replicates to the partner')
+    : r.endsWith('_downstream') ? (sync ? 'Synchronous replica from the partner' : 'Replica from the partner') : '';
+}
 
 // Free space inside a volume: its size less the data written to it (uncompressed, as the host sees it). Older
 // NimbleOS without that figure: size less Used without the snapshots.

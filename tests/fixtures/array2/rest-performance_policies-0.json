@@ -1,0 +1,23 @@
+{
+  "startRow": 0,
+  "endRow": 4,
+  "totalRows": 4,
+  "data": [
+    {
+      "name": "default",
+      "compress": true
+    },
+    {
+      "name": "perfpolicy-1",
+      "compress": true
+    },
+    {
+      "name": "perfpolicy-3",
+      "compress": true
+    },
+    {
+      "name": "perfpolicy-5",
+      "compress": true
+    }
+  ]
+}
