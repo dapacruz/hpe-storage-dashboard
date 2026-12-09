@@ -40,7 +40,7 @@ if ($null -eq $Credential) {
 
 $map = Import-PowerShellDataFile -LiteralPath $MappingFile -ErrorAction Stop
 
-# Case-insensitive lookup — hostnames aren't case-sensitive
+# Case-insensitive lookup - hostnames aren't case-sensitive
 $lookup = [System.Collections.Generic.Dictionary[string, string]]::new(
     [System.StringComparer]::OrdinalIgnoreCase)
 foreach ($key in $map.Keys) {
