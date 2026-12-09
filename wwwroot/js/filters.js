@@ -1,14 +1,13 @@
 // Global filter, table search and column filters, tile filters, and the rows they leave visible.
 import { $, FAILED, REACHABLE, el, hwSev } from './format.js';
 import { state } from './state.js';
-import { COL, COLUMNS, SPARK_COLS, orderedColumns } from './columns.js';
-import { VOL_PAGE, renderRows, setTableView } from './table.js';
+import { COL, COLUMNS } from './columns.js';
+import { VOL_PAGE, compareRows, renderHead, renderRows, setTableView } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles } from './tiles.js';
 import { renderAlarmsList } from './alarms.js';
 import { renderEventsList } from './events.js';
 import { renderLogsList } from './logs.js';
 import { renderPerfMap } from './perf.js';
-import { render } from './main.js';
 
 // ----- Global array filter -----
 // Narrows the table, Alarms, Events, Logs and Performance to arrays whose name, group, model or PowerShell ArrayType
@@ -100,70 +99,6 @@ export const matches = (re, values) => values.some(v => re.test(v === null || v 
 export const passes = (f, values) => f.negate ? !matches(f.re, values) : matches(f.re, values);
 
 export const describe = f => (f.negate ? 'NOT ' : '') + `/${f.negate ? f.text.slice(1) : f.text}/i`;
-
-// ----- Sorting -----
-
-export function onHeaderClick(key, additive) {
-  const i = state.sort.findIndex(s => s.key === key);
-  if (additive) {
-    if (i >= 0) state.sort[i].dir *= -1;           // already a level: flip it in place
-    else state.sort.push({ key, dir: 1 });          // new level appended in click order
-  } else {
-    const dir = (i >= 0 && state.sort.length === 1) ? -state.sort[0].dir : 1;
-    state.sort = [{ key, dir }];                    // plain click: this column only
-  }
-  render();
-}
-
-export function compareRows(a, b) {
-  for (const s of state.sort) {
-    const x = COL[s.key].sort(a), y = COL[s.key].sort(b);
-    if (x < y) return -s.dir;
-    if (x > y) return s.dir;
-  }
-  return a.Name.localeCompare(b.Name) || (a.Array || '').localeCompare(b.Array || '');
-}
-
-// ----- Header -----
-
-export const FUNNEL = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">' +
-               '<path d="M1.5 2.5h13l-5 6v5l-3 1.5v-6.5z" fill="currentColor"/></svg>';
-
-export function renderHead() {
-  const head = $('head');
-  head.replaceChildren();
-  const multi = state.sort.length > 1;
-  for (const c of orderedColumns()) {
-    const level = state.sort.findIndex(s => s.key === c.key);
-    const filtered = !!state.colFilters[c.key];
-    const th = el('th', [c.num ? 'num' : '', SPARK_COLS.has(c.key) ? 'rspark' : '', level >= 0 ? 'sorted' : '', filtered ? 'filtered' : ''].join(' ').trim());
-    th.title = 'Click to sort · Ctrl+click to add as another sort level';
-    th.setAttribute('aria-sort', level < 0 ? 'none' : state.sort[level].dir > 0 ? 'ascending' : 'descending');
-
-    const inner = el('span', 'th-inner');
-    const sortBtn = el('button', 'th-sort');    // clicks reach the header's handler; Enter/Space work from the keyboard
-    sortBtn.type = 'button';
-    sortBtn.append(el('span', 'th-label', c.label));
-    sortBtn.append(el('span', 'arrow', level >= 0 && state.sort[level].dir < 0 ? '▼' : '▲'));
-    if (multi && level >= 0) sortBtn.append(el('span', 'prio', String(level + 1)));
-    inner.append(sortBtn);
-
-    const fb = el('button', 'fbtn' + (filtered ? ' active' : ''));
-    fb.type = 'button';
-    fb.dataset.key = c.key;
-    fb.title = filtered ? `Filter: ${describe(state.colFilters[c.key])}` : `Filter ${c.label}`;
-    fb.setAttribute('aria-label', fb.title);
-    fb.innerHTML = FUNNEL;
-    fb.addEventListener('pointerdown', () => { fb.openAtPress = state.openFilter === c.key; });
-    fb.addEventListener('click', e => { e.stopPropagation(); toggleFilterPopover(c.key, th, openAtPress(fb) ?? state.openFilter === c.key); });
-    inner.append(fb);
-
-    th.append(inner);
-    th.addEventListener('click', e => onHeaderClick(c.key, e.ctrlKey || e.metaKey));
-    th.dataset.col = c.key;
-    head.append(th);
-  }
-}
 
 // ----- Column filter popover -----
 

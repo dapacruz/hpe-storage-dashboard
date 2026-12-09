@@ -1,12 +1,77 @@
 // The Arrays/Volumes table: rows, the view switch, fit-to-width, copy buttons and row sparklines.
 import { cancelPrefetch, prefetchVolumeSeries, refreshVolumeSeries, toggleVolumeDetail, volumeDetailRow, volumeKey } from './volumedetail.js';
-import { $, addQd, alarmTip, el, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
+import { $, addQd, alarmTip, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
 import { state } from './state.js';
-import { COL, COLUMNS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volFree, volFreePct, volUsed, volFreeSev, volStale, volUsedPct } from './columns.js';
-import { closeFilterPopover, compileFilter, setColumnFilter, visibleRows } from './filters.js';
-import { SPIKE_LABEL, arrayFilterText, renderMeta, renderVolumePerf, spikeTip, spikesFor } from './tiles.js';
+import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volFree, volFreePct, volUsed, volFreeSev, volStale, volUsedPct } from './columns.js';
+import { closeFilterPopover, compileFilter, describe, openAtPress, setColumnFilter, toggleFilterPopover, visibleRows } from './filters.js';
+import { SPIKE_LABEL, renderMeta, renderVolumePerf, spikeTip, spikesFor } from './tiles.js';
 import { detailRow, toggleDetail } from './detail.js';
-import { render, scrollBehavior, setOn } from './main.js';
+import { render } from './main.js';
+import { scrollToArrayRow, scrollToTable, setOn } from './ui.js';
+
+// ----- Sorting -----
+
+export function onHeaderClick(key, additive) {
+  const i = state.sort.findIndex(s => s.key === key);
+  if (additive) {
+    if (i >= 0) state.sort[i].dir *= -1;           // already a level: flip it in place
+    else state.sort.push({ key, dir: 1 });          // new level appended in click order
+  } else {
+    const dir = (i >= 0 && state.sort.length === 1) ? -state.sort[0].dir : 1;
+    state.sort = [{ key, dir }];                    // plain click: this column only
+  }
+  render();
+}
+
+export function compareRows(a, b) {
+  for (const s of state.sort) {
+    const x = COL[s.key].sort(a), y = COL[s.key].sort(b);
+    if (x < y) return -s.dir;
+    if (x > y) return s.dir;
+  }
+  return a.Name.localeCompare(b.Name) || (a.Array || '').localeCompare(b.Array || '');
+}
+
+// ----- Header -----
+
+const FUNNEL = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">' +
+               '<path d="M1.5 2.5h13l-5 6v5l-3 1.5v-6.5z" fill="currentColor"/></svg>';
+
+export function renderHead() {
+  const head = $('head');
+  head.replaceChildren();
+  const multi = state.sort.length > 1;
+  for (const c of orderedColumns()) {
+    const level = state.sort.findIndex(s => s.key === c.key);
+    const filtered = !!state.colFilters[c.key];
+    const th = el('th', [c.num ? 'num' : '', SPARK_COLS.has(c.key) ? 'rspark' : '', level >= 0 ? 'sorted' : '', filtered ? 'filtered' : ''].join(' ').trim());
+    th.title = 'Click to sort · Ctrl+click to add as another sort level';
+    th.setAttribute('aria-sort', level < 0 ? 'none' : state.sort[level].dir > 0 ? 'ascending' : 'descending');
+
+    const inner = el('span', 'th-inner');
+    const sortBtn = el('button', 'th-sort');    // clicks reach the header's handler; Enter/Space work from the keyboard
+    sortBtn.type = 'button';
+    sortBtn.append(el('span', 'th-label', c.label));
+    sortBtn.append(el('span', 'arrow', level >= 0 && state.sort[level].dir < 0 ? '▼' : '▲'));
+    if (multi && level >= 0) sortBtn.append(el('span', 'prio', String(level + 1)));
+    inner.append(sortBtn);
+
+    const fb = el('button', 'fbtn' + (filtered ? ' active' : ''));
+    fb.type = 'button';
+    fb.dataset.key = c.key;
+    fb.title = filtered ? `Filter: ${describe(state.colFilters[c.key])}` : `Filter ${c.label}`;
+    fb.setAttribute('aria-label', fb.title);
+    fb.innerHTML = FUNNEL;
+    fb.addEventListener('pointerdown', () => { fb.openAtPress = state.openFilter === c.key; });
+    fb.addEventListener('click', e => { e.stopPropagation(); toggleFilterPopover(c.key, th, openAtPress(fb) ?? state.openFilter === c.key); });
+    inner.append(fb);
+
+    th.append(inner);
+    th.addEventListener('click', e => onHeaderClick(c.key, e.ctrlKey || e.metaKey));
+    th.dataset.col = c.key;
+    head.append(th);
+  }
+}
 
 export function statusPill(r) {
   const p = el('span', 'pill ' + (PILL_CLASS[r.Status] || 'error'), STATUS_LABEL[r.Status] || r.Status);
@@ -410,19 +475,16 @@ export function setTableView(v) {
 
 export function showVolumesFor(name) {
   setTableView('volumes');
-  setColumnFilter('array', arrayFilterText(name));
+  setColumnFilter('array', exactFilterText(name));
   state.volLimit = VOL_PAGE;
   renderRows();
-  $('rows').closest('.card').scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+  scrollToTable();
 }
 
 export function showArray(name) {
   setTableView('arrays');
   if (state.detail.name !== name) toggleDetail(name);
-  requestAnimationFrame(() => {
-    const row = [...document.querySelectorAll('#rows tr.row')].find(tr => tr.querySelector('a.array')?.firstChild?.textContent === name);
-    (row || $('rows')).scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
-  });
+  scrollToArrayRow(name, { block: 'center', orTable: true });
 }
 
 // Fit to width, when the table is wider than its box: first the compact layout (tighter padding, wrapping header

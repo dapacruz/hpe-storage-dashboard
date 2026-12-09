@@ -4,7 +4,13 @@ import { state } from './state.js';
 import { COLUMNS } from './columns.js';
 import { compileFilter, passes, withClearButton } from './filters.js';
 import { closeDetails, renderRows, rowAnim, showVolumesFor } from './table.js';
-import { setOn } from './main.js';
+import { scrollToArrayRow, setOn } from './ui.js';
+
+// Opens an array's details (if they aren't open already) and scrolls its row into view.
+export function openArrayDetail(name) {
+  if (state.detail.name !== name) toggleDetail(name);
+  scrollToArrayRow(name);
+}
 
 let opening = 0;
 export async function toggleDetail(name) {

@@ -2,26 +2,17 @@
 import { $, addQd } from './format.js';
 import { state } from './state.js';
 import { applyColumnVisibility, defaultOrder, exportCsv, loadColumnOrder, loadHiddenColumns, lsKey, renderColumnMenu, setColumnOrder, toggleColumnMenu } from './columns.js';
-import { closeFilterPopover, compileFilter, openAtPress, renderHead, renderScopebar, setColumnFilter, setGlobalFilter, wirePopovers, withClearButton } from './filters.js';
-import { VOL_PAGE, fitColumns, loadVolumes, renderRows, setTableView, updateFitNote } from './table.js';
+import { closeFilterPopover, compileFilter, openAtPress, renderScopebar, setColumnFilter, setGlobalFilter, wirePopovers, withClearButton } from './filters.js';
+import { VOL_PAGE, fitColumns, loadVolumes, renderHead, renderRows, setTableView, updateFitNote } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles, renderVolumePerf, updateIcon } from './tiles.js';
 import { renderAlarmsHead, renderAlarmsList } from './alarms.js';
 import { loadEvents, renderEventsHead, renderEventsList } from './events.js';
 import { loadLogs, renderLogsHead, renderLogsList } from './logs.js';
 import { loadPerfMap, renderPerfHead, renderPerfMap, savePerfPrefs } from './perf.js';
 import { loadDetail, loadPerfSeries } from './detail.js';
+import { scrollBehavior, showError } from './ui.js';
 
 export function render() { renderScopebar(); renderHead(); renderTiles(); renderFleet(); renderFleetPerf(); renderVolumePerf(); renderRows(); renderMeta(); updateIcon(); renderAlarmsHead(); renderEventsHead(); renderLogsHead(); renderPerfHead(); }
-
-// The banner is a live region: only touch it when the message changes, so a repeated error isn't re-announced every poll.
-export function showError(msg) { const b = $('banner'); if (b.textContent === msg) return; b.textContent = msg; b.style.display = msg ? 'block' : 'none'; }
-
-export function setOn(b, on) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
-
-// Smooth scrolling once the page has rendered.
-export const scrollBehavior = () => document.documentElement.classList.contains('motion') ? 'smooth' : 'auto';
-
-
 
 // ----- Data -----
 // The server always answers instantly from its latest snapshot, so the page renders immediately and then

@@ -1,9 +1,10 @@
 // Status tiles, fleet capacity and performance tiles, the header line and the tab icon.
-import { $, FAILED, REACHABLE, addReason, countedAlarms, days, el, escapeRe, freeReason, hwSev, iopsText, latReason, latText, onDate, qdText, rate, rowSev, signed, size, stamp, svgEl } from './format.js';
+import { $, FAILED, REACHABLE, addReason, countedAlarms, days, el, exactFilterText, freeReason, hwSev, iopsText, latCls, latReason, latText, onDate, qdText, rate, rowSev, signed, size, stamp, svgEl } from './format.js';
 import { state } from './state.js';
-import { TILE_FILTERS, renderHead, setColumnFilter, setTileFilter, syncClearButtons, visibleRows } from './filters.js';
-import { VOL_PAGE, renderRows, setTableView } from './table.js';
+import { TILE_FILTERS, setColumnFilter, setTileFilter, syncClearButtons, visibleRows } from './filters.js';
+import { VOL_PAGE, renderHead, renderRows, setTableView } from './table.js';
 import { volStale } from './columns.js';
+import { scrollToTable } from './ui.js';
 
 // Hardware tile: arrays with a controller, shelf or disk problem. The note names the first problem.
 export function hwTile(rows, dash) {
@@ -88,11 +89,10 @@ export function renderTiles() {
 // Fleet tiles that name one array (Soonest full, Busiest, Highest latency) filter the table to that array
 // when clicked, and clear it when clicked again. This uses the Array column's filter, so the funnel and
 // Clear filters show and undo it like any other.
-export const arrayFilterText = name => '^' + escapeRe(name) + '$';
 
 export function makeArrayPick(tile, name) {
   if (!name) return;
-  const active = state.colFilters.name?.text === arrayFilterText(name);
+  const active = state.colFilters.name?.text === exactFilterText(name);
   tile.classList.add('pick');
   if (active) tile.classList.add('active');
   tile.tabIndex = 0;
@@ -103,7 +103,7 @@ export function makeArrayPick(tile, name) {
     setTableView('arrays');
     if (active) { setColumnFilter('name', ''); return; }
     state.tileFilter = null;                        // a status-tile filter could hide this array
-    setColumnFilter('name', arrayFilterText(name));
+    setColumnFilter('name', exactFilterText(name));
     if (state.colFilters.name) state.colFilters.name.picked = true;
     renderTiles();
   };
@@ -180,7 +180,6 @@ export function renderFleetPerf() {
     d.title = tip || based;
     return d;
   };
-  const latCls = us => us == null ? '' : us >= 10000 ? 'crit' : us >= 3000 ? 'warn' : '';
   // 20-minute averages over the last 24 hours, from one fleet sample per collection round.
   const series = i => ((f.trend && f.trend.perf) || []).map(p => [p[0], p[i]]);
   // Laid out as columns: each metric's fleet figure on top, the array with the highest value under it, and
@@ -270,7 +269,6 @@ export function renderVolumePerf() {
     }
     return best;
   };
-  const latCls = us => us == null ? '' : us >= 10000 ? 'crit' : us >= 3000 ? 'warn' : '';
   const shortArray = a => String(a).replace(/\..*$/, '');
   const leader = (label, v, key, fmt, series, cls, tip) => {
     const d = el('div', 'tile leader' + (cls ? ' ' + cls : ''));
@@ -317,7 +315,7 @@ export function renderVolumePerf() {
     state.sort = [{ key: 'iops', dir: -1 }];
     state.volLimit = VOL_PAGE;
     renderHead(); renderRows();
-    $('rows').closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scrollToTable();
   };
   t.addEventListener('click', go);
   t.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
@@ -327,7 +325,7 @@ export function renderVolumePerf() {
 // A volume tile filters the Volumes view to that one volume (its Volume and Array columns), and clears it
 // when clicked again.
 export function makeVolumePick(tile, v) {
-  const nameText = arrayFilterText(v.Name), arrayText = arrayFilterText(v.Array);
+  const nameText = exactFilterText(v.Name), arrayText = exactFilterText(v.Array);
   const active = state.tview === 'volumes' && state.colFilters.name?.text === nameText && state.colFilters.array?.text === arrayText;
   tile.classList.add('pick');
   if (active) tile.classList.add('active');
@@ -341,7 +339,7 @@ export function makeVolumePick(tile, v) {
     setColumnFilter('name', nameText);
     setColumnFilter('array', arrayText);
     renderVolumePerf();
-    $('rows').closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scrollToTable();
   };
   tile.addEventListener('click', go);
   tile.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });

@@ -2,12 +2,12 @@
 // Every array's kept log entries in one place. "By issue" groups entries by their message and shows which
 // arrays report it (with count, first and last seen per array); "All entries" lists them newest first.
 // Clicking an array name opens its detail panel with its log card filtered to that issue.
-import { $, el, escapeRe, eventWhen } from './format.js';
+import { $, el, eventWhen, exactFilterText } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes } from './filters.js';
 import { renderRows } from './table.js';
 import { toggleDetail } from './detail.js';
-import { scrollBehavior, setOn, showError } from './main.js';
+import { scrollToArrayRow, setOn, showError } from './ui.js';
 
 export const SEV_ORDER = { critical: 0, warning: 1, notice: 2, info: 3 };
 
@@ -55,14 +55,11 @@ export const rangeText = days => days === 1 ? 'the last 24 hours' : `the last ${
 export function openArrayLog(name, summary) {
   // Show the array's detail panel, with its log card on 30 days and filtered to this issue.
   state.logView.days = 30;
-  state.logView.text = summary ? '^' + escapeRe(summary) + '$' : '';
+  state.logView.text = summary ? exactFilterText(summary) : '';
   state.logView.focus = null;
   state.logView.name = name;
   if (state.detail.name !== name) toggleDetail(name); else renderRows();
-  requestAnimationFrame(() => {
-    const row = [...document.querySelectorAll('tr.row')].find(tr => tr.querySelector('a.array')?.firstChild?.textContent === name);
-    if (row) row.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-  });
+  scrollToArrayRow(name);
 }
 
 export function whoButton(name, summary) {

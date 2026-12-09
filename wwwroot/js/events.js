@@ -1,10 +1,10 @@
 // Events panel.
 // The status payload carries only a summary (count, latest, version). The list is fetched from /api/events
 // when the panel is open and the version or the chosen range has changed.
-import { $, arrows, el, escapeRe, eventWhen } from './format.js';
+import { $, arrows, el, eventWhen, exactFilterText } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes, setColumnFilter } from './filters.js';
-import { scrollBehavior, setOn, showError } from './main.js';
+import { scrollToTable, setOn, showError } from './ui.js';
 
 export function renderEventsHead() {
   const sum = state.events.summary;
@@ -40,8 +40,8 @@ export function renderEventsList() {
     who.type = 'button';
     who.title = 'Show only this array in the table';
     who.addEventListener('click', () => {
-      setColumnFilter('name', '^' + escapeRe(e.array) + '$');
-      document.querySelector('.card table').scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+      setColumnFilter('name', exactFilterText(e.array));
+      scrollToTable();
     });
     const what = el('span', 'what', arrows(e.text));
     what.title = `${e.kind} event`;

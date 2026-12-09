@@ -7,8 +7,8 @@ import { $, el, iopsText, latText, rate, svgEl } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes } from './filters.js';
 import { spikesFor } from './tiles.js';
-import { toggleDetail } from './detail.js';
-import { scrollBehavior, setOn, showError } from './main.js';
+import { openArrayDetail } from './detail.js';
+import { setOn, showError } from './ui.js';
 
 // Remembers the Performance panel's settings (open, view, metric, range, ...) in this browser.
 export function savePerfPrefs() {
@@ -73,14 +73,6 @@ export async function loadPerfMap(force) {
     showError('Could not load the performance heatmap: ' + e.message);
   }
   renderPerfMap();
-}
-
-export function openArrayDetail(name) {
-  if (state.detail.name !== name) toggleDetail(name);
-  requestAnimationFrame(() => {
-    const row = [...document.querySelectorAll('tr.row')].find(tr => tr.querySelector('a.array')?.firstChild?.textContent === name);
-    if (row) row.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-  });
 }
 
 // The Performance panel's own array filter (name, group, model, PowerShell ArrayType), on top of the

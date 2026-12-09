@@ -2,8 +2,8 @@
 import { $, el, stamp } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes } from './filters.js';
-import { openArrayDetail } from './perf.js';
-import { setOn } from './main.js';
+import { openArrayDetail } from './detail.js';
+import { setOn } from './ui.js';
 
 // ----- Alarms panel -----
 // Every array's active alarms in one list, most severe first, newest first within a severity. The header counts the

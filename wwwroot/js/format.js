@@ -195,6 +195,12 @@ export const arrows = s => s.replace(/ -> /g, ' → ');
 
 export const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// A filter that matches exactly this text (an array, volume or log summary), not names that contain it.
+export const exactFilterText = s => '^' + escapeRe(s) + '$';
+
+// Latency colour: amber at 3 ms, red at 10 ms (microseconds in).
+export const latCls = us => us == null ? '' : us >= 10000 ? 'crit' : us >= 3000 ? 'warn' : '';
+
 // Why a value is amber or red, put first in its tooltips (an empty string when it isn't colored).
 export const latReason = us => us == null ? ''
   : us >= 10000 ? `Red: ${latText(us)} is 10 ms or more.`

@@ -162,10 +162,11 @@ hour over the last 7 days.
 | `wwwroot\css\dashboard.css` | Styles and themes. |
 | `wwwroot\js\main.js` | Page entry point: render, polling, event wiring, start-up. |
 | `wwwroot\js\state.js` | The page state object every module shares. |
+| `wwwroot\js\ui.js` | Error banner, toggle buttons, scrolling to the table or an array's row. |
 | `wwwroot\js\format.js` | Number/size/time formatting, severity helpers, sparklines, `$` and `el`. |
 | `wwwroot\js\columns.js` | Column definitions for both views, CSV export, column order and visibility. |
 | `wwwroot\js\filters.js` | Global filter, search, column and tile filters. |
-| `wwwroot\js\table.js` | The Arrays/Volumes table and view switch. |
+| `wwwroot\js\table.js` | The Arrays/Volumes table, its header and sorting, and the view switch. |
 | `wwwroot\js\tiles.js` | Status and fleet tiles, header line, tab icon. |
 | `wwwroot\js\alarms.js`, `events.js`, `logs.js` | The Alarms, Events and Logs panels. |
 | `wwwroot\js\perf.js` | The Performance panel (heatmap and lines). |
