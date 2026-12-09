@@ -214,7 +214,36 @@ export function wireEvents() {
     const was = openAtPress($('columnsBtn'));
     toggleColumnMenu(was === undefined ? undefined : !was);
   });
-  $('exportCsv').addEventListener('click', exportCsv);
+  // Export CSV opens a menu: the shown columns, or all fields (every column and the details).
+  const xbtn = $('exportCsv'), xpop = $('xpop');
+  xbtn.addEventListener('pointerdown', () => { xbtn.openAtPress = xpop.matches(':popover-open'); });
+  xbtn.addEventListener('click', e => {
+    e.stopPropagation();
+    const was = openAtPress(xbtn) ?? xpop.matches(':popover-open');
+    if (was) { xpop.hidePopover(); return; }
+    $('xpopAllNote').textContent = state.tview === 'volumes'
+      ? 'Every column, hidden ones too, plus description, target IQN, settings and read/write figures'
+      : 'Every column, hidden ones too, plus the active alarms';
+    xpop.showPopover();
+    const r = xbtn.getBoundingClientRect();
+    xpop.style.left = Math.max(8, Math.min(r.right - xpop.offsetWidth, window.innerWidth - xpop.offsetWidth - 8)) + window.scrollX + 'px';
+    xpop.style.top = (r.bottom + window.scrollY + 6) + 'px';
+    xpop.querySelector('button').focus();
+  });
+  xpop.addEventListener('toggle', () => {
+    const open = xpop.matches(':popover-open');
+    xbtn.setAttribute('aria-expanded', String(open));
+    if (!open && xpop.contains(document.activeElement)) xbtn.focus();
+  });
+  xpop.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const items = [...xpop.querySelectorAll('button')], i = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
+    items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    e.preventDefault();
+  });
+  for (const b of xpop.querySelectorAll('button')) {
+    b.addEventListener('click', () => { xbtn.focus(); xpop.hidePopover(); exportCsv(/** @type {HTMLElement} */ (b).dataset.csv === 'all'); });
+  }
   $('cpopOrder').addEventListener('click', () => { setColumnOrder(defaultOrder()); renderColumnMenu(); });
   $('cpopAll').addEventListener('click', () => {
     for (const k of [...state.hiddenCols]) state.hiddenCols.delete(k);

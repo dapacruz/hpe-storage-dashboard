@@ -171,7 +171,8 @@
       <input type="search" id="filter" placeholder="Search, or field:text…" aria-label="Search the table: text, or field:text for one field"
              spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="searchSuggest" aria-expanded="false">
       </search>
-      <button id="exportCsv" class="ghost" type="button" title="Download the table as a CSV file: the rows as currently filtered and sorted, and the columns currently shown">Export CSV</button>
+      <button id="exportCsv" class="ghost" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="xpop"
+              title="Download the table as a CSV file: the rows as currently filtered and sorted">Export CSV ▾</button>
       <button id="columnsBtn" class="ghost" type="button" aria-haspopup="dialog" aria-expanded="false" title="Choose which table columns to show">Columns</button>
     </div>
     <div class="progress" id="progress"></div>
@@ -199,6 +200,10 @@
     <button id="cpopOrder" class="ghost" type="button" title="Put the columns back in their original order">Default order</button>
   </div>
   <div class="fpop-hint">Drag a row or use the arrows to reorder · saved in this browser</div>
+</div>
+<div class="fpop xpop" id="xpop" popover role="menu" aria-label="Export CSV">
+  <button type="button" role="menuitem" class="xitem" data-csv="shown"><b>Shown columns</b><span>The columns the table shows, in its order</span></button>
+  <button type="button" role="menuitem" class="xitem" data-csv="all"><b>All fields</b><span id="xpopAllNote"></span></button>
 </div>
 <div id="searchSuggest" class="fpop suggest" popover="manual" role="listbox" aria-label="Search suggestions"></div>
 <div class="fpop" id="fpop" popover role="dialog" aria-labelledby="fpopTitle">

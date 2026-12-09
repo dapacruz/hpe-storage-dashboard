@@ -118,19 +118,34 @@ export const VOL_COLUMNS = [
 ];
 
 // Details that aren't columns but can be searched by name (desc:exchange; see search.js). aliases: extra names
-// for the field. free: plain search text matches it too, as it does every column.
+// for the field. free: plain search text matches it too, as it does every column. csv: its fields in the
+// All fields export (Message and hardware problems are already in Status's).
+const alarmText = r => countedAlarms(r).map(a => `${a.Object ? a.Object + ': ' : ''}${a.Description || ''}`);
 const ARRAY_FIELDS = [
   { key: 'message',  label: 'Message', text: r => [r.Message], free: true },
-  { key: 'alarm',    label: 'Alarms', text: r => countedAlarms(r).map(a => `${a.Object ? a.Object + ': ' : ''}${a.Description || ''}`) },
+  { key: 'alarm',    label: 'Alarms', text: alarmText, csv: r => [['Alarms', alarmText(r).join('; ')]] },
   { key: 'hardware', label: 'Hardware problems', aliases: ['hw'],
     text: r => (r.Hardware?.Problems || []).map(p => `${p.Component}: ${p.Text}`) }
 ];
 const VOL_FIELDS = [
-  { key: 'description', label: 'Description', aliases: ['desc'], text: v => [v.Description], free: true },
-  { key: 'target',      label: 'Target IQN', aliases: ['iqn'], text: v => [v.Target] },
-  { key: 'compression', label: 'Compression', aliases: ['cmp'], text: v => [onOff(v.Compression)] },
-  { key: 'dedupe',      label: 'Deduplication', aliases: ['dedup'], text: v => [onOff(v.Dedupe)] },
-  { key: 'limit',       label: 'Volume limit', text: v => [v.LimitPercent != null ? v.LimitPercent + '%' : null] }
+  { key: 'description', label: 'Description', aliases: ['desc'], text: v => [v.Description], free: true,
+    csv: v => [['Description', v.Description || '']] },
+  { key: 'target',      label: 'Target IQN', aliases: ['iqn'], text: v => [v.Target], csv: v => [['Target IQN', v.Target || '']] },
+  { key: 'compression', label: 'Compression', aliases: ['cmp'], text: v => [onOff(v.Compression)],
+    csv: v => [['Compression', onOff(v.Compression) || '']] },
+  { key: 'dedupe',      label: 'Deduplication', aliases: ['dedup'], text: v => [onOff(v.Dedupe)],
+    csv: v => [['Deduplication', onOff(v.Dedupe) || '']] },
+  { key: 'limit',       label: 'Volume limit', text: v => [v.LimitPercent != null ? v.LimitPercent + '%' : null],
+    csv: v => [['Volume limit (% of size)', v.LimitPercent ?? '']] }
+];
+
+// The All fields export's last fields: what the details show that no column or field above has.
+const VOL_CSV_MORE = v => [
+  ['Read IOPS', v.ReadIops != null ? Math.round(v.ReadIops) : ''], ['Write IOPS', v.WriteIops != null ? Math.round(v.WriteIops) : ''],
+  ['Read throughput (MiB/s)', v.ReadThroughput != null ? (v.ReadThroughput / 1048576).toFixed(1) : ''],
+  ['Write throughput (MiB/s)', v.WriteThroughput != null ? (v.WriteThroughput / 1048576).toFixed(1) : ''],
+  ['Read latency (ms)', v.ReadLatency != null ? (v.ReadLatency / 1000).toFixed(2) : ''],
+  ['Write latency (ms)', v.WriteLatency != null ? (v.WriteLatency / 1000).toFixed(2) : '']
 ];
 
 export const sizeOrDash = b => b == null ? '—' : size(b);
@@ -184,7 +199,7 @@ export const VIEWS = {
   // A browser with nothing saved shows the columns in the order they're defined (Default order goes back to
   // that), less defaultHidden. fields: details searchable by name besides the columns.
   arrays:  { columns: ARRAY_COLUMNS, fields: ARRAY_FIELDS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
-  volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   ls: 'Vol', file: 'HPEVolumes',
+  volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   csvMore: VOL_CSV_MORE, ls: 'Vol', file: 'HPEVolumes',
              defaultHidden: ['pool', 'folder', 'policy', 'enc', 'serial', 'volcoll', 'partner', 'conns'] }
 };
 
@@ -197,7 +212,8 @@ export function useViewColumns(v) {
 export const lsKey = name => 'hpeDash' + VIEWS[state.tview].ls + name;
 
 // ----- CSV export -----
-// Exports exactly what the table shows: the rows as filtered and sorted, and the visible columns. Values are
+// Exports the rows as the table has them, filtered and sorted. Shown columns: the visible columns, in their
+// order. All fields: every column, hidden ones included, then the details that aren't columns. Values are
 // written plainly for spreadsheets (numbers without units; the unit is in the header), and a few columns
 // carry their related details as extra fields, e.g. Status adds alarm and hardware state.
 
@@ -206,11 +222,13 @@ export function csvCell(v) {
   return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
 }
 
-export function exportCsv() {
-  const cols = orderedColumns().filter(c => !state.hiddenCols.has(c.key));
+export function exportCsv(all = false) {
+  const view = VIEWS[state.tview];
+  const cols = orderedColumns().filter(c => all || !state.hiddenCols.has(c.key));
+  const extra = all ? [...view.fields.filter(f => f.csv).map(f => f.csv), ...(view.csvMore ? [view.csvMore] : [])] : [];
   const rows = visibleRows();
   const checked = r => r.isVolume ? (r.At ? new Date(r.At).toLocaleString() : '') : (r.CheckedAt ? new Date(r.CheckedAt).toLocaleString() : '');
-  const fieldsOf = r => cols.flatMap(c => c.csv(r)).concat([['Checked at', checked(r)]]);
+  const fieldsOf = r => cols.flatMap(c => c.csv(r)).concat(extra.flatMap(f => f(r)), [['Checked at', checked(r)]]);
   const sample = rows[0] || { Name: '' };
   const header = fieldsOf(sample).map(([h]) => h);
   const lines = [header.map(csvCell).join(',')];
@@ -220,7 +238,7 @@ export function exportCsv() {
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${VIEWS[state.tview].file}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.csv`;
+  a.download = `${view.file}${all ? '_AllFields' : ''}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.csv`;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }

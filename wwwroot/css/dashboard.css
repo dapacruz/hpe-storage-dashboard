@@ -681,6 +681,12 @@ button.ghost { padding: 4px 9px; background: transparent; color: var(--muted); b
 button.ghost:hover { background: var(--hover); color: var(--text); }
 .fpop-err { color: var(--crit); font-size: 11px; margin-top: 6px; }
 .fpop-hint { color: var(--faint); font-size: 11px; margin-top: 6px; }
+/* Export CSV menu */
+.xpop { width: 300px; padding: 4px; }
+.xitem { display: block; width: 100%; text-align: left; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-weight: 400; }
+.xitem:hover, .xitem:focus-visible { background: var(--hover); }
+.xitem b { display: block; font-weight: 600; font-size: 13px; }
+.xitem span { display: block; color: var(--muted); font-size: 12px; margin-top: 1px; }
 /* Table search suggestions (search.js) */
 .suggest { width: auto; max-width: 420px; max-height: 320px; overflow-y: auto; padding: 4px; }
 .suggest-note { color: var(--muted); font-size: 12px; padding: 5px 8px; }

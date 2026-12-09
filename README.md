@@ -41,8 +41,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     then the values present. Several terms must all match. Plain text still searches every column (plus a
     volume's description or an array's message). In a volume's details, the search button beside a value finds
     the volumes with the same value.
-  * Show, hide and reorder columns with **Columns**; each view keeps its own choice. **Export CSV** saves what's
-    shown.
+  * Show, hide and reorder columns with **Columns**; each view keeps its own choice. **Export CSV** saves the rows
+    as filtered and sorted: **Shown columns** as the table shows them, or **All fields**: every column, hidden
+    ones too, plus the details (for volumes: description, target IQN, settings and read/write figures).
   * Rows show sparklines for used space and performance, badges for alarms (`!`), hardware problems (`HW`) and
     spikes, and a copy button beside array and volume names.
 * **Array details** (click a row): capacity chart and forecast, data reduction, volume vs snapshot usage, member
