@@ -1,0 +1,23 @@
+[
+  {
+    "ack_time": 1780409834,
+    "activity": "Number of object-12 has reached the maximum limit of 50",
+    "array": "-",
+    "category": "configuration",
+    "curr_onset_event_id": "18fa03000000000000000000000000000000000cf5",
+    "id": "3cfa03000000000000000000000000000000000cf6",
+    "next_notification_time": 1801085931,
+    "object_id": "07fa03000000000000000000000000000000000cf7",
+    "object_name": "object-12",
+    "object_type": "-",
+    "onset_time": 1779465705,
+    "remind_every": 8,
+    "remind_every_unit": "weeks",
+    "severity": "warning",
+    "status": "acknowledged",
+    "type": 6001,
+    "user_full_name": "DOMAIN\\user1",
+    "user_id": null,
+    "user_name": "DOMAIN\\user1"
+  }
+]

@@ -1,0 +1,635 @@
+{
+  "data": [
+    {
+      "id": "2dfa04000000000000000000000000000000001779",
+      "array_name": "array4",
+      "array_id": "09fa04000000000000000000000000000000001772",
+      "serial": "SN-519",
+      "chassis_type": "chassis_oem-1_4u24",
+      "model": "HF60",
+      "model_ext": "HF60-2QT-294T-46080F",
+      "ctrlrs": [
+        {
+          "exp_sas_addr": "exp-sas-addr-7",
+          "ctrlr_side": "A",
+          "enc_loc_id": 0,
+          "cached_serial": "SN-519",
+          "ctrlr_sensor_last_run": 6378747120762,
+          "hw_mship_failure": false,
+          "hw_master_state": "unknown",
+          "sw_master_state": "master",
+          "ctrlr_hw_model": "head_gen5",
+          "identify_status": false,
+          "fan_overall_status": "OK",
+          "temp_overall_status": "OK",
+          "ctrlr_sensors": [
+            {
+              "type": "fan",
+              "name": "fan1",
+              "display_name": "fan1a",
+              "location": "controller A",
+              "cid": "A",
+              "value": 9506,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan2",
+              "display_name": "fan1b",
+              "location": "controller A",
+              "cid": "A",
+              "value": 10069,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan3",
+              "display_name": "fan2a",
+              "location": "controller A",
+              "cid": "A",
+              "value": 9432,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan4",
+              "display_name": "fan2b",
+              "location": "controller A",
+              "cid": "A",
+              "value": 10032,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan5",
+              "display_name": "fan3a",
+              "location": "controller A",
+              "cid": "A",
+              "value": 9408,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan6",
+              "display_name": "fan3b",
+              "location": "controller A",
+              "cid": "A",
+              "value": 10118,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "inlet-temp",
+              "display_name": "inlet-temp",
+              "location": "inlet temp",
+              "cid": "A",
+              "value": 37,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "outlet-temp",
+              "display_name": "outlet-temp",
+              "location": "outlet temp",
+              "cid": "A",
+              "value": 56,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "LeftEar",
+              "display_name": "LeftEar",
+              "location": "left-side ambient",
+              "cid": "A",
+              "value": 17,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "bp-temp",
+              "display_name": "bp-temp",
+              "location": "backplane",
+              "cid": "A",
+              "value": 36,
+              "status": "OK"
+            }
+          ],
+          "port_info": [
+            {
+              "port_idx": 0,
+              "port_name": "port-2",
+              "port_type": "downstream",
+              "port_status": "connected",
+              "remote_sas_addr": "remote-sas-addr-7",
+              "remote_sas_domain": "A",
+              "remote_loc_id": 1,
+              "remote_port_id": 0,
+              "port_errors": "",
+              "remote_sas_phy_id": "remote-sas-phy-id-1"
+            },
+            {
+              "port_idx": 1,
+              "port_name": "port-3",
+              "port_type": "downstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            }
+          ],
+          "ctrlr_attrset_list": [
+            {
+              "session_serial": "SN-522",
+              "cached_serial": "SN-523",
+              "hw_state": "ready",
+              "sw_type": "Head Shelf",
+              "disk_serials": "SN-524",
+              "disk_types": "disk-types-2"
+            }
+          ]
+        },
+        {
+          "exp_sas_addr": "exp-sas-addr-8",
+          "ctrlr_side": "B",
+          "enc_loc_id": 0,
+          "cached_serial": "SN-519",
+          "ctrlr_sensor_last_run": 6378735030046,
+          "hw_mship_failure": false,
+          "hw_master_state": "unknown",
+          "sw_master_state": "not master",
+          "ctrlr_hw_model": "head_gen5",
+          "identify_status": false,
+          "fan_overall_status": "OK",
+          "temp_overall_status": "OK",
+          "ctrlr_sensors": [
+            {
+              "type": "fan",
+              "name": "fan1",
+              "display_name": "fan1a",
+              "location": "controller B",
+              "cid": "B",
+              "value": 9971,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan2",
+              "display_name": "fan1b",
+              "location": "controller B",
+              "cid": "B",
+              "value": 10388,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan3",
+              "display_name": "fan2a",
+              "location": "controller B",
+              "cid": "B",
+              "value": 9996,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan4",
+              "display_name": "fan2b",
+              "location": "controller B",
+              "cid": "B",
+              "value": 10486,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan5",
+              "display_name": "fan3a",
+              "location": "controller B",
+              "cid": "B",
+              "value": 9996,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan6",
+              "display_name": "fan3b",
+              "location": "controller B",
+              "cid": "B",
+              "value": 10535,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "inlet-temp",
+              "display_name": "inlet-temp",
+              "location": "inlet temp",
+              "cid": "B",
+              "value": 38,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "outlet-temp",
+              "display_name": "outlet-temp",
+              "location": "outlet temp",
+              "cid": "B",
+              "value": 56,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "bp-temp",
+              "display_name": "bp-temp",
+              "location": "backplane",
+              "cid": "B",
+              "value": 33,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "RightEar",
+              "display_name": "RightEar",
+              "location": "right-side ambient",
+              "cid": "B",
+              "value": 16,
+              "status": "OK"
+            }
+          ],
+          "port_info": [
+            {
+              "port_idx": 0,
+              "port_name": "port-2",
+              "port_type": "downstream",
+              "port_status": "connected",
+              "remote_sas_addr": "remote-sas-addr-8",
+              "remote_sas_domain": "B",
+              "remote_loc_id": 1,
+              "remote_port_id": 0,
+              "port_errors": "",
+              "remote_sas_phy_id": "remote-sas-phy-id-1"
+            },
+            {
+              "port_idx": 1,
+              "port_name": "port-3",
+              "port_type": "downstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            }
+          ],
+          "ctrlr_attrset_list": [
+            {
+              "session_serial": "SN-525",
+              "cached_serial": "SN-523",
+              "hw_state": "ready",
+              "sw_type": "Head Shelf",
+              "disk_serials": "SN-524",
+              "disk_types": "disk-types-2"
+            }
+          ]
+        }
+      ],
+      "chassis_sensors": [
+        {
+          "type": "power supply",
+          "name": "power-supply1",
+          "display_name": "power-supply1",
+          "location": "lower right rear",
+          "cid": "B",
+          "value": 1,
+          "status": "OK"
+        },
+        {
+          "type": "power supply",
+          "name": "power-supply2",
+          "display_name": "power-supply2",
+          "location": "upper right rear",
+          "cid": "B",
+          "value": 1,
+          "status": "OK"
+        }
+      ],
+      "psu_overall_status": "OK",
+      "fan_overall_status": "OK",
+      "temp_overall_status": "OK",
+      "disk_sets": [
+        {
+          "sw_state": "online",
+          "ave_mb_ps": 0,
+          "ave_segment_ps": 0,
+          "ave_ttc": 0,
+          "pct_completion": 0,
+          "pause_state": 0,
+          "is_flash_shelf": false,
+          "is_capacity_valid": true,
+          "usable_capacity": 236876677115904,
+          "raw_capacity": 294010912505856,
+          "usable_cache_capacity": 46088891400192,
+          "raw_cache_capacity": 46089006759936,
+          "driveset": 0
+        }
+      ]
+    },
+    {
+      "id": "2dfa0400000000000000000000000000000000177a",
+      "array_name": "array4",
+      "array_id": "09fa04000000000000000000000000000000001772",
+      "serial": "SN-526",
+      "chassis_type": "chassis_oem-1_4u24",
+      "model": "ES3-H294T",
+      "model_ext": "ES3-H294T-23040F",
+      "ctrlrs": [
+        {
+          "exp_sas_addr": "remote-sas-addr-7",
+          "ctrlr_side": "A",
+          "enc_loc_id": 1,
+          "cached_serial": "SN-526",
+          "ctrlr_sensor_last_run": 6378706616445,
+          "hw_mship_failure": false,
+          "hw_master_state": "master",
+          "sw_master_state": "master",
+          "ctrlr_hw_model": "es3_4u",
+          "identify_status": false,
+          "fan_overall_status": "OK",
+          "temp_overall_status": "OK",
+          "ctrlr_sensors": [
+            {
+              "type": "temperature",
+              "name": "LeftEar",
+              "display_name": "LeftEar",
+              "location": "left-side ambient",
+              "cid": "A",
+              "value": 19,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan1",
+              "display_name": "fan1a",
+              "location": "controller A",
+              "cid": "A",
+              "value": 10830,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan2",
+              "display_name": "fan1b",
+              "location": "controller A",
+              "cid": "A",
+              "value": 11148,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan3",
+              "display_name": "fan2a",
+              "location": "controller A",
+              "cid": "A",
+              "value": 10822,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan4",
+              "display_name": "fan2b",
+              "location": "controller A",
+              "cid": "A",
+              "value": 11070,
+              "status": "OK"
+            }
+          ],
+          "port_info": [
+            {
+              "port_idx": 0,
+              "port_name": "port-4",
+              "port_type": "upstream",
+              "port_status": "connected",
+              "remote_sas_addr": "exp-sas-addr-7",
+              "remote_sas_domain": "A",
+              "remote_loc_id": 0,
+              "remote_port_id": 0,
+              "port_errors": "",
+              "remote_sas_phy_id": "remote-sas-phy-id-2"
+            },
+            {
+              "port_idx": 1,
+              "port_name": "port-5",
+              "port_type": "upstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            },
+            {
+              "port_idx": 2,
+              "port_name": "port-6",
+              "port_type": "downstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            },
+            {
+              "port_idx": 3,
+              "port_name": "port-7",
+              "port_type": "downstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            }
+          ],
+          "ctrlr_attrset_list": [
+            {
+              "session_serial": "SN-527",
+              "cached_serial": "SN-528",
+              "hw_state": "ready",
+              "sw_type": "Disk Shelf",
+              "disk_serials": "SN-529",
+              "disk_types": "disk-types-3"
+            }
+          ]
+        },
+        {
+          "exp_sas_addr": "remote-sas-addr-8",
+          "ctrlr_side": "B",
+          "enc_loc_id": 1,
+          "cached_serial": "SN-526",
+          "ctrlr_sensor_last_run": 6378740979791,
+          "hw_mship_failure": false,
+          "hw_master_state": "master",
+          "sw_master_state": "not master",
+          "ctrlr_hw_model": "es3_4u",
+          "identify_status": false,
+          "fan_overall_status": "OK",
+          "temp_overall_status": "OK",
+          "ctrlr_sensors": [
+            {
+              "type": "fan",
+              "name": "fan1",
+              "display_name": "fan1a",
+              "location": "controller B",
+              "cid": "B",
+              "value": 10830,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan2",
+              "display_name": "fan1b",
+              "location": "controller B",
+              "cid": "B",
+              "value": 11310,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan3",
+              "display_name": "fan2a",
+              "location": "controller B",
+              "cid": "B",
+              "value": 10762,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "fan4",
+              "display_name": "fan2b",
+              "location": "controller B",
+              "cid": "B",
+              "value": 11471,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "RightEar",
+              "display_name": "RightEar",
+              "location": "right-side ambient",
+              "cid": "B",
+              "value": 18,
+              "status": "OK"
+            }
+          ],
+          "port_info": [
+            {
+              "port_idx": 0,
+              "port_name": "port-4",
+              "port_type": "upstream",
+              "port_status": "connected",
+              "remote_sas_addr": "exp-sas-addr-8",
+              "remote_sas_domain": "B",
+              "remote_loc_id": 0,
+              "remote_port_id": 0,
+              "port_errors": "",
+              "remote_sas_phy_id": "remote-sas-phy-id-2"
+            },
+            {
+              "port_idx": 1,
+              "port_name": "port-5",
+              "port_type": "upstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            },
+            {
+              "port_idx": 2,
+              "port_name": "port-6",
+              "port_type": "downstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            },
+            {
+              "port_idx": 3,
+              "port_name": "port-7",
+              "port_type": "downstream",
+              "port_status": "disconnected",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            }
+          ],
+          "ctrlr_attrset_list": [
+            {
+              "session_serial": "SN-530",
+              "cached_serial": "SN-528",
+              "hw_state": "ready",
+              "sw_type": "Disk Shelf",
+              "disk_serials": "SN-529",
+              "disk_types": "disk-types-3"
+            }
+          ]
+        }
+      ],
+      "chassis_sensors": [
+        {
+          "type": "power supply",
+          "name": "power-supply1",
+          "display_name": "power-supply1",
+          "location": "lower right rear",
+          "cid": "A",
+          "value": 0,
+          "status": "OK"
+        },
+        {
+          "type": "power supply",
+          "name": "power-supply2",
+          "display_name": "power-supply2",
+          "location": "upper right rear",
+          "cid": "A",
+          "value": 0,
+          "status": "OK"
+        }
+      ],
+      "psu_overall_status": "OK",
+      "fan_overall_status": "OK",
+      "temp_overall_status": "OK",
+      "disk_sets": [
+        {
+          "sw_state": "online",
+          "ave_mb_ps": 0,
+          "ave_segment_ps": 0,
+          "ave_ttc": 0,
+          "pct_completion": 0,
+          "pause_state": 0,
+          "is_flash_shelf": false,
+          "is_capacity_valid": true,
+          "usable_capacity": 237315339111629,
+          "raw_capacity": 294010912505856,
+          "usable_cache_capacity": 23044445700096,
+          "raw_cache_capacity": 23044503379968,
+          "driveset": 0
+        }
+      ]
+    }
+  ],
+  "startRow": 0,
+  "endRow": 2,
+  "totalRows": 2
+}

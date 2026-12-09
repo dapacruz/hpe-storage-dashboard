@@ -1,0 +1,67 @@
+[
+  {
+    "all_flash": true,
+    "available_bytes": 166985360797949,
+    "brand": "brand-1",
+    "creation_time": 1773341023,
+    "dedupe_capacity_bytes": 0,
+    "dedupe_usage_bytes": 0,
+    "extended_model": "6090-4NQT-369T",
+    "fc_port_count": 0,
+    "full_name": "array1",
+    "gig_nic_port_count": 0,
+    "group_state": "initialized",
+    "id": "09fa01000000000000000000000000000000000002",
+    "is_fully_dedupe_capable": true,
+    "is_supported_hw_config": true,
+    "last_modified": 1773341023,
+    "model": "6090",
+    "name": "array1",
+    "oem": "HPE",
+    "pending_delete_bytes": 0,
+    "pool_id": "0afa01000000000000000000000000000000000003",
+    "pool_name": "default",
+    "public_key": {
+      "key": "key-1",
+      "key_name": "key-2",
+      "key_type": "rsa"
+    },
+    "raw_capacity_bytes": 368662812819456,
+    "role": "leader",
+    "search_name": "array1",
+    "serial": "SN-1",
+    "snap_compression": 1.87623422965863,
+    "snap_saved_bytes": 6167697886708284,
+    "snap_space_reduction": 913.09641309978,
+    "snap_usage_bytes": 6762111765956,
+    "snap_usage_uncompressed_bytes": 12687305560064,
+    "ten_gig_sfp_nic_port_count": 4,
+    "ten_gig_t_nic_port_count": 4,
+    "zconf_ipaddrs": [
+      {
+        "ip_addr": "198.18.0.5"
+      }
+    ],
+    "usable_cache_capacity_bytes": 0,
+    "usable_capacity_bytes": 272302571842560,
+    "usage": 105317211044611,
+    "usage_valid": true,
+    "version": "6.1.2.700-1069734-opt",
+    "vol_compression": 1.27035192104697,
+    "vol_saved_bytes": 33007163844701,
+    "vol_usage_bytes": 122089621989283,
+    "vol_usage_uncompressed_bytes": 155096785833984,
+    "status": "reachable",
+    "model_sub_type": "SERVER1000 GEN6",
+    "is_sfa": false,
+    "upgrade": {
+      "type": "invalid",
+      "state": "none",
+      "stage": "none",
+      "ctrlr_a_port_list": "",
+      "ctrlr_b_port_list": "",
+      "messages": [],
+      "metadata": []
+    }
+  }
+]

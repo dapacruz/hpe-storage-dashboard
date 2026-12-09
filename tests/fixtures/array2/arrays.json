@@ -1,0 +1,67 @@
+[
+  {
+    "all_flash": false,
+    "available_bytes": 272454386083441,
+    "brand": "brand-2",
+    "creation_time": 1610397576,
+    "dedupe_capacity_bytes": 474192016227533,
+    "dedupe_usage_bytes": 201724270266676,
+    "extended_model": "HF60-2QT-294T-46080F",
+    "fc_port_count": 0,
+    "full_name": "array2",
+    "gig_nic_port_count": 0,
+    "group_state": "initialized",
+    "id": "09fa02000000000000000000000000000000000220",
+    "is_fully_dedupe_capable": true,
+    "is_supported_hw_config": true,
+    "last_modified": 1610397576,
+    "model": "HF60",
+    "name": "array2",
+    "oem": "oem-1",
+    "pending_delete_bytes": 0,
+    "pool_id": "0afa02000000000000000000000000000000000221",
+    "pool_name": "default",
+    "public_key": {
+      "key": "key-3",
+      "key_name": "key-4",
+      "key_type": "rsa"
+    },
+    "raw_capacity_bytes": 588021825011712,
+    "role": "leader",
+    "search_name": "array2",
+    "serial": "SN-67",
+    "snap_compression": 1.10429878667952,
+    "snap_saved_bytes": 4031974835315844,
+    "snap_space_reduction": 18.8611493036255,
+    "snap_usage_bytes": 225739943537532,
+    "snap_usage_uncompressed_bytes": 249284345753600,
+    "ten_gig_sfp_nic_port_count": 0,
+    "ten_gig_t_nic_port_count": 8,
+    "zconf_ipaddrs": [
+      {
+        "ip_addr": "198.18.0.116"
+      }
+    ],
+    "usable_cache_capacity_bytes": 69133337100288,
+    "usable_capacity_bytes": 474192016227533,
+    "usage": 201737630144092,
+    "usage_valid": true,
+    "version": "6.1.2.502-1057650-opt",
+    "vol_compression": 1.42736715638286,
+    "vol_saved_bytes": 15405137571156,
+    "vol_usage_bytes": 36046610838188,
+    "vol_usage_uncompressed_bytes": 51451748409344,
+    "status": "reachable",
+    "model_sub_type": "SERVER1000 GEN5",
+    "is_sfa": false,
+    "upgrade": {
+      "type": "invalid",
+      "state": "none",
+      "stage": "none",
+      "ctrlr_a_port_list": "",
+      "ctrlr_b_port_list": "",
+      "messages": [],
+      "metadata": []
+    }
+  }
+]

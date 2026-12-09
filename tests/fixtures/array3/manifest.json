@@ -1,0 +1,112 @@
+{
+  "fixture": "array3",
+  "captured": "2026-12-09T01:04:53Z",
+  "toolkit": "HPEStorage 4.0.0.0",
+  "scrubbed": true,
+  "maxPages": 2,
+  "maxRows": 100,
+  "maxVolumeRows": 20,
+  "files": [
+    {
+      "file": "group.json",
+      "call": "Get-NSGroup",
+      "rows": 1
+    },
+    {
+      "file": "arrays.json",
+      "call": "Get-NSArray",
+      "rows": 1
+    },
+    {
+      "file": "alarms.json",
+      "call": "Get-NSAlarm",
+      "rows": 1
+    },
+    {
+      "file": "rest-controllers-0.json",
+      "call": "controllers/detail?",
+      "rows": 2,
+      "startRow": 0,
+      "endRow": 2,
+      "totalRows": 2
+    },
+    {
+      "file": "rest-shelves-0.json",
+      "call": "shelves/detail?",
+      "rows": 3,
+      "startRow": 0,
+      "endRow": 3,
+      "totalRows": 3
+    },
+    {
+      "file": "rest-disks-0.json",
+      "call": "disks/detail?",
+      "rows": 81,
+      "startRow": 0,
+      "endRow": 81,
+      "totalRows": 81
+    },
+    {
+      "file": "rest-volumes-fields-0.json",
+      "call": "volumes/detail?fields=name,avg_stats_last_5mins,size,total_usage_bytes,snap_usage_uncompressed_bytes,num_snaps,num_connections,perfpolicy_name,online,pool_name,folder_name,vol_usage_uncompressed_bytes&startRow=0",
+      "rows": 134,
+      "keptRows": 20,
+      "startRow": 0,
+      "endRow": 134,
+      "totalRows": 134
+    },
+    {
+      "file": "rest-volumes-0.json",
+      "call": "volumes/detail?startRow=0",
+      "rows": 134,
+      "keptRows": 20,
+      "startRow": 0,
+      "endRow": 134,
+      "totalRows": 134
+    },
+    {
+      "file": "rest-events-critical-0.json",
+      "call": "events/detail?severity=critical&sortBy=-timestamp&startRow=0",
+      "rows": 1,
+      "startRow": 0,
+      "endRow": 1,
+      "totalRows": 1
+    },
+    {
+      "file": "rest-events-warning-0.json",
+      "call": "events/detail?severity=warning&sortBy=-timestamp&startRow=0",
+      "rows": 1024,
+      "keptRows": 100,
+      "startRow": 0,
+      "endRow": 1024,
+      "totalRows": 4651
+    },
+    {
+      "file": "rest-events-warning-1024.json",
+      "call": "events/detail?severity=warning&sortBy=-timestamp&startRow=1024",
+      "rows": 1024,
+      "keptRows": 100,
+      "startRow": 1024,
+      "endRow": 2048,
+      "totalRows": 4651
+    },
+    {
+      "file": "rest-events-notice-0.json",
+      "call": "events/detail?severity=notice&sortBy=-timestamp&startRow=0",
+      "rows": 7,
+      "startRow": 0,
+      "endRow": 7,
+      "totalRows": 7
+    },
+    {
+      "file": "volumes.json",
+      "call": "Get-NSVolume -name <each>",
+      "rows": 5
+    },
+    {
+      "file": "events.json",
+      "call": "Get-NSEvent -id <each>",
+      "rows": 1
+    }
+  ]
+}

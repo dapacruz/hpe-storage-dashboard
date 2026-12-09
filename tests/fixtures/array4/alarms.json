@@ -1,0 +1,23 @@
+[
+  {
+    "ack_time": 1658258179,
+    "activity": "Power supply \"power-supply2\" on shelf \"SN-526\" at upper right rear is not connected or has failed",
+    "array": "SN-519",
+    "category": "hardware",
+    "curr_onset_event_id": "18fa04000000000000000000000000000000001774",
+    "id": "3cfa04000000000000000000000000000000001775",
+    "next_notification_time": 1796845441,
+    "object_id": "",
+    "object_name": "object-20",
+    "object_type": "power_supply",
+    "onset_time": 1653960308,
+    "remind_every": 1,
+    "remind_every_unit": "days",
+    "severity": "warning",
+    "status": "acknowledged",
+    "type": 104,
+    "user_full_name": "user-full-1",
+    "user_id": "10fa04000000000000000000000000000000001776",
+    "user_name": "user-1"
+  }
+]

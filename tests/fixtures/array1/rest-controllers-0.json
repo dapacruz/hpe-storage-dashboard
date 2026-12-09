@@ -1,0 +1,348 @@
+{
+  "data": [
+    {
+      "id": "c3fa01000000000000000000000000000000000004",
+      "name": "A",
+      "array_name": "array1",
+      "array_id": "09fa01000000000000000000000000000000000002",
+      "serial": "SN-2",
+      "model": "6090",
+      "hostname": "hostname-1",
+      "asup_time": 0,
+      "support_address": "198.18.0.6",
+      "support_netmask": "198.18.0.7",
+      "support_nic": "support-nic-1",
+      "power_status": "ps_okay",
+      "fan_status": "fan_okay",
+      "temperature_status": "temperature_okay",
+      "power_supplies": [
+        {
+          "name": "Power Supply 1",
+          "display_name": "power-supply1",
+          "location": "right rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        },
+        {
+          "name": "Power Supply 2",
+          "display_name": "power-supply2",
+          "location": "left rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        }
+      ],
+      "fans": [
+        {
+          "name": "Fan 1 DutyCycle",
+          "display_name": "fan1",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 7729
+        },
+        {
+          "name": "Fan 2 DutyCycle",
+          "display_name": "fan2",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 7729
+        },
+        {
+          "name": "Fan 3 DutyCycle",
+          "display_name": "fan3",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 10873
+        },
+        {
+          "name": "Fan 4 DutyCycle",
+          "display_name": "fan4",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 14180
+        },
+        {
+          "name": "Fan 5 DutyCycle",
+          "display_name": "fan5",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 15752
+        },
+        {
+          "name": "Fan 6 DutyCycle",
+          "display_name": "fan6",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 15752
+        }
+      ],
+      "temperature_sensors": [
+        {
+          "name": "24-BMC Zone",
+          "display_name": "outlet-temp",
+          "location": "outlet temp",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 35
+        },
+        {
+          "name": "01-Inlet Ambient",
+          "display_name": "primary-ambient",
+          "location": "Right Ear",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 24
+        },
+        {
+          "name": "15-Board Inlet",
+          "display_name": "inlet-temp",
+          "location": "inlet temp",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 31
+        },
+        {
+          "name": "sib-pcba",
+          "display_name": "sib-pcba",
+          "location": "SIB PCBA",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 26
+        },
+        {
+          "name": "mell-nic",
+          "display_name": "10/25G-nic",
+          "location": "eth4a",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 57
+        }
+      ],
+      "partition_status": [
+        {
+          "raid_id": 18,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 16,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 14,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 12,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 10,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 0,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        }
+      ],
+      "nvme_cards_enabled": 1,
+      "nvme_cards": [],
+      "ctrlr_side": "A",
+      "state": "active"
+    },
+    {
+      "id": "c3fa01000000000000000000000000000000000005",
+      "name": "B",
+      "array_name": "array1",
+      "array_id": "09fa01000000000000000000000000000000000002",
+      "serial": "SN-3",
+      "model": "6090",
+      "hostname": "hostname-2",
+      "asup_time": 0,
+      "support_address": "198.18.0.8",
+      "support_netmask": "198.18.0.7",
+      "support_nic": "support-nic-1",
+      "power_status": "ps_okay",
+      "fan_status": "fan_okay",
+      "temperature_status": "temperature_okay",
+      "power_supplies": [
+        {
+          "name": "Power Supply 1",
+          "display_name": "power-supply1",
+          "location": "right rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        },
+        {
+          "name": "Power Supply 2",
+          "display_name": "power-supply2",
+          "location": "left rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        }
+      ],
+      "fans": [
+        {
+          "name": "Fan 1 DutyCycle",
+          "display_name": "fan1",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 8384
+        },
+        {
+          "name": "Fan 2 DutyCycle",
+          "display_name": "fan2",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 8384
+        },
+        {
+          "name": "Fan 3 DutyCycle",
+          "display_name": "fan3",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 11790
+        },
+        {
+          "name": "Fan 4 DutyCycle",
+          "display_name": "fan4",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 15458
+        },
+        {
+          "name": "Fan 5 DutyCycle",
+          "display_name": "fan5",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 17030
+        },
+        {
+          "name": "Fan 6 DutyCycle",
+          "display_name": "fan6",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 17030
+        }
+      ],
+      "temperature_sensors": [
+        {
+          "name": "24-BMC Zone",
+          "display_name": "outlet-temp",
+          "location": "outlet temp",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 38
+        },
+        {
+          "name": "15-Board Inlet",
+          "display_name": "inlet-temp",
+          "location": "inlet temp",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 32
+        },
+        {
+          "name": "sib-pcba",
+          "display_name": "sib-pcba",
+          "location": "SIB PCBA",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 27
+        },
+        {
+          "name": "backup-ambient",
+          "display_name": "backup-ambient",
+          "location": "Right Ear",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 24
+        },
+        {
+          "name": "mell-nic",
+          "display_name": "10/25G-nic",
+          "location": "eth4a",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 56
+        }
+      ],
+      "partition_status": [
+        {
+          "raid_id": 16,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 14,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 12,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 10,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 0,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        }
+      ],
+      "nvme_cards_enabled": 1,
+      "nvme_cards": [],
+      "ctrlr_side": "B",
+      "state": "standby"
+    }
+  ],
+  "startRow": 0,
+  "endRow": 2,
+  "totalRows": 2
+}

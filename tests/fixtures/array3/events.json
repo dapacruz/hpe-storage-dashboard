@@ -1,0 +1,17 @@
+[
+  {
+    "activity": "The power supply of 0 watts at object-13 1 on array SN-287 is incorrect. The array requires a power supply of 1200 watts.",
+    "alarm_id": "",
+    "category": "hardware",
+    "id": "18fa03000000000000000000000000000000000f6a",
+    "name": "",
+    "scope": "SN-287",
+    "severity": "critical",
+    "summary": "Incorrect power supply unit installed",
+    "target": "object-13",
+    "target_type": "power_supply",
+    "tenant_id": "2ffa010000000000000000000000000000000000ef",
+    "timestamp": 1788353527,
+    "type": 12349
+  }
+]

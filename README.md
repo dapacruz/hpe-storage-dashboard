@@ -149,6 +149,9 @@ hour over the last 7 days.
 | `Register-HPEStorageDashboardTask.ps1` | Registers the server as a scheduled task. |
 | `src\*.ps1` | The server's code, one file per area (see below). |
 | `tools\Test-HPEStorageDashboard.ps1` | Checks syntax and file references without starting the dashboard. |
+| `tools\Export-HPEStorageFixture.ps1` | Captures scrubbed sample responses from live arrays into `tests\fixtures`. |
+| `shared\` | A copy of `Connect-HPEGroup.ps1` and `HPEArrayMap.psd1`, for setting up another workstation. |
+| `tests\fixtures\` | Scrubbed sample array responses for testing without an array. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
 | `jsconfig.json`, `types\` | Turns on VS Code's JavaScript checking for `wwwroot\js`. |
 | `.vscode\` | Workspace settings: analyzer, formatting, line endings. |
@@ -168,7 +171,8 @@ hour over the last 7 days.
 | `wwwroot\img\` | HPE logo layers. |
 
 `Connect-HPEGroup.ps1` and `HPEArrayMap.psd1` are shared with other HPE scripts and live in
-`$HOME\Scripts\HPEStorage`.
+`$HOME\Scripts\HPEStorage`. `shared\` holds a copy of each; the dashboard doesn't read
+them from there.
 
 The server reads `wwwroot` from disk and re-reads a file when it changes, so page edits show on the next
 browser reload without restarting the task. PowerShell changes need a task restart.

@@ -1,0 +1,151 @@
+# Every distinct string kept as it was (field, then value). Anything that identifies your site should not be here.
+access_protocol	iscsi
+access_protocol_list	iscsi
+agent_type	none
+alert_min_level	notice
+app_category	Virtual Server
+apply_to	both
+block_type	block_512n
+cache_policy	normal
+category	cloud_console
+category	configuration
+category	hardware
+category	replication
+category	security
+category	service
+category	test
+chassis_type	chassis_oem-1_4u24
+ctrlr_hw_model	head_gen6
+default_iscsi_target_scope	group
+display_name	10/25G-nic
+display_name	backup-ambient
+display_name	fan1
+display_name	fan2
+display_name	fan3
+display_name	fan4
+display_name	fan5
+display_name	fan6
+display_name	inlet-temp
+display_name	outlet-temp
+display_name	power-supply1
+display_name	power-supply2
+display_name	primary-ambient
+display_name	sib-pcba
+encryption_cipher	none
+extended_model	6090-4NQT-369T
+failover_mode	Manual
+fan_overall_status	OK
+fan_status	fan_okay
+firmware_version	MPPA5B5Q
+group_state	initialized
+hw_master_state	unknown
+hw_state	ready
+iscsi_target_scope	group
+key_type	rsa
+location	controller A
+location	controller B
+location	eth4a
+location	inlet temp
+location	left rear
+location	outlet temp
+location	Right Ear
+location	right rear
+location	SIB PCBA
+management_service_backup_status	yet_to_setup
+merge_state	none
+model	SAMSUNG MZWLR15THBLA-00A07
+model_ext	6090-4NQT-369T
+model_sub_type	SERVER1000 GEN6
+name	01-Inlet Ambient
+name	15-Board Inlet
+name	24-BMC Zone
+name	Available spare
+name	Available spare threshold
+name	backup-ambient
+name	Composite temperature
+name	Controller busy time
+name	Critical composite temperature time
+name	Critical warning
+name	Data units read
+name	Data units written
+name	Fan 1 DutyCycle
+name	Fan 2 DutyCycle
+name	Fan 3 DutyCycle
+name	Fan 4 DutyCycle
+name	Fan 5 DutyCycle
+name	Fan 6 DutyCycle
+name	Host read commands
+name	Host write commands
+name	Media and data integrity errors
+name	mell-nic
+name	Number of error information log entries
+name	Percentage used
+name	Power cycles
+name	Power on hours
+name	Power Supply 1
+name	Power Supply 2
+name	sib-pcba
+name	Temperature sensor 1
+name	Temperature sensor 2
+name	Thermal management temperature 1 transition count
+name	Thermal management temperature 2 transition count
+name	Total time for thermal management temperature 1
+name	Total time for thermal management temperature 2
+name	Unsafe shutdowns
+name	Warning composite temperature time
+oem	HPE
+pool_name	default
+port_status	unknown
+port_type	downstream
+power_status	ps_okay
+protection_type	local
+protection_type	remote
+protection_type	unprotected
+psu_overall_status	OK
+raid_state	okay
+raid_type	raid0
+raid_type	raid10
+remote_sas_domain	unknown
+replication_role	no_replication
+replication_role	periodic_snapshot_upstream
+role	leader
+scsi_vendor_id	Nimble  
+severity	critical
+severity	warning
+shelf_location	A.0
+smtp_encrypt_type	none
+space_usage_level	normal
+stage	none
+state	active
+state	in use
+state	none
+state	sensor_ok
+state	standby
+status	OK
+status	reachable
+sw_master_state	master
+sw_master_state	not master
+sw_state	online
+sw_type	Head Shelf
+target	array
+target	test
+target_type	array
+target_type	controller
+target_type	group
+target_type	nic
+target_type	partner
+target_type	service
+target_type	temperature
+target_type	test
+temp_overall_status	OK
+temperature_status	temperature_okay
+type	fan
+type	invalid
+type	power supply
+type	ssd
+type	temperature
+update_state	normal
+vendor	Nimble
+version	6.1.2.700-1069734-opt
+version_current	6.1.2.700-1069734-opt
+vol_state	online

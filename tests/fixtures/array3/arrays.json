@@ -1,0 +1,67 @@
+[
+  {
+    "all_flash": false,
+    "available_bytes": 325346517385606,
+    "brand": "brand-1",
+    "creation_time": 1755306058,
+    "dedupe_capacity_bytes": 711507355339162,
+    "dedupe_usage_bytes": 385982342612272,
+    "extended_model": "5050-QPQT-294T-46080F",
+    "fc_port_count": 0,
+    "full_name": "array3",
+    "gig_nic_port_count": 0,
+    "group_state": "initialized",
+    "id": "09fa03000000000000000000000000000000000cf3",
+    "is_fully_dedupe_capable": true,
+    "is_supported_hw_config": true,
+    "last_modified": 1755306058,
+    "model": "5050",
+    "name": "array3",
+    "oem": "HPE",
+    "pending_delete_bytes": 0,
+    "pool_id": "0afa03000000000000000000000000000000000cf4",
+    "pool_name": "default",
+    "public_key": {
+      "key": "key-5",
+      "key_name": "key-6",
+      "key_type": "rsa"
+    },
+    "raw_capacity_bytes": 882032737517568,
+    "role": "leader",
+    "search_name": "array3",
+    "serial": "SN-287",
+    "snap_compression": 2.45812008719058,
+    "snap_saved_bytes": 40894782779520959,
+    "snap_space_reduction": 309.036845284465,
+    "snap_usage_bytes": 132759387084865,
+    "snap_usage_uncompressed_bytes": 326338516156416,
+    "ten_gig_sfp_nic_port_count": 4,
+    "ten_gig_t_nic_port_count": 4,
+    "zconf_ipaddrs": [
+      {
+        "ip_addr": "198.18.0.160"
+      }
+    ],
+    "usable_cache_capacity_bytes": 138266674200576,
+    "usable_capacity_bytes": 711507355339162,
+    "usage": 386160837953556,
+    "usage_valid": true,
+    "version": "6.1.2.800-1084673-opt",
+    "vol_compression": 1.29378614765335,
+    "vol_saved_bytes": 115593407401757,
+    "vol_usage_bytes": 393461054324963,
+    "vol_usage_uncompressed_bytes": 509054461726720,
+    "status": "reachable",
+    "model_sub_type": "SERVER1000 GEN5",
+    "is_sfa": false,
+    "upgrade": {
+      "type": "invalid",
+      "state": "none",
+      "stage": "none",
+      "ctrlr_a_port_list": "",
+      "ctrlr_b_port_list": "",
+      "messages": [],
+      "metadata": []
+    }
+  }
+]

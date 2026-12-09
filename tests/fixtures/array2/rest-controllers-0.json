@@ -1,0 +1,332 @@
+{
+  "data": [
+    {
+      "id": "c3fa02000000000000000000000000000000000222",
+      "name": "A",
+      "array_name": "array2",
+      "array_id": "09fa02000000000000000000000000000000000220",
+      "serial": "SN-68",
+      "model": "HF60",
+      "hostname": "hostname-3",
+      "asup_time": 0,
+      "support_address": "198.18.0.117",
+      "support_netmask": "198.18.0.7",
+      "support_nic": "support-nic-1",
+      "power_status": "ps_okay",
+      "fan_status": "fan_okay",
+      "temperature_status": "temperature_okay",
+      "power_supplies": [
+        {
+          "name": "power-supply1",
+          "display_name": "power-supply1",
+          "location": "lower right rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        },
+        {
+          "name": "power-supply2",
+          "display_name": "power-supply2",
+          "location": "upper right rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        }
+      ],
+      "fans": [
+        {
+          "name": "fan1",
+          "display_name": "fan1a",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 10388
+        },
+        {
+          "name": "fan2",
+          "display_name": "fan1b",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 10976
+        },
+        {
+          "name": "fan3",
+          "display_name": "fan2a",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 10388
+        },
+        {
+          "name": "fan4",
+          "display_name": "fan2b",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 10976
+        },
+        {
+          "name": "fan5",
+          "display_name": "fan3a",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 10486
+        },
+        {
+          "name": "fan6",
+          "display_name": "fan3b",
+          "location": "controller A",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 10878
+        }
+      ],
+      "temperature_sensors": [
+        {
+          "name": "inlet-temp",
+          "display_name": "inlet-temp",
+          "location": "inlet temp",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 39
+        },
+        {
+          "name": "outlet-temp",
+          "display_name": "outlet-temp",
+          "location": "outlet temp",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 56
+        },
+        {
+          "name": "bp-temp",
+          "display_name": "bp-temp",
+          "location": "backplane",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 39
+        },
+        {
+          "name": "LeftEar",
+          "display_name": "LeftEar",
+          "location": "left-side ambient",
+          "ctrlr_owner": "A",
+          "state": "sensor_ok",
+          "current_reading": 21
+        }
+      ],
+      "partition_status": [
+        {
+          "raid_id": 18,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 16,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 14,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 12,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 10,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 0,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        }
+      ],
+      "nvme_cards_enabled": 0,
+      "nvme_cards": [],
+      "ctrlr_side": "A",
+      "state": "active"
+    },
+    {
+      "id": "c3fa02000000000000000000000000000000000223",
+      "name": "B",
+      "array_name": "array2",
+      "array_id": "09fa02000000000000000000000000000000000220",
+      "serial": "SN-69",
+      "model": "HF60",
+      "hostname": "hostname-4",
+      "asup_time": 0,
+      "support_address": "198.18.0.118",
+      "support_netmask": "198.18.0.7",
+      "support_nic": "support-nic-1",
+      "power_status": "ps_okay",
+      "fan_status": "fan_okay",
+      "temperature_status": "temperature_okay",
+      "power_supplies": [
+        {
+          "name": "power-supply1",
+          "display_name": "power-supply1",
+          "location": "lower right rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        },
+        {
+          "name": "power-supply2",
+          "display_name": "power-supply2",
+          "location": "upper right rear",
+          "ctrlr_owner": "ctrlr-owner-1",
+          "state": "sensor_ok",
+          "current_reading": 0
+        }
+      ],
+      "fans": [
+        {
+          "name": "fan1",
+          "display_name": "fan1a",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 10094
+        },
+        {
+          "name": "fan2",
+          "display_name": "fan1b",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 10486
+        },
+        {
+          "name": "fan3",
+          "display_name": "fan2a",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 9934
+        },
+        {
+          "name": "fan4",
+          "display_name": "fan2b",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 10486
+        },
+        {
+          "name": "fan5",
+          "display_name": "fan3a",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 9996
+        },
+        {
+          "name": "fan6",
+          "display_name": "fan3b",
+          "location": "controller B",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 10486
+        }
+      ],
+      "temperature_sensors": [
+        {
+          "name": "inlet-temp",
+          "display_name": "inlet-temp",
+          "location": "inlet temp",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 40
+        },
+        {
+          "name": "outlet-temp",
+          "display_name": "outlet-temp",
+          "location": "outlet temp",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 58
+        },
+        {
+          "name": "RightEar",
+          "display_name": "RightEar",
+          "location": "right-side ambient",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 19
+        },
+        {
+          "name": "bp-temp",
+          "display_name": "bp-temp",
+          "location": "backplane",
+          "ctrlr_owner": "B",
+          "state": "sensor_ok",
+          "current_reading": 37
+        }
+      ],
+      "partition_status": [
+        {
+          "raid_id": 16,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 14,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 12,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 10,
+          "raid_type": "raid10",
+          "max_copies": 4,
+          "cur_copies": 4,
+          "is_resyncing": false
+        },
+        {
+          "raid_id": 0,
+          "raid_type": "raid0",
+          "max_copies": 1,
+          "cur_copies": 1,
+          "is_resyncing": false
+        }
+      ],
+      "nvme_cards_enabled": 0,
+      "nvme_cards": [],
+      "ctrlr_side": "B",
+      "state": "standby"
+    }
+  ],
+  "startRow": 0,
+  "endRow": 2,
+  "totalRows": 2
+}

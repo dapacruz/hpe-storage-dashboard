@@ -1,0 +1,37 @@
+{
+  "startRow": 0,
+  "endRow": 2,
+  "totalRows": 2,
+  "data": [
+    {
+      "activity": "Test message at notice level",
+      "alarm_id": "",
+      "category": "test",
+      "id": "18fa04000000000000000000000000000000002232",
+      "name": "",
+      "scope": "-",
+      "severity": "notice",
+      "summary": "Test alert",
+      "target": "test",
+      "target_type": "test",
+      "tenant_id": "2ffa010000000000000000000000000000000000ef",
+      "timestamp": 1767966297,
+      "type": 5007
+    },
+    {
+      "activity": "Test message at notice level",
+      "alarm_id": "",
+      "category": "test",
+      "id": "18fa04000000000000000000000000000000002233",
+      "name": "",
+      "scope": "-",
+      "severity": "notice",
+      "summary": "Test alert",
+      "target": "test",
+      "target_type": "test",
+      "tenant_id": "2ffa010000000000000000000000000000000000ef",
+      "timestamp": 1754482020,
+      "type": 5007
+    }
+  ]
+}

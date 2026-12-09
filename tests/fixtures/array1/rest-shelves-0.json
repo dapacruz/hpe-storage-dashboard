@@ -1,0 +1,355 @@
+{
+  "data": [
+    {
+      "id": "2dfa01000000000000000000000000000000000006",
+      "array_name": "array1",
+      "array_id": "09fa01000000000000000000000000000000000002",
+      "serial": "SN-1",
+      "chassis_type": "chassis_oem-1_4u24",
+      "model": "6090",
+      "model_ext": "6090-4NQT-369T",
+      "ctrlrs": [
+        {
+          "exp_sas_addr": "exp-sas-addr-1",
+          "ctrlr_side": "A",
+          "enc_loc_id": 0,
+          "cached_serial": "SN-1",
+          "ctrlr_sensor_last_run": 23420889765889,
+          "hw_mship_failure": false,
+          "hw_master_state": "unknown",
+          "sw_master_state": "not master",
+          "ctrlr_hw_model": "head_gen6",
+          "identify_status": false,
+          "fan_overall_status": "OK",
+          "psu_overall_status": "OK",
+          "temp_overall_status": "OK",
+          "ctrlr_sensors": [
+            {
+              "type": "fan",
+              "name": "Fan 1 DutyCycle",
+              "display_name": "fan1",
+              "location": "controller A",
+              "cid": "A",
+              "value": 7729,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 2 DutyCycle",
+              "display_name": "fan2",
+              "location": "controller A",
+              "cid": "A",
+              "value": 7729,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 3 DutyCycle",
+              "display_name": "fan3",
+              "location": "controller A",
+              "cid": "A",
+              "value": 10873,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 4 DutyCycle",
+              "display_name": "fan4",
+              "location": "controller A",
+              "cid": "A",
+              "value": 14180,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 5 DutyCycle",
+              "display_name": "fan5",
+              "location": "controller A",
+              "cid": "A",
+              "value": 15752,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 6 DutyCycle",
+              "display_name": "fan6",
+              "location": "controller A",
+              "cid": "A",
+              "value": 15752,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "24-BMC Zone",
+              "display_name": "outlet-temp",
+              "location": "outlet temp",
+              "cid": "A",
+              "value": 35,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "01-Inlet Ambient",
+              "display_name": "primary-ambient",
+              "location": "Right Ear",
+              "cid": "A",
+              "value": 24,
+              "status": "OK"
+            },
+            {
+              "type": "power supply",
+              "name": "Power Supply 1",
+              "display_name": "power-supply1",
+              "location": "right rear",
+              "cid": "A",
+              "value": 1,
+              "status": "OK"
+            },
+            {
+              "type": "power supply",
+              "name": "Power Supply 2",
+              "display_name": "power-supply2",
+              "location": "left rear",
+              "cid": "A",
+              "value": 1,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "15-Board Inlet",
+              "display_name": "inlet-temp",
+              "location": "inlet temp",
+              "cid": "A",
+              "value": 31,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "sib-pcba",
+              "display_name": "sib-pcba",
+              "location": "SIB PCBA",
+              "cid": "A",
+              "value": 26,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "mell-nic",
+              "display_name": "10/25G-nic",
+              "location": "eth4a",
+              "cid": "A",
+              "value": 57,
+              "status": "OK"
+            }
+          ],
+          "port_info": [
+            {
+              "port_idx": 0,
+              "port_name": "port-1",
+              "port_type": "downstream",
+              "port_status": "unknown",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            }
+          ],
+          "ctrlr_attrset_list": [
+            {
+              "session_serial": "SN-4",
+              "cached_serial": "SN-5",
+              "hw_state": "ready",
+              "sw_type": "Head Shelf",
+              "disk_serials": "SN-6",
+              "disk_types": "disk-types-1"
+            }
+          ]
+        },
+        {
+          "exp_sas_addr": "exp-sas-addr-2",
+          "ctrlr_side": "B",
+          "enc_loc_id": 0,
+          "cached_serial": "SN-1",
+          "ctrlr_sensor_last_run": 23420890980807,
+          "hw_mship_failure": false,
+          "hw_master_state": "unknown",
+          "sw_master_state": "master",
+          "ctrlr_hw_model": "head_gen6",
+          "identify_status": false,
+          "fan_overall_status": "OK",
+          "psu_overall_status": "OK",
+          "temp_overall_status": "OK",
+          "ctrlr_sensors": [
+            {
+              "type": "fan",
+              "name": "Fan 1 DutyCycle",
+              "display_name": "fan1",
+              "location": "controller B",
+              "cid": "B",
+              "value": 8384,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 2 DutyCycle",
+              "display_name": "fan2",
+              "location": "controller B",
+              "cid": "B",
+              "value": 8384,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 3 DutyCycle",
+              "display_name": "fan3",
+              "location": "controller B",
+              "cid": "B",
+              "value": 11790,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 4 DutyCycle",
+              "display_name": "fan4",
+              "location": "controller B",
+              "cid": "B",
+              "value": 15458,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 5 DutyCycle",
+              "display_name": "fan5",
+              "location": "controller B",
+              "cid": "B",
+              "value": 17030,
+              "status": "OK"
+            },
+            {
+              "type": "fan",
+              "name": "Fan 6 DutyCycle",
+              "display_name": "fan6",
+              "location": "controller B",
+              "cid": "B",
+              "value": 17030,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "24-BMC Zone",
+              "display_name": "outlet-temp",
+              "location": "outlet temp",
+              "cid": "B",
+              "value": 38,
+              "status": "OK"
+            },
+            {
+              "type": "power supply",
+              "name": "Power Supply 1",
+              "display_name": "power-supply1",
+              "location": "right rear",
+              "cid": "B",
+              "value": 1,
+              "status": "OK"
+            },
+            {
+              "type": "power supply",
+              "name": "Power Supply 2",
+              "display_name": "power-supply2",
+              "location": "left rear",
+              "cid": "B",
+              "value": 1,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "15-Board Inlet",
+              "display_name": "inlet-temp",
+              "location": "inlet temp",
+              "cid": "B",
+              "value": 32,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "sib-pcba",
+              "display_name": "sib-pcba",
+              "location": "SIB PCBA",
+              "cid": "B",
+              "value": 27,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "backup-ambient",
+              "display_name": "backup-ambient",
+              "location": "Right Ear",
+              "cid": "B",
+              "value": 24,
+              "status": "OK"
+            },
+            {
+              "type": "temperature",
+              "name": "mell-nic",
+              "display_name": "10/25G-nic",
+              "location": "eth4a",
+              "cid": "B",
+              "value": 56,
+              "status": "OK"
+            }
+          ],
+          "port_info": [
+            {
+              "port_idx": 0,
+              "port_name": "port-1",
+              "port_type": "downstream",
+              "port_status": "unknown",
+              "remote_sas_addr": "",
+              "remote_sas_domain": "unknown",
+              "remote_loc_id": -1,
+              "remote_port_id": -1,
+              "port_errors": "",
+              "remote_sas_phy_id": ""
+            }
+          ],
+          "ctrlr_attrset_list": [
+            {
+              "session_serial": "SN-7",
+              "cached_serial": "SN-5",
+              "hw_state": "ready",
+              "sw_type": "Head Shelf",
+              "disk_serials": "SN-6",
+              "disk_types": "disk-types-1"
+            }
+          ]
+        }
+      ],
+      "chassis_sensors": [],
+      "psu_overall_status": "OK",
+      "fan_overall_status": "OK",
+      "temp_overall_status": "OK",
+      "disk_sets": [
+        {
+          "sw_state": "online",
+          "ave_mb_ps": 0,
+          "ave_segment_ps": 0,
+          "ave_ttc": 0,
+          "pct_completion": 0,
+          "pause_state": 0,
+          "is_flash_shelf": false,
+          "is_capacity_valid": true,
+          "usable_capacity": 272302571842560,
+          "raw_capacity": 368662812819456,
+          "usable_cache_capacity": 0,
+          "raw_cache_capacity": 0,
+          "driveset": 0
+        }
+      ]
+    }
+  ],
+  "startRow": 0,
+  "endRow": 1,
+  "totalRows": 1
+}

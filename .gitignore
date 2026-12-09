@@ -9,5 +9,8 @@ cred.xml
 volhist.bin
 volhist.bin.tmp
 
+# Test fixtures may share a runtime file name (events.json, logs.json, ...)
+!tests/fixtures/**
+
 # macOS
 .DS_Store
