@@ -246,3 +246,7 @@ settings.
 Add a case to the `switch` in `Invoke-DashboardRequest` (`src\Http.ps1`). Keep the case short: put the work in a
 function that returns the JSON (like `Get-EventsJson` or `Get-ArrayDetailJson`) and send it with
 `Send-HttpResponse -ContentType $json`. Read `?days=` and `?hours=` with `Get-QueryDays` and `Get-QueryHours`.
+
+## Adding a table column
+
+Add an entry to `COLUMNS` (or `VOL_COLUMNS`) in `wwwroot\js\columns.js`, in the place it should appear by default; its `csv:` property gives the CSV export's value. Then add its cell to the `cells` object in `wwwroot\js\table.js`. If the value is new, add it to the row in `$newDashRow` (`src\Collector.ps1`) and, if it should survive a failed round, to `$LastGoodFields` (`src\CollectionResults.ps1`).

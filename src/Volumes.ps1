@@ -23,13 +23,30 @@ $VolumeFields  = 'Name', 'Pool', 'Folder', 'Policy', 'Online', 'SizeBytes', 'Use
 $nanRing       = [double[]]::new($VolumeSlots)
 for ($i = 0; $i -lt $VolumeSlots; $i++) { $nanRing[$i] = [double]::NaN }
 
+# A volume's key in the history and detail stores, the saved files and /api/volumeseries: "<array>|<volume>"
+# (volume names are unique within an array, not across arrays). The page builds the same key (volumeKey in
+# volumedetail.js).
+function Get-VolumeKey {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Name
+    )
+
+    "$Array|$Name"
+}
+
 function New-VolumeHistory {
     param([long]$Last)
     $h = [pscustomobject]@{
         Last = $Last
-        IS = [double[]]::new($VolumeSlots); TS = [double[]]::new($VolumeSlots); LS = [double[]]::new($VolumeSlots)
-        W  = [double[]]::new($VolumeSlots); N  = [int[]]::new($VolumeSlots)
-        RI = [double[]]$script:nanRing.Clone(); RT = [double[]]$script:nanRing.Clone(); RL = [double[]]$script:nanRing.Clone()
+        # Per slot: sums of this slot's rounds (IOPS, throughput, latency x IOPS, and the IOPS that weight it) and
+        # how many rounds they hold ...
+        IopsSum    = [double[]]::new($VolumeSlots); ThroughputSum = [double[]]::new($VolumeSlots)
+        LatencySum = [double[]]::new($VolumeSlots); LatencyWeight = [double[]]::new($VolumeSlots); Rounds = [int[]]::new($VolumeSlots)
+        # ... and the averages the page is sent (NaN where there's no data).
+        Iops = [double[]]$script:nanRing.Clone(); Throughput = [double[]]$script:nanRing.Clone(); Latency = [double[]]$script:nanRing.Clone()
     }
     $h
 }
@@ -41,8 +58,8 @@ function Step-VolumeHistory {
     $from = [math]::Max($History.Last + 1, $Slot - $VolumeSlots + 1)
     for ($s = $from; $s -le $Slot; $s++) {
         $i = [int]($s % $VolumeSlots)
-        $History.IS[$i] = 0; $History.TS[$i] = 0; $History.LS[$i] = 0; $History.W[$i] = 0; $History.N[$i] = 0
-        $History.RI[$i] = [double]::NaN; $History.RT[$i] = [double]::NaN; $History.RL[$i] = [double]::NaN
+        $History.IopsSum[$i] = 0; $History.ThroughputSum[$i] = 0; $History.LatencySum[$i] = 0; $History.LatencyWeight[$i] = 0; $History.Rounds[$i] = 0
+        $History.Iops[$i] = [double]::NaN; $History.Throughput[$i] = [double]::NaN; $History.Latency[$i] = [double]::NaN
     }
     $History.Last = $Slot
 }
@@ -73,23 +90,23 @@ function Update-VolumeState {
     foreach ($array in $Lists.Keys) {
         $script:volumeLatest[$array] = [pscustomobject]@{ At = $now; Volumes = $Lists[$array] }
         foreach ($v in $Lists[$array]) {
-            $key = "$array|$($v.Name)"
+            $key = Get-VolumeKey -Array $array -Name $v.Name
             $h = $null
             if (-not $script:volumeHist.TryGetValue($key, [ref]$h)) { $h = New-VolumeHistory -Last ($slot - 1); $script:volumeHist[$key] = $h }
             Step-VolumeHistory -History $h -Slot $slot
             if ($null -eq $v.ReadIops) { continue }
             $iops = $v.ReadIops + $v.WriteIops
-            $h.N[$idx]++
-            $h.IS[$idx] += $iops
-            $h.TS[$idx] += $v.ReadThroughput + $v.WriteThroughput
+            $h.Rounds[$idx]++
+            $h.IopsSum[$idx] += $iops
+            $h.ThroughputSum[$idx] += $v.ReadThroughput + $v.WriteThroughput
             if ($iops -gt 0) {
-                $h.LS[$idx] += [double]$v.ReadLatency * $v.ReadIops + [double]$v.WriteLatency * $v.WriteIops
-                $h.W[$idx]  += $iops
+                $h.LatencySum[$idx] += [double]$v.ReadLatency * $v.ReadIops + [double]$v.WriteLatency * $v.WriteIops
+                $h.LatencyWeight[$idx] += $iops
             }
-            $n = $h.N[$idx]
-            $h.RI[$idx] = [math]::Round($h.IS[$idx] / $n, 1)
-            $h.RT[$idx] = [math]::Round($h.TS[$idx] / $n)
-            $h.RL[$idx] = if ($h.W[$idx] -gt 0) { [math]::Round($h.LS[$idx] / $h.W[$idx]) } else { [double]::NaN }
+            $n = $h.Rounds[$idx]
+            $h.Iops[$idx] = [math]::Round($h.IopsSum[$idx] / $n, 1)
+            $h.Throughput[$idx] = [math]::Round($h.ThroughputSum[$idx] / $n)
+            $h.Latency[$idx] = if ($h.LatencyWeight[$idx] -gt 0) { [math]::Round($h.LatencySum[$idx] / $h.LatencyWeight[$idx]) } else { [double]::NaN }
         }
     }
 
@@ -131,9 +148,9 @@ function Save-VolumeHistory {
             if (-not $first) { [void]$sb.Append(',') }
             $first = $false
             [void]$sb.Append((ConvertTo-JsonValue -Value $key)).Append(':[[')
-            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RI -Last $h.Last -Slot $Slot))).Append('],[')
-            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RT -Last $h.Last -Slot $Slot))).Append('],[')
-            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RL -Last $h.Last -Slot $Slot))).Append(']]')
+            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.Iops -Last $h.Last -Slot $Slot))).Append('],[')
+            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.Throughput -Last $h.Last -Slot $Slot))).Append('],[')
+            [void]$sb.Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.Latency -Last $h.Last -Slot $Slot))).Append(']]')
         }
         # Each array's last volume list too, so the Volumes view isn't empty after a restart.
         [void]$sb.Append('},"latest":{')
@@ -175,9 +192,9 @@ if ($VolumePerfFile -and (Test-Path -LiteralPath $VolumePerfFile -PathType Leaf)
                 $i = [int](($savedSlot - $VolumeSlots + 1 + $k) % $VolumeSlots)
                 $iops = $series[0][$k]; $tp = $series[1][$k]; $lat = $series[2][$k]
                 if ($null -eq $iops) { continue }
-                $h.N[$i] = 1; $h.IS[$i] = $iops; $h.RI[$i] = $iops
-                if ($null -ne $tp) { $h.TS[$i] = $tp; $h.RT[$i] = $tp }
-                if ($null -ne $lat -and $iops -gt 0) { $h.LS[$i] = $lat * $iops; $h.W[$i] = $iops; $h.RL[$i] = $lat }
+                $h.Rounds[$i] = 1; $h.IopsSum[$i] = $iops; $h.Iops[$i] = $iops
+                if ($null -ne $tp) { $h.ThroughputSum[$i] = $tp; $h.Throughput[$i] = $tp }
+                if ($null -ne $lat -and $iops -gt 0) { $h.LatencySum[$i] = $lat * $iops; $h.LatencyWeight[$i] = $iops; $h.Latency[$i] = $lat }
             }
             $volumeHist[$key] = $h
         }
@@ -237,10 +254,10 @@ function Get-VolumesJson {
                 [void]$sb.Append(',"rl":').Append((ConvertTo-JsonValue $v.ReadLatency)).Append(',"wl":').Append((ConvertTo-JsonValue $v.WriteLatency))
                 [void]$sb.Append(',"at":').Append($entry.At)
                 $h = $null
-                if ($script:volumeHist.TryGetValue("$array|$($v.Name)", [ref]$h)) {
-                    [void]$sb.Append(',"s":[[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RI -Last $h.Last -Slot $slot)))
-                    [void]$sb.Append('],[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RT -Last $h.Last -Slot $slot)))
-                    [void]$sb.Append('],[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.RL -Last $h.Last -Slot $slot))).Append(']]')
+                if ($script:volumeHist.TryGetValue((Get-VolumeKey -Array $array -Name $v.Name), [ref]$h)) {
+                    [void]$sb.Append(',"s":[[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.Iops -Last $h.Last -Slot $slot)))
+                    [void]$sb.Append('],[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.Throughput -Last $h.Last -Slot $slot)))
+                    [void]$sb.Append('],[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.Latency -Last $h.Last -Slot $slot))).Append(']]')
                 }
                 [void]$sb.Append('}')
             }
@@ -286,7 +303,7 @@ function Update-VolumeDetailHistory {
     foreach ($array in $Lists.Keys) {
         foreach ($v in $Lists[$array]) {
             if ($null -eq $v.ReadIops) { continue }
-            $key = "$array|$($v.Name)"
+            $key = Get-VolumeKey -Array $array -Name $v.Name
             $h = $null
             if (-not $script:volumeDetail.TryGetValue($key, [ref]$h)) {
                 $h = [pscustomobject]@{ Last = $slot - 1; Data = [float[]]::new($VolumeDetailFields * $VolumeDetailSlots) }

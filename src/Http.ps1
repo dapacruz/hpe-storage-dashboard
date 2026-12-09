@@ -172,7 +172,9 @@ function Get-ArrayDetailJson {
     $points = [System.Collections.Generic.List[object]]::new()
     if ($script:history.ContainsKey($Name)) {
         foreach ($point in $script:history[$Name]) {
-            if ($point[0] -ge $since) { $points.Add(@([long]$point[0], [long]$point[1], [long]$point[2])) }
+            if ($point[$CapacityPoint.At] -ge $since) {
+                $points.Add(@([long]$point[$CapacityPoint.At], [long]$point[$CapacityPoint.Used], [long]$point[$CapacityPoint.Capacity]))
+            }
         }
     }
 
@@ -240,7 +242,7 @@ function Invoke-DashboardRequest {
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-VolumesJson)
             }
             '/api/volumeseries' {
-                $key    = '{0}|{1}' -f [string]$request.QueryString['array'], [string]$request.QueryString['name']
+                $key    = Get-VolumeKey -Array ([string]$request.QueryString['array']) -Name ([string]$request.QueryString['name'])
                 $hours  = Get-QueryHours -Request $request
                 $series = Get-VolumeSeriesJson -Key $key -Hours $hours
                 if ($null -eq $series) {

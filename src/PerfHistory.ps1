@@ -11,6 +11,13 @@
 #           write bytes/s, read latency us, write latency us] (latency -1 when that direction had no I/O).
 # Written by hand rather than with ConvertTo-Json: 20 arrays x 7 days is ~40,000 samples, and building that
 # through ConvertTo-Json every round would stall the web server for seconds.
+#
+# Samples stay plain double[] (small, and quick to loop over and write). $ArraySample and $FleetSample name where
+# each value sits. A function that reads samples copies the indexes it needs into locals first
+# ($iAt = $ArraySample.At): in a loop over every sample a local is as fast as a literal 0, while reading the
+# table each time is about five times slower.
+$ArraySample = @{ At = 0; ReadIops = 1; WriteIops = 2; ReadBps = 3; WriteBps = 4; ReadLatency = 5; WriteLatency = 6 }
+$FleetSample = @{ At = 0; Iops = 1; Bps = 2; Latency = 3 }
 
 $perfHistory  = [System.Collections.Generic.List[double[]]]::new()
 $arrayPerf    = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[double[]]]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -49,6 +56,7 @@ function Update-PerfHistory {
     $now    = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $cutoff = $now - 7 * 86400
     $num    = { param($v) if ($null -eq $v) { -1.0 } else { [double]$v } }
+    $iAt    = $ArraySample.At
 
     $up       = @($Rows | Where-Object -FilterScript { $_.Status -eq 'Up' })
     $withPerf = @($up | Where-Object -FilterScript { $null -ne (Get-FieldValue -Object $_ -Name 'Perf') })
@@ -59,7 +67,7 @@ function Update-PerfHistory {
         $perf = $row.Perf
         if (-not $script:arrayPerf.ContainsKey($row.Name)) { $script:arrayPerf[$row.Name] = [System.Collections.Generic.List[double[]]]::new() }
         $list = $script:arrayPerf[$row.Name]
-        # Rounded here so the file stays compact and saving needs no per-number work.
+        # In $ArraySample order. Rounded here so the file stays compact and saving needs no per-number work.
         $list.Add([double[]]@(
             $now,
             [math]::Round([double](Get-FieldValue -Object $perf -Name 'ReadIops'), 1),
@@ -68,11 +76,11 @@ function Update-PerfHistory {
             [math]::Round([double](Get-FieldValue -Object $perf -Name 'WriteThroughput')),
             [math]::Round((& $num (Get-FieldValue -Object $perf -Name 'ReadLatency')), 1),
             [math]::Round((& $num (Get-FieldValue -Object $perf -Name 'WriteLatency')), 1)))
-        while ($list.Count -and $list[0][0] -lt $cutoff) { $list.RemoveAt(0) }
+        while ($list.Count -and $list[0][$iAt] -lt $cutoff) { $list.RemoveAt(0) }
     }
     foreach ($name in @($script:arrayPerf.Keys)) {
         $list = $script:arrayPerf[$name]
-        while ($list.Count -and $list[0][0] -lt $cutoff) { $list.RemoveAt(0) }
+        while ($list.Count -and $list[0][$iAt] -lt $cutoff) { $list.RemoveAt(0) }
         if ($list.Count -eq 0) { [void]$script:arrayPerf.Remove($name) }
     }
 
@@ -92,7 +100,7 @@ function Update-PerfHistory {
         $script:perfHistory.Add([double[]]@($now, [math]::Round($iops, 1), [math]::Round($throughput),
             $(if ($iops -gt 0) { [math]::Round($latencyWeighted / $iops, 1) } else { -1 })))
     }
-    while ($script:perfHistory.Count -and $script:perfHistory[0][0] -lt $cutoff) { $script:perfHistory.RemoveAt(0) }
+    while ($script:perfHistory.Count -and $script:perfHistory[0][$FleetSample.At] -lt $cutoff) { $script:perfHistory.RemoveAt(0) }
     $script:perfVersion++
 
     if (-not $PerfHistoryFile) { return }

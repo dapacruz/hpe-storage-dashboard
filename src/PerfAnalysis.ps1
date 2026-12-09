@@ -26,12 +26,17 @@ function Get-Median {
 # One sample's metric values: IOPS, throughput, and IOPS-weighted latency ($null with no I/O).
 function Get-SampleMetrics {
     param([double[]]$Sample)
+    # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
+    $iReadIops = $ArraySample.ReadIops; $iWriteIops = $ArraySample.WriteIops; $iReadBps = $ArraySample.ReadBps
+    $iWriteBps = $ArraySample.WriteBps; $iReadLat = $ArraySample.ReadLatency
+    $iWriteLat = $ArraySample.WriteLatency
+
     $w = 0.0; $sum = 0.0
-    if ($Sample[5] -ge 0 -and $Sample[1] -gt 0) { $sum += $Sample[5] * $Sample[1]; $w += $Sample[1] }
-    if ($Sample[6] -ge 0 -and $Sample[2] -gt 0) { $sum += $Sample[6] * $Sample[2]; $w += $Sample[2] }
+    if ($Sample[$iReadLat] -ge 0 -and $Sample[$iReadIops] -gt 0) { $sum += $Sample[$iReadLat] * $Sample[$iReadIops]; $w += $Sample[$iReadIops] }
+    if ($Sample[$iWriteLat] -ge 0 -and $Sample[$iWriteIops] -gt 0) { $sum += $Sample[$iWriteLat] * $Sample[$iWriteIops]; $w += $Sample[$iWriteIops] }
     @{
-        iops       = $Sample[1] + $Sample[2]
-        throughput = $Sample[3] + $Sample[4]
+        iops       = $Sample[$iReadIops] + $Sample[$iWriteIops]
+        throughput = $Sample[$iReadBps] + $Sample[$iWriteBps]
         latency    = if ($w -gt 0) { $sum / $w } else { $null }
     }
 }
@@ -40,6 +45,10 @@ function Get-PerfBaseline {
     [CmdletBinding()]
     param([Parameter(Mandatory)] [string]$Name)
 
+    # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
+    $iAt = $ArraySample.At; $iReadIops = $ArraySample.ReadIops; $iWriteIops = $ArraySample.WriteIops
+    $iReadBps = $ArraySample.ReadBps; $iWriteBps = $ArraySample.WriteBps; $iReadLat = $ArraySample.ReadLatency
+    $iWriteLat = $ArraySample.WriteLatency
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $hourStamp = [long][math]::Floor($now / 3600)
     if ($script:baselineCache.ContainsKey($Name) -and $script:baselineCache[$Name].HourStamp -eq $hourStamp) {
@@ -63,19 +72,19 @@ function Get-PerfBaseline {
     $firstT = $null; $lastT = $null
     if ($script:arrayPerf.ContainsKey($Name)) {
         foreach ($p in $script:arrayPerf[$Name]) {
-            if ($p[0] -ge $cut) { continue }
-            if ($null -eq $firstT) { $firstT = $p[0] }
-            $lastT = $p[0]
-            $local = $p[0] + $offset
+            if ($p[$iAt] -ge $cut) { continue }
+            if ($null -eq $firstT) { $firstT = $p[$iAt] }
+            $lastT = $p[$iAt]
+            $local = $p[$iAt] + $offset
             $h   = [int]([math]::Floor($local / 3600) % 24)
             $day = [long][math]::Floor($local / 86400)
             # Same arithmetic as Get-SampleMetrics, inline: this loop covers every kept sample once an hour.
-            $iops = $p[1] + $p[2]; $tp = $p[3] + $p[4]
+            $iops = $p[$iReadIops] + $p[$iWriteIops]; $tp = $p[$iReadBps] + $p[$iWriteBps]
             $byHour.iops[$h].Add($iops); [void]$days.iops[$h].Add($day); $all.iops.Add($iops)
             $byHour.throughput[$h].Add($tp); [void]$days.throughput[$h].Add($day); $all.throughput.Add($tp)
             $w = 0.0; $sum = 0.0
-            if ($p[5] -ge 0 -and $p[1] -gt 0) { $sum += $p[5] * $p[1]; $w += $p[1] }
-            if ($p[6] -ge 0 -and $p[2] -gt 0) { $sum += $p[6] * $p[2]; $w += $p[2] }
+            if ($p[$iReadLat] -ge 0 -and $p[$iReadIops] -gt 0) { $sum += $p[$iReadLat] * $p[$iReadIops]; $w += $p[$iReadIops] }
+            if ($p[$iWriteLat] -ge 0 -and $p[$iWriteIops] -gt 0) { $sum += $p[$iWriteLat] * $p[$iWriteIops]; $w += $p[$iWriteIops] }
             if ($w -gt 0) { $lat = $sum / $w; $byHour.latency[$h].Add($lat); [void]$days.latency[$h].Add($day); $all.latency.Add($lat) }
         }
     }
@@ -143,6 +152,9 @@ function Update-SpikeState {
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$Names)
 
+    # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
+    $iAt = $ArraySample.At
+
     $label = @{ latency = 'Latency'; iops = 'IOPS'; throughput = 'Throughput' }
     foreach ($name in $Names) {
         $list = $script:arrayPerf[$name]
@@ -152,7 +164,7 @@ function Update-SpikeState {
         $baseline = Get-PerfBaseline -Name $name
         foreach ($metric in 'latency', 'iops', 'throughput') {
             $key    = "$name|$metric"
-            $normal = Get-NormalAt -Baseline $baseline -Metric $metric -Time $sample[0]
+            $normal = Get-NormalAt -Baseline $baseline -Metric $metric -Time $sample[$iAt]
             $active = $script:spikeState.ContainsKey($key)
             if ($null -eq $normal) { continue }    # still learning this array
             $isSpike = Test-Spike -Metric $metric -Value $values[$metric] -Normal $normal.Value -Iops $values.iops
@@ -161,7 +173,7 @@ function Update-SpikeState {
                 $v = [double]$values[$metric]
                 if (-not $active) {
                     $script:spikeState[$key] = [pscustomobject]@{
-                        Array = $name; Metric = $metric; Since = $sample[0]; Value = $v; Peak = $v
+                        Array = $name; Metric = $metric; Since = $sample[$iAt]; Value = $v; Peak = $v
                         Normal = $normal.Value; Basis = $normal.Basis; Quiet = 0
                     }
                     $ratio = $v / $normal.Value
@@ -182,7 +194,7 @@ function Update-SpikeState {
                 $state.Quiet++
                 $state.Value = $values[$metric]
                 if ($state.Quiet -ge 2) {
-                    $minutes = [math]::Max(5, [math]::Round(($sample[0] - $state.Since) / 60))
+                    $minutes = [math]::Max(5, [math]::Round(($sample[$iAt] - $state.Since) / 60))
                     Add-DashboardEvent -Array $name -Kind performance -Level ok -Text (
                         '{0} back to normal after about {1} min (peak {2})' -f $label[$metric], $minutes, (Format-PerfValue -Metric $metric -Value $state.Peak))
                     [void]$script:spikeState.Remove($key)
@@ -196,7 +208,7 @@ function Update-SpikeState {
     foreach ($key in @($script:spikeState.Keys)) {
         $name = $script:spikeState[$key].Array
         $list = $script:arrayPerf[$name]
-        if ($null -eq $list -or $list.Count -eq 0 -or ($now - $list[$list.Count - 1][0]) -gt 1800) {
+        if ($null -eq $list -or $list.Count -eq 0 -or ($now - $list[$list.Count - 1][$iAt]) -gt 1800) {
             Write-DashboardLog -Message "$name : closing $($script:spikeState[$key].Metric) spike, no performance data for 30 minutes."
             [void]$script:spikeState.Remove($key)
         }
@@ -227,6 +239,10 @@ function Get-PerfSeries {
         [ValidateSet(24, 168)] [int]$Hours
     )
 
+    # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
+    $iAt = $ArraySample.At; $iReadIops = $ArraySample.ReadIops; $iWriteIops = $ArraySample.WriteIops
+    $iReadBps = $ArraySample.ReadBps; $iWriteBps = $ArraySample.WriteBps; $iReadLat = $ArraySample.ReadLatency
+    $iWriteLat = $ArraySample.WriteLatency
     $cacheKey = "$Name|$Hours"
     if ($script:perfSeriesCache.ContainsKey($cacheKey) -and $script:perfSeriesCache[$cacheKey].Version -eq $script:perfVersion) {
         return $script:perfSeriesCache[$cacheKey].Value
@@ -242,8 +258,8 @@ function Get-PerfSeries {
 
     if ($Hours -eq 24) {
         foreach ($p in $source) {
-            if ($p[0] -lt $since) { continue }
-            $points.Add(@([long]$p[0], $p[1], $p[2], $p[3], $p[4], $(if ($p[5] -ge 0) { $p[5] } else { $null }), $(if ($p[6] -ge 0) { $p[6] } else { $null })))
+            if ($p[$iAt] -lt $since) { continue }
+            $points.Add(@([long]$p[$iAt], $p[$iReadIops], $p[$iWriteIops], $p[$iReadBps], $p[$iWriteBps], $(if ($p[$iReadLat] -ge 0) { $p[$iReadLat] } else { $null }), $(if ($p[$iWriteLat] -ge 0) { $p[$iWriteLat] } else { $null })))
         }
     }
     else {
@@ -251,14 +267,16 @@ function Get-PerfSeries {
         $slot = 1800
         $acc  = [ordered]@{}
         foreach ($p in $source) {
-            if ($p[0] -lt $since) { continue }
-            $b = [string][math]::Floor($p[0] / $slot)
+            if ($p[$iAt] -lt $since) { continue }
+            $b = [string][math]::Floor($p[$iAt] / $slot)
+            # Per slot: [samples, read IOPS, write IOPS, read bytes/s, write bytes/s, read latency x IOPS, read IOPS weight,
+            #            write latency x IOPS, write IOPS weight, last sample time]
             if (-not $acc.Contains($b)) { $acc[$b] = [double[]]::new(10) }
             $a = $acc[$b]
-            $a[0]++; $a[1] += $p[1]; $a[2] += $p[2]; $a[3] += $p[3]; $a[4] += $p[4]
-            if ($p[5] -ge 0) { $a[5] += $p[5] * $p[1]; $a[6] += $p[1] }
-            if ($p[6] -ge 0) { $a[7] += $p[6] * $p[2]; $a[8] += $p[2] }
-            $a[9] = $p[0]
+            $a[0]++; $a[1] += $p[$iReadIops]; $a[2] += $p[$iWriteIops]; $a[3] += $p[$iReadBps]; $a[4] += $p[$iWriteBps]
+            if ($p[$iReadLat] -ge 0) { $a[5] += $p[$iReadLat] * $p[$iReadIops]; $a[6] += $p[$iReadIops] }
+            if ($p[$iWriteLat] -ge 0) { $a[7] += $p[$iWriteLat] * $p[$iWriteIops]; $a[8] += $p[$iWriteIops] }
+            $a[9] = $p[$iAt]
         }
         foreach ($k in $acc.Keys) {
             $a = $acc[$k]; $n = $a[0]
@@ -273,13 +291,13 @@ function Get-PerfSeries {
         $baseline = Get-PerfBaseline -Name $Name
         for ($i = 0; $i -lt $points.Count; $i++) {
             $pt = $points[$i]
-            $iops = $pt[1] + $pt[2]
+            $iops = $pt[$iReadIops] + $pt[$iWriteIops]
             $w = 0.0; $sum = 0.0
-            if ($null -ne $pt[5] -and $pt[1] -gt 0) { $sum += $pt[5] * $pt[1]; $w += $pt[1] }
-            if ($null -ne $pt[6] -and $pt[2] -gt 0) { $sum += $pt[6] * $pt[2]; $w += $pt[2] }
-            $value = @{ iops = $iops; throughput = $pt[3] + $pt[4]; latency = $(if ($w -gt 0) { $sum / $w } else { $null }) }
+            if ($null -ne $pt[$iReadLat] -and $pt[$iReadIops] -gt 0) { $sum += $pt[$iReadLat] * $pt[$iReadIops]; $w += $pt[$iReadIops] }
+            if ($null -ne $pt[$iWriteLat] -and $pt[$iWriteIops] -gt 0) { $sum += $pt[$iWriteLat] * $pt[$iWriteIops]; $w += $pt[$iWriteIops] }
+            $value = @{ iops = $iops; throughput = $pt[$iReadBps] + $pt[$iWriteBps]; latency = $(if ($w -gt 0) { $sum / $w } else { $null }) }
             foreach ($metric in 'iops', 'throughput', 'latency') {
-                $normal = Get-NormalAt -Baseline $baseline -Metric $metric -Time $pt[0]
+                $normal = Get-NormalAt -Baseline $baseline -Metric $metric -Time $pt[$iAt]
                 if ($null -eq $normal) { continue }
                 $normals[$metric][$i] = [math]::Round($normal.Value, 1)
                 if (Test-Spike -Metric $metric -Value $value[$metric] -Normal $normal.Value -Iops $iops) { $flags[$metric][$i] = 1 }
@@ -305,6 +323,10 @@ function Get-RowSparks {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
 
+    # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
+    $iAt = $ArraySample.At; $iReadIops = $ArraySample.ReadIops; $iWriteIops = $ArraySample.WriteIops
+    $iReadBps = $ArraySample.ReadBps; $iWriteBps = $ArraySample.WriteBps; $iReadLat = $ArraySample.ReadLatency
+    $iWriteLat = $ArraySample.WriteLatency
     if ($script:rowSparkCache.Version -eq $script:perfVersion) { return $script:rowSparkCache.Value }
     $now   = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $slot  = 1200
@@ -318,11 +340,11 @@ function Get-RowSparks {
         $iSum = [double[]]::new($cols); $iN = [int[]]::new($cols); $tSum = [double[]]::new($cols)
         $lSum = [double[]]::new($cols); $lW = [double[]]::new($cols)
         foreach ($p in $list) {
-            $c = [long][math]::Floor($p[0] / $slot) - $first
+            $c = [long][math]::Floor($p[$iAt] / $slot) - $first
             if ($c -lt 0 -or $c -ge $cols) { continue }
-            $iSum[$c] += $p[1] + $p[2]; $tSum[$c] += $p[3] + $p[4]; $iN[$c]++
-            if ($p[5] -ge 0 -and $p[1] -gt 0) { $lSum[$c] += $p[5] * $p[1]; $lW[$c] += $p[1] }
-            if ($p[6] -ge 0 -and $p[2] -gt 0) { $lSum[$c] += $p[6] * $p[2]; $lW[$c] += $p[2] }
+            $iSum[$c] += $p[$iReadIops] + $p[$iWriteIops]; $tSum[$c] += $p[$iReadBps] + $p[$iWriteBps]; $iN[$c]++
+            if ($p[$iReadLat] -ge 0 -and $p[$iReadIops] -gt 0) { $lSum[$c] += $p[$iReadLat] * $p[$iReadIops]; $lW[$c] += $p[$iReadIops] }
+            if ($p[$iWriteLat] -ge 0 -and $p[$iWriteIops] -gt 0) { $lSum[$c] += $p[$iWriteLat] * $p[$iWriteIops]; $lW[$c] += $p[$iWriteIops] }
         }
         $iops = [object[]]::new($cols); $lat = [object[]]::new($cols); $tp = [object[]]::new($cols)
         for ($c = 0; $c -lt $cols; $c++) {
@@ -330,7 +352,7 @@ function Get-RowSparks {
             if ($lW[$c] -gt 0) { $lat[$c] = [math]::Round($lSum[$c] / $lW[$c], 1) }
         }
         $last  = $list[$list.Count - 1]
-        $fresh = ($now - $last[0]) -le 900          # 'now' values only from a sample in the last 15 minutes
+        $fresh = ($now - $last[$iAt]) -le 900          # 'now' values only from a sample in the last 15 minutes
         $lastMetrics = Get-SampleMetrics -Sample $last
         $baseline = Get-PerfBaseline -Name $item.Name
         $nLat  = Get-NormalAt -Baseline $baseline -Metric latency -Time $now
@@ -364,6 +386,10 @@ function Get-PerfMap {
         [ValidateSet(24, 168)] [int]$Hours
     )
 
+    # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
+    $iAt = $ArraySample.At; $iReadIops = $ArraySample.ReadIops; $iWriteIops = $ArraySample.WriteIops
+    $iReadBps = $ArraySample.ReadBps; $iWriteBps = $ArraySample.WriteBps; $iReadLat = $ArraySample.ReadLatency
+    $iWriteLat = $ArraySample.WriteLatency
     $cacheKey = "$Metric|$Hours"
     if ($script:perfMapCache.ContainsKey($cacheKey) -and $script:perfMapCache[$cacheKey].Version -eq $script:perfVersion) {
         return $script:perfMapCache[$cacheKey].Value
@@ -376,7 +402,8 @@ function Get-PerfMap {
     $columns = [int]($last - $first + 1)
 
     $isLatency = $Metric -eq 'latency'
-    $offset    = if ($Metric -eq 'iops') { 1 } else { 3 }     # read/write pair: IOPS at 1-2, throughput at 3-4
+    $readAt    = if ($Metric -eq 'iops') { $iReadIops } else { $iReadBps }     # where the read and write values sit
+    $writeAt   = if ($Metric -eq 'iops') { $iWriteIops } else { $iWriteBps }
 
     $arrays = [System.Collections.Generic.List[object]]::new()
     foreach ($item in $inventory) {
@@ -392,26 +419,26 @@ function Get-PerfMap {
             foreach ($p in $script:arrayPerf[$item.Name]) {
                 if ($isLatency) {
                     $w = 0.0; $sum = 0.0
-                    if ($p[5] -ge 0 -and $p[1] -gt 0) { $sum += $p[5] * $p[1]; $w += $p[1] }
-                    if ($p[6] -ge 0 -and $p[2] -gt 0) { $sum += $p[6] * $p[2]; $w += $p[2] }
+                    if ($p[$iReadLat] -ge 0 -and $p[$iReadIops] -gt 0) { $sum += $p[$iReadLat] * $p[$iReadIops]; $w += $p[$iReadIops] }
+                    if ($p[$iWriteLat] -ge 0 -and $p[$iWriteIops] -gt 0) { $sum += $p[$iWriteLat] * $p[$iWriteIops]; $w += $p[$iWriteIops] }
                     if ($w -le 0) { continue }
                     $v = $sum / $w
                 }
                 else {
-                    $v = $p[$offset] + $p[$offset + 1]; $w = 1.0
+                    $v = $p[$readAt] + $p[$writeAt]; $w = 1.0
                 }
                 $all.Add($v)
-                $col = [long][math]::Floor($p[0] / $slot) - $first
+                $col = [long][math]::Floor($p[$iAt] / $slot) - $first
                 if ($col -lt 0 -or $col -ge $columns) { continue }
                 $sums[$col]    += $v * $w
                 $weights[$col] += $w
                 if ($isLatency) {
-                    if ($p[5] -ge 0 -and $p[1] -gt 0) { $rSum[$col] += $p[5] * $p[1]; $rW[$col] += $p[1] }
-                    if ($p[6] -ge 0 -and $p[2] -gt 0) { $wSum[$col] += $p[6] * $p[2]; $wW[$col] += $p[2] }
+                    if ($p[$iReadLat] -ge 0 -and $p[$iReadIops] -gt 0) { $rSum[$col] += $p[$iReadLat] * $p[$iReadIops]; $rW[$col] += $p[$iReadIops] }
+                    if ($p[$iWriteLat] -ge 0 -and $p[$iWriteIops] -gt 0) { $wSum[$col] += $p[$iWriteLat] * $p[$iWriteIops]; $wW[$col] += $p[$iWriteIops] }
                 }
                 else {
-                    $rSum[$col] += $p[$offset]; $rW[$col]++
-                    $wSum[$col] += $p[$offset + 1]; $wW[$col]++
+                    $rSum[$col] += $p[$readAt]; $rW[$col]++
+                    $wSum[$col] += $p[$writeAt]; $wW[$col]++
                 }
             }
         }
@@ -433,8 +460,8 @@ function Get-PerfMap {
             $slotIops = [double[]]::new($columns); $slotCount = [int[]]::new($columns)
             if ($isLatency) {
                 foreach ($p in $script:arrayPerf[$item.Name]) {
-                    $col = [long][math]::Floor($p[0] / $slot) - $first
-                    if ($col -ge 0 -and $col -lt $columns) { $slotIops[$col] += $p[1] + $p[2]; $slotCount[$col]++ }
+                    $col = [long][math]::Floor($p[$iAt] / $slot) - $first
+                    if ($col -ge 0 -and $col -lt $columns) { $slotIops[$col] += $p[$iReadIops] + $p[$iWriteIops]; $slotCount[$col]++ }
                 }
             }
             for ($c = 0; $c -lt $columns; $c++) {
@@ -485,6 +512,10 @@ function Get-FleetTrend {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
 
+    # Sample layouts: see $CapacityPoint (Capacity.ps1) and $FleetSample (PerfHistory.ps1).
+    $iCapAt = $CapacityPoint.At; $iUsed = $CapacityPoint.Used
+    $iAt = $FleetSample.At; $iIops = $FleetSample.Iops; $iBps = $FleetSample.Bps; $iLat = $FleetSample.Latency
+
     $key = '{0}|{1}' -f $script:snapshot.GeneratedAt, $script:perfHistory.Count
     if ($script:fleetTrendCache.Key -eq $key) { return $script:fleetTrendCache.Value }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -497,14 +528,14 @@ function Get-FleetTrend {
         foreach ($item in $inventory) {
             if (-not $script:history.ContainsKey($item.Name)) { continue }
             $points = [System.Collections.Generic.List[double[]]]::new()
-            foreach ($point in $script:history[$item.Name]) { if ($point[0] -ge $since) { $points.Add($point) } }
+            foreach ($point in $script:history[$item.Name]) { if ($point[$iCapAt] -ge $since) { $points.Add($point) } }
             if ($points.Count) { $series.Add($points) }
         }
         if ($series.Count) {
             $start = 0.0; $end = 0.0
             foreach ($pts in $series) {
-                $start = [math]::Max($start, $pts[0][0])
-                $end   = [math]::Max($end, $pts[$pts.Count - 1][0])
+                $start = [math]::Max($start, $pts[0][$iCapAt])
+                $end   = [math]::Max($end, $pts[$pts.Count - 1][$iCapAt])
             }
             if ($end -gt $start) {
                 $steps = 60
@@ -514,8 +545,8 @@ function Get-FleetTrend {
                     $sum = 0.0
                     for ($a = 0; $a -lt $series.Count; $a++) {
                         $pts = $series[$a]
-                        while ($index[$a] + 1 -lt $pts.Count -and $pts[$index[$a] + 1][0] -le $t) { $index[$a]++ }
-                        $sum += $pts[$index[$a]][1]
+                        while ($index[$a] + 1 -lt $pts.Count -and $pts[$index[$a] + 1][$iCapAt] -le $t) { $index[$a]++ }
+                        $sum += $pts[$index[$a]][$iUsed]
                     }
                     $used.Add(@([long]$t, [long]$sum))
                 }
@@ -528,17 +559,17 @@ function Get-FleetTrend {
     $slot  = 1200
     $buckets = [ordered]@{}
     foreach ($p in $script:perfHistory) {
-        if ($p[0] -lt $since) { continue }
-        $b = [string][math]::Floor($p[0] / $slot)
+        if ($p[$iAt] -lt $since) { continue }
+        $b = [string][math]::Floor($p[$iAt] / $slot)
         if (-not $buckets.Contains($b)) { $buckets[$b] = [System.Collections.Generic.List[double[]]]::new() }
         $buckets[$b].Add($p)
     }
     foreach ($list in $buckets.Values) {
-        $latencies = @($list | Where-Object -FilterScript { $_[3] -ge 0 } | ForEach-Object -Process { $_[3] })
+        $latencies = @($list | Where-Object -FilterScript { $_[$iLat] -ge 0 } | ForEach-Object -Process { $_[$iLat] })
         $perf.Add(@(
-            [long]$list[$list.Count - 1][0],
-            [math]::Round(($list | ForEach-Object -Process { $_[1] } | Measure-Object -Average).Average, 1),
-            [long]($list | ForEach-Object -Process { $_[2] } | Measure-Object -Average).Average,
+            [long]$list[$list.Count - 1][$iAt],
+            [math]::Round(($list | ForEach-Object -Process { $_[$iIops] } | Measure-Object -Average).Average, 1),
+            [long]($list | ForEach-Object -Process { $_[$iBps] } | Measure-Object -Average).Average,
             $(if ($latencies.Count) { [math]::Round(($latencies | Measure-Object -Average).Average, 1) } else { -1 })
         ))
     }

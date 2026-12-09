@@ -91,6 +91,11 @@ export function statusPill(r) {
 // frame, which with 200 volume rows was choppy. Only a row just clicked open animates; a re-render (new data,
 // the next poll) shows open details as they are.
 export const rowAnim = { opening: null };
+
+// Opening a row's details waits for their data, so they slide open at full height rather than to a "Loading" line
+// that then jumps; after 5 seconds they open anyway and fill in when it lands. Used by toggleDetail and
+// toggleVolumeDetail.
+export const untilLoaded = load => Promise.race([load, new Promise(r => setTimeout(r, 5000))]);
 const motionOn = () => document.documentElement.classList.contains('motion');
 const SLIDE_MS = 400;
 const EASE_OPEN = 'cubic-bezier(.25, .8, .25, 1)';
@@ -170,6 +175,7 @@ export function renderRows() {
       toggleDetail(r.Name);
     });
 
+    const cells = {};
     const st = el('td');
     const rowBtn = el('button', 'rowtoggle');
     rowBtn.type = 'button';
@@ -182,7 +188,7 @@ export function renderRows() {
       const n = lost(r);
       st.append(el('div', 'rtt', `${ms(r.PingMs)} avg` + (n ? ` · ${n} lost` : '')));
     }
-    tr.append(st);
+    cells.status = st;
 
     // The name and its badges sit on one line that can be cut short to fit the width (the badges stay whole).
     const nameCell = el('td', 'name-cell shrink');
@@ -223,22 +229,22 @@ export function renderRows() {
     if (r.AlarmError) notes.push(r.AlarmError);
     if (r.HardwareError) notes.push(r.HardwareError);
     if (notes.length) { const m = el('div', 'msg', notes.join(' · ')); m.title = m.textContent; nameCell.append(m); }
-    tr.append(nameCell);
+    cells.name = nameCell;
 
     const model = el('td');
     const chip = el('span', 'fam', r.Model || '—');
     chip.title = r.Family ? `PowerShell ArrayType: ${r.Family}` : '';
     model.append(chip);
-    tr.append(model);
+    cells.model = model;
     const gc = el('td', 'dim shrink');
     gc.append(el('div', 'clip', r.GroupName || '—'));
     if (r.GroupName) gc.title = r.GroupName;
-    tr.append(gc);
+    cells.group = gc;
     const verCell = el('td', 'dim shrink');
     verCell.append(el('div', 'clip', versionShort(r.Version)));
     if (r.Version) verCell.title = `NimbleOS ${r.Version}`;
-    tr.append(verCell);
-    tr.append(el('td', 'num dim', tib(r.CapacityBytes)));
+    cells.version = verCell;
+    cells.capacity = el('td', 'num dim', tib(r.CapacityBytes));
     const usedCell = el('td', 'num dim', tib(r.UsedBytes));
     const ti = trendInfo(r);
     if (ti) {
@@ -248,8 +254,8 @@ export function renderRows() {
       if (ti.text) trend.append(el('span', 'change' + (ti.cls ? ' ' + ti.cls : ''), ti.text));
       usedCell.append(trend);
     }
-    tr.append(usedCell);
-    tr.append(el('td', 'num dim', tib(r.FreeBytes)));
+    cells.used = usedCell;
+    cells.free = el('td', 'num dim', tib(r.FreeBytes));
 
     const fc = el('td', 'num freecell cap-' + sev);
     if (r.FreePercent !== null && r.FreePercent !== undefined) {
@@ -271,7 +277,7 @@ export function renderRows() {
     } else {
       fc.append(el('span', 'muted', '—'));
     }
-    tr.append(fc);
+    cells.freePct = fc;
     // Volumes: the count links to the Volumes view filtered to this array.
     const vc = el('td', 'num dim'), cnt = volCountOf(r);
     if (cnt) {
@@ -283,12 +289,11 @@ export function renderRows() {
       // Offline isn't flagged: volumes are taken offline on purpose while they're decommissioned.
       if (cnt.offline) vc.append(el('div', 'cellsub', `${cnt.offline} offline`));
     } else vc.append(el('span', 'muted', '—'));
-    tr.append(vc);
-    tr.append(rowSparkCell(r, 'lat'), rowSparkCell(r, 'iops'), rowSparkCell(r, 'tp'), rowSparkCell(r, 'qd'));
-    // Cells are built in the default order above; tag each with its column and put them in the chosen order.
-    const byKey = {};
-    [...tr.children].forEach((td, i) => { if (COLUMNS[i]) { td.dataset.col = COLUMNS[i].key; byKey[COLUMNS[i].key] = td; } });
-    tr.replaceChildren(...orderedColumns().map(c => byKey[c.key]));
+    cells.vols = vc;
+    cells.lat = rowSparkCell(r, 'lat'); cells.iops = rowSparkCell(r, 'iops'); cells.tp = rowSparkCell(r, 'tp'); cells.qd = rowSparkCell(r, 'qd');
+    // One cell per column key; tag each with its column and put them in the chosen order.
+    for (const [k, td] of Object.entries(cells)) td.dataset.col = k;
+    tr.replaceChildren(...orderedColumns().map(c => cells[c.key]));
     if (expanded) {
       const shown = [...tr.children].filter(td => !state.hiddenCols.has(td.dataset.col));
       shown[0]?.classList.add('xfirst'); shown.at(-1)?.classList.add('xlast');

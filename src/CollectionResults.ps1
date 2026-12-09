@@ -155,6 +155,10 @@ function Update-ResyncTracking {
 # Arrays that couldn't be read this round keep their last good capacity numbers (from the previous
 # snapshot, which includes the cache file after a restart). A reachable array becomes Stale; Down and
 # LoginFailed keep their status but still show the last-known numbers, flagged with DataStale.
+# What a row that couldn't be read keeps from its last good read (see Merge-LastGoodData).
+$LastGoodFields = 'GroupName', 'Version', 'Model', 'Alarms', 'AlarmCount', 'AlarmSeverity', 'AlarmTotal', 'AlarmsAll',
+                  'VolumeCount', 'VolumeOffline', 'Hardware', 'CapacityBytes', 'UsedBytes', 'FreeBytes', 'FreePercent'
+
 function Merge-LastGoodData {
     [CmdletBinding()]
     param(
@@ -178,22 +182,12 @@ function Merge-LastGoodData {
                 $lastSuccess = Get-FieldValue -Object $old -Name 'LastSuccessAt'
                 if ($null -eq $lastSuccess) { $lastSuccess = Get-FieldValue -Object $old -Name 'CheckedAt' }
 
-                $row.GroupName     = Get-FieldValue -Object $old -Name 'GroupName'
-                $row.Version       = Get-FieldValue -Object $old -Name 'Version'
-                $row.Model         = Get-FieldValue -Object $old -Name 'Model'
-                $oldAlarms         = Get-FieldValue -Object $old -Name 'Alarms'
-                $row.Alarms        = if ($null -ne $oldAlarms) { @($oldAlarms) } else { @() }
-                $row.AlarmCount    = [int](Get-FieldValue -Object $old -Name 'AlarmCount')
-                $row.AlarmSeverity = Get-FieldValue -Object $old -Name 'AlarmSeverity'
-                $row.AlarmTotal    = [int](Get-FieldValue -Object $old -Name 'AlarmTotal')
-                $row.VolumeCount   = Get-FieldValue -Object $old -Name 'VolumeCount'
-                $row.VolumeOffline = Get-FieldValue -Object $old -Name 'VolumeOffline'
-                $row.AlarmsAll     = [bool](Get-FieldValue -Object $old -Name 'AlarmsAll')
-                $row.Hardware      = Get-FieldValue -Object $old -Name 'Hardware'
-                $row.CapacityBytes = Get-FieldValue -Object $old -Name 'CapacityBytes'
-                $row.UsedBytes     = Get-FieldValue -Object $old -Name 'UsedBytes'
-                $row.FreeBytes     = Get-FieldValue -Object $old -Name 'FreeBytes'
-                $row.FreePercent   = Get-FieldValue -Object $old -Name 'FreePercent'
+                foreach ($field in $script:LastGoodFields) { $row.$field = Get-FieldValue -Object $old -Name $field }
+                # Older cache files may lack these; keep their types as a fresh row has them.
+                $row.Alarms        = if ($null -ne $row.Alarms) { @($row.Alarms) } else { @() }
+                $row.AlarmCount    = [int]$row.AlarmCount
+                $row.AlarmTotal    = [int]$row.AlarmTotal
+                $row.AlarmsAll     = [bool]$row.AlarmsAll
                 $row.LastSuccessAt = $lastSuccess
                 $row.DataStale     = $true
 

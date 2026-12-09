@@ -3,7 +3,7 @@ import { arrows, el, eventWhen, forecastInfo, iopsText, latText, pctText, qdOf, 
 import { state } from './state.js';
 import { COLUMNS } from './columns.js';
 import { compileFilter, passes, withClearButton } from './filters.js';
-import { closeDetails, renderRows, rowAnim, showVolumesFor } from './table.js';
+import { closeDetails, renderRows, rowAnim, showVolumesFor, untilLoaded } from './table.js';
 import { scrollToArrayRow, setOn } from './ui.js';
 
 // Opens an array's details (if they aren't open already) and scrolls its row into view. The scroll waits for the
@@ -19,14 +19,12 @@ export async function toggleDetail(name) {
     closeDetails(() => { if (state.detail.name === name) { state.detail.name = null; renderRows(); } });
     return;
   }
-  // Fetch first, so the details slide open at their full height. Opened before the data is in, they would slide
-  // open to a "Loading" line and then jump to full size when it landed. The row shows it's loading meanwhile; after
-  // 5 seconds it opens anyway and fills in when the data arrives.
+  // Fetch first (see untilLoaded); the row shows it's loading meanwhile.
   const ticket = ++opening;
   if (!state.detail.cache[name] || !state.detail.series[name]) {
     state.detail.pending = name;
     renderRows();
-    await Promise.race([Promise.all([loadDetail(name, true), loadPerfSeries(name, true)]), new Promise(r => setTimeout(r, 5000))]);
+    await untilLoaded(Promise.all([loadDetail(name, true), loadPerfSeries(name, true)]));
     if (state.detail.pending === name) state.detail.pending = null;
     if (ticket !== opening) return;               // another row was clicked meanwhile
   }
@@ -371,7 +369,7 @@ export function logCard(r, d) {
 
   function setDays(n) {
     lv.days = Math.max(1, Math.min(kept, Math.round(n) || 1));
-    try { localStorage.setItem('hpeDashLogDays', String(lv.days)); } catch { /* ignore */ }
+    try { localStorage.setItem('hpeDashDetailLogDays', String(lv.days)); localStorage.removeItem('hpeDashLogDays'); } catch { /* ignore */ }
     lv.focus = null;
     apply();
   }

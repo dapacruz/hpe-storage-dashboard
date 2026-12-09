@@ -46,8 +46,54 @@ $runspaceHelpers = {
     }
 }
 
+# A row of the table as the collector starts it: every field a row has, with its starting value. The one place
+# the row's fields are listed: Get-StatusJson builds its placeholder rows (arrays not read yet) from it too, and
+# Merge-LastGoodData copies $LastGoodFields from the previous row. Sent to the collector's runspaces with the
+# helpers.
+$newDashRow = {
+    param($Target)
+    [ordered]@{
+        Name          = $Target.Name
+        Family        = $Target.Family
+        Model         = $null           # distinct models of the group's member arrays
+        ConsoleUrl    = $Target.ConsoleUrl
+        Status        = 'Unknown'       # Up | Down | LoginFailed | Error (Stale is assigned on merge)
+        GroupName     = $null
+        Version       = $null           # NimbleOS version the group runs (version_current)
+        CapacityBytes = $null
+        UsedBytes     = $null
+        FreeBytes     = $null
+        FreePercent   = $null
+        Severity      = 'down'
+        Message       = $null
+        PingMs        = $null           # average round-trip time of successful replies
+        PingSent      = 0
+        PingReplies   = 0
+        AlarmCount    = 0               # active alarms that count (unacknowledged, unless -IncludeAcknowledgedAlarms)
+        AlarmSeverity = $null           # most severe counted alarm: critical | warning | info
+        AlarmTotal    = 0               # all active alarms, acknowledged included
+        Alarms        = @()             # up to 50, counted ones first (tooltip shows 10); acknowledged ones included
+        AlarmsAll     = $true           # Alarms includes acknowledged alarms (older rows didn't)
+        Details       = $null           # detail-panel data, collected every -DetailRefreshMinutes
+        DetailsAt     = $null
+        AlarmError    = $null
+        Perf          = $null           # last-5-minute performance summed over the group's volumes
+        PerfError     = $null
+        VolumeList    = $null           # every volume: capacity and last-5-minute performance (taken off the row on receipt)
+        VolumeCount   = $null
+        VolumeOffline = $null
+        Hardware      = $null           # controllers, shelves and disks: status, problems, summary
+        HardwareError = $null
+        Attempts      = 0
+        DataStale     = $false
+        LastSuccessAt = $null
+        Seconds       = $null
+        CheckedAt     = $null
+    }
+}
+
 $collectParams = @{
-    RunspaceHelpers = $runspaceHelpers.ToString()
+    RunspaceHelpers = $runspaceHelpers.ToString() + "`n`$newDashRow = {$newDashRow}"
     ConnectPath     = $connectPath
     MappingFile     = $MappingFile
     Credential      = $Credential
@@ -76,46 +122,9 @@ $collector = {
         $dashTarget = $_.Target
         $dashOpt    = $_.Options
         $dashTimer  = [System.Diagnostics.Stopwatch]::StartNew()
-        . ([scriptblock]::Create($dashOpt.RunspaceHelpers))    # $readProp, $readRestPages
+        . ([scriptblock]::Create($dashOpt.RunspaceHelpers))    # $readProp, $readRestPages, $newDashRow
 
-        $dashRow = [ordered]@{
-            Name          = $dashTarget.Name
-            Family        = $dashTarget.Family
-            Model         = $null           # distinct models of the group's member arrays
-            ConsoleUrl    = $dashTarget.ConsoleUrl
-            Status        = 'Unknown'       # Up | Down | LoginFailed | Error (Stale is assigned on merge)
-            GroupName     = $null
-            Version       = $null           # NimbleOS version the group runs (version_current)
-            CapacityBytes = $null
-            UsedBytes     = $null
-            FreeBytes     = $null
-            FreePercent   = $null
-            Severity      = 'down'
-            Message       = $null
-            PingMs        = $null           # average round-trip time of successful replies
-            PingSent      = 0
-            PingReplies   = 0
-            AlarmCount    = 0               # active alarms that count (unacknowledged, unless -IncludeAcknowledgedAlarms)
-            AlarmSeverity = $null           # most severe counted alarm: critical | warning | info
-            AlarmTotal    = 0               # all active alarms, acknowledged included
-            Alarms        = @()             # up to 50, counted ones first (tooltip shows 10); acknowledged ones included
-            AlarmsAll     = $true           # Alarms includes acknowledged alarms (older rows didn't)
-            Details       = $null           # detail-panel data, collected every -DetailRefreshMinutes
-            DetailsAt     = $null
-            AlarmError    = $null
-            Perf          = $null           # last-5-minute performance summed over the group's volumes
-            PerfError     = $null
-            VolumeList    = $null           # every volume: capacity and last-5-minute performance (taken off the row on receipt)
-            VolumeCount   = $null
-            VolumeOffline = $null
-            Hardware      = $null           # controllers, shelves and disks: status, problems, summary
-            HardwareError = $null
-            Attempts      = 0
-            DataStale     = $false
-            LastSuccessAt = $null
-            Seconds       = $null
-            CheckedAt     = $null
-        }
+        $dashRow = & $newDashRow $dashTarget
 
         # 1. Reachability by ICMP ping. ICMP isn't a TCP connect, so it isn't subject to the intermittent
         #    TCP blocking that endpoint application control can apply to pwsh. All -PingCount echoes are

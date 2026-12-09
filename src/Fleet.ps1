@@ -31,16 +31,9 @@ function Get-FleetLogEntries {
         foreach ($e in $log.Entries) {
             $epoch = [long](Get-FieldValue -Object $e -Name 'Epoch')
             if ($epoch -lt $since) { continue }
-            $entries.Add([ordered]@{
-                a = $name
-                t = $epoch
-                s = Get-FieldValue -Object $e -Name 'Severity'
-                m = Get-FieldValue -Object $e -Name 'Summary'
-                x = Get-FieldValue -Object $e -Name 'Activity'
-                c = Get-FieldValue -Object $e -Name 'Category'
-                g = Get-FieldValue -Object $e -Name 'Target'
-                y = Get-FieldValue -Object $e -Name 'TargetType'
-            })
+            $item = [ordered]@{ a = $name; t = $epoch }
+            foreach ($field in $script:LogEntryText.Keys) { $item[$script:LogEntryText[$field].Wire] = Get-FieldValue -Object $e -Name $field }
+            $entries.Add($item)
         }
     }
     $value = [ordered]@{ days = $Days; arrays = $arrays; entries = $entries } | ConvertTo-Json -Depth 4 -Compress
@@ -186,14 +179,16 @@ function Get-StatusJson {
             $byName[$item.Name] | Select-Object -Property * -ExcludeProperty Details
         }
         else {
-            [pscustomobject]@{
-                Name = $item.Name; Family = $item.Family; Model = $null; ConsoleUrl = $item.ConsoleUrl; Status = 'Checking'
-                GroupName = $null; Version = $null; CapacityBytes = $null; UsedBytes = $null; FreeBytes = $null; FreePercent = $null
-                Severity = $null; Message = $null; PingMs = $null; PingSent = 0; PingReplies = 0; Attempts = 0; DataStale = $false
-                AlarmCount = 0; AlarmSeverity = $null; AlarmTotal = 0; Alarms = @(); AlarmsAll = $true; AlarmError = $null; Perf = $null; PerfError = $null; VolumeCount = $null; VolumeOffline = $null
-                Hardware = $null; HardwareError = $null
-                LastSuccessAt = $null; Seconds = $null; CheckedAt = $null; Forecast = $null; Trend = $null; DetailsAt = $null
-            }
+            # A placeholder with the collector's fields (see $newDashRow), minus the server-side ones, plus the
+            # forecast and trend that collected rows get on receipt.
+            $placeholder = & $script:newDashRow $item
+            $placeholder.Status   = 'Checking'
+            $placeholder.Severity = $null
+            $placeholder.Remove('Details')
+            $placeholder.Remove('VolumeList')
+            $placeholder.Forecast = $null
+            $placeholder.Trend    = $null
+            [pscustomobject]$placeholder
         }
     }
 

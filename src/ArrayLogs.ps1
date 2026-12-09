@@ -24,18 +24,17 @@ $logCollector = {
     $errors  = [System.Collections.Generic.List[string]]::new()
     $methods = [System.Collections.Generic.List[string]]::new()
 
+    # An entry as the dashboard keeps it: id, time, and the text fields in $LogEntryText.
     $addEntry = {
         param($Record, [long]$Epoch)
-        $entries.Add([pscustomobject]@{
-            Id         = [string](& $readProp $Record 'id')
-            Epoch      = $Epoch
-            Severity   = ([string](& $readProp $Record 'severity')).ToLowerInvariant()
-            Summary    = [string](& $readProp $Record 'summary')
-            Activity   = [string](& $readProp $Record 'activity')
-            Category   = [string](& $readProp $Record 'category')
-            Target     = [string](& $readProp $Record 'target')
-            TargetType = [string](& $readProp $Record 'target_type')
-        })
+        $entry = [ordered]@{
+            Id    = [string](& $readProp $Record 'id')
+            Epoch = $Epoch
+            Time  = if ($Epoch) { [DateTimeOffset]::FromUnixTimeSeconds($Epoch).LocalDateTime.ToString('o') } else { $null }
+        }
+        foreach ($field in $logOpt.LogEntryText.Keys) { $entry[$field] = [string](& $readProp $Record $logOpt.LogEntryText[$field].Rest) }
+        $entry.Severity = $entry.Severity.ToLowerInvariant()
+        $entries.Add($entry)
     }
     $epochOf = {
         param($Record)
@@ -105,20 +104,8 @@ $logCollector = {
         try { Disconnect-NSGroup -ErrorAction Stop *> $null } catch { Write-Verbose "Disconnect after log collection failed: $($_.Exception.Message)" }
     }
 
-    $inRange = @($entries | Where-Object -FilterScript { $_.Epoch -ge $since } | Sort-Object -Property Epoch -Descending)
-    $latest  = @($inRange | Select-Object -First $logOpt.LogMaxEntries | ForEach-Object -Process {
-        [ordered]@{
-            Id         = $_.Id
-            Epoch      = $_.Epoch
-            Time       = if ($_.Epoch) { [DateTimeOffset]::FromUnixTimeSeconds($_.Epoch).LocalDateTime.ToString('o') } else { $null }
-            Severity   = $_.Severity
-            Summary    = $_.Summary
-            Activity   = $_.Activity
-            Category   = $_.Category
-            Target     = $_.Target
-            TargetType = $_.TargetType
-        }
-    })
+    $inRange = @($entries | Where-Object -FilterScript { $_.Epoch -ge $since } | Sort-Object -Property { $_.Epoch } -Descending)
+    $latest  = @($inRange | Select-Object -First $logOpt.LogMaxEntries)
     [pscustomobject]@{
         Name        = $logTarget
         Entries     = $latest
@@ -129,6 +116,18 @@ $logCollector = {
         CollectedAt = (Get-Date).ToString('o')
     }
 }
+
+# The text fields of a log entry: the name the dashboard keeps it under, the array's REST field, and the short key
+# /api/logs sends. Every place that builds or reads an entry goes by this list.
+$LogEntryText = [ordered]@{
+    Severity   = @{ Rest = 'severity'; Wire = 's' }
+    Summary    = @{ Rest = 'summary'; Wire = 'm' }
+    Activity   = @{ Rest = 'activity'; Wire = 'x' }
+    Category   = @{ Rest = 'category'; Wire = 'c' }
+    Target     = @{ Rest = 'target'; Wire = 'g' }
+    TargetType = @{ Rest = 'target_type'; Wire = 'y' }
+}
+$collectParams.LogEntryText = $LogEntryText
 
 $logRuns     = [System.Collections.Generic.List[object]]::new()   # one per array in the current round
 $logHung     = [System.Collections.Generic.List[object]]::new()   # timed-out runs still stopping
@@ -164,17 +163,13 @@ function Merge-LogEntries {
                 (Get-FieldValue -Object $entry -Name 'Activity')
         }
         if (-not $seen.Add($key)) { continue }
-        $all.Add([ordered]@{
-            Id         = $id
-            Epoch      = $epoch
-            Time       = [DateTimeOffset]::FromUnixTimeSeconds($epoch).LocalDateTime.ToString('o')
-            Severity   = Get-FieldValue -Object $entry -Name 'Severity'
-            Summary    = Get-FieldValue -Object $entry -Name 'Summary'
-            Activity   = Get-FieldValue -Object $entry -Name 'Activity'
-            Category   = Get-FieldValue -Object $entry -Name 'Category'
-            Target     = Get-FieldValue -Object $entry -Name 'Target'
-            TargetType = Get-FieldValue -Object $entry -Name 'TargetType'
-        })
+        $kept = [ordered]@{
+            Id    = $id
+            Epoch = $epoch
+            Time  = [DateTimeOffset]::FromUnixTimeSeconds($epoch).LocalDateTime.ToString('o')
+        }
+        foreach ($field in $script:LogEntryText.Keys) { $kept[$field] = Get-FieldValue -Object $entry -Name $field }
+        $all.Add($kept)
     }
     $sorted = @($all | Sort-Object -Property { $_.Epoch } -Descending)
     [pscustomobject]@{

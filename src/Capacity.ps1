@@ -3,7 +3,10 @@
 # and shares its $script: state, so files load in the order listed there.
 
 # ----- Capacity history and forecast -----------------------------------------------------------------------
-# Samples are [unix seconds, used bytes, capacity bytes]. Kept in memory per array and saved compactly.
+# Samples are [unix seconds, used bytes, capacity bytes] ($CapacityPoint names the positions; functions copy
+# them into locals, as for performance samples). Kept in memory per array and saved compactly.
+
+$CapacityPoint = @{ At = 0; Used = 1; Capacity = 2 }
 
 $history      = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[double[]]]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $historyDirty = $false
@@ -35,6 +38,8 @@ function Update-CapacityHistory {
         [object[]]$Rows
     )
 
+    $iAt = $CapacityPoint.At; $iUsed = $CapacityPoint.Used; $iCapacity = $CapacityPoint.Capacity
+
     if (-not $HistoryFile) { return }
     $now      = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $interval = $HistoryIntervalMinutes * 60
@@ -47,8 +52,8 @@ function Update-CapacityHistory {
         }
         $points = $script:history[$row.Name]
         # 30 s of slack so a collection that runs slightly early still lands in the next interval.
-        if ($points.Count -eq 0 -or ($now - $points[$points.Count - 1][0]) -ge ($interval - 30)) {
-            $points.Add([double[]]@($now, [double]$row.UsedBytes, [double]$row.CapacityBytes))
+        if ($points.Count -eq 0 -or ($now - $points[$points.Count - 1][$iAt]) -ge ($interval - 30)) {
+            $points.Add([double[]]@($now, [double]$row.UsedBytes, [double]$row.CapacityBytes))    # $CapacityPoint order
             $script:historyDirty = $true
         }
     }
@@ -61,8 +66,8 @@ function Update-CapacityHistory {
         $daily  = [ordered]@{}
         $recent = [System.Collections.Generic.List[double[]]]::new()
         foreach ($point in $script:history[$name]) {
-            if ($point[0] -lt $cutoff) { continue }
-            if ($point[0] -lt $compact) { $daily[[string][math]::Floor($point[0] / 86400)] = $point }
+            if ($point[$iAt] -lt $cutoff) { continue }
+            if ($point[$iAt] -lt $compact) { $daily[[string][math]::Floor($point[$iAt] / 86400)] = $point }
             else { $recent.Add($point) }
         }
         $kept = [System.Collections.Generic.List[double[]]]::new()
@@ -75,7 +80,7 @@ function Update-CapacityHistory {
         $arrays = [ordered]@{}
         foreach ($name in $script:history.Keys) {
             $out = [System.Collections.Generic.List[object]]::new()
-            foreach ($point in $script:history[$name]) { $out.Add(@([long]$point[0], [long]$point[1], [long]$point[2])) }
+            foreach ($point in $script:history[$name]) { $out.Add(@([long]$point[$iAt], [long]$point[$iUsed], [long]$point[$iCapacity])) }
             $arrays[$name] = $out
         }
         [ordered]@{ version = 1; arrays = $arrays } | ConvertTo-Json -Depth 5 -Compress
@@ -97,6 +102,8 @@ function Get-CapacityForecast {
         [double]$Used
     )
 
+    $iAt = $CapacityPoint.At; $iUsed = $CapacityPoint.Used
+
     $result = [ordered]@{
         State          = 'collecting'
         GrowthPerDay   = $null
@@ -111,25 +118,25 @@ function Get-CapacityForecast {
 
     $since  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $ForecastDays * 86400
     $points = [System.Collections.Generic.List[double[]]]::new()
-    foreach ($point in $script:history[$Name]) { if ($point[0] -ge $since) { $points.Add($point) } }
+    foreach ($point in $script:history[$Name]) { if ($point[$iAt] -ge $since) { $points.Add($point) } }
 
     # The span check uses the unrounded value; the rounded ones are only for display.
     $spanDays = 0.0
-    if ($points.Count -ge 2) { $spanDays = ($points[$points.Count - 1][0] - $points[0][0]) / 86400 }
+    if ($points.Count -ge 2) { $spanDays = ($points[$points.Count - 1][$iAt] - $points[0][$iAt]) / 86400 }
     $result.Points      = $points.Count
     $result.WindowDays  = [math]::Round($spanDays, 1)
     $result.WindowHours = [math]::Round($spanDays * 24, 1)
     if ($points.Count -lt 6 -or ($spanDays * 24) -lt $ForecastMinimumHours) { return [pscustomobject]$result }
 
-    $t0 = $points[0][0]
+    $t0 = $points[0][$iAt]
     $n  = $points.Count
     $sumX = 0.0; $sumY = 0.0
-    foreach ($point in $points) { $sumX += ($point[0] - $t0) / 86400; $sumY += $point[1] }
+    foreach ($point in $points) { $sumX += ($point[$iAt] - $t0) / 86400; $sumY += $point[$iUsed] }
     $meanX = $sumX / $n; $meanY = $sumY / $n
     $sxy = 0.0; $sxx = 0.0
     foreach ($point in $points) {
-        $dx   = ($point[0] - $t0) / 86400 - $meanX
-        $sxy += $dx * ($point[1] - $meanY)
+        $dx   = ($point[$iAt] - $t0) / 86400 - $meanX
+        $sxy += $dx * ($point[$iUsed] - $meanY)
         $sxx += $dx * $dx
     }
     if ($sxx -le 0) { return [pscustomobject]$result }
@@ -163,6 +170,8 @@ function Get-CapacityTrend {
         [string]$Name
     )
 
+    $iAt = $CapacityPoint.At; $iUsed = $CapacityPoint.Used; $iCapacity = $CapacityPoint.Capacity
+
     if (-not $HistoryFile -or -not $script:history.ContainsKey($Name)) { return $null }
     $all = $script:history[$Name]
     if ($all.Count -eq 0) { return $null }
@@ -172,17 +181,17 @@ function Get-CapacityTrend {
     $since  = $now - $ForecastDays * 86400
 
     $window = [System.Collections.Generic.List[double[]]]::new()
-    foreach ($point in $all) { if ($point[0] -ge $since) { $window.Add($point) } }
+    foreach ($point in $all) { if ($point[$iAt] -ge $since) { $window.Add($point) } }
 
     $slots = 60
     $spark = [System.Collections.Generic.List[object]]::new()
     if ($window.Count -gt 0) {
-        $first    = $window[0][0]
-        $span     = [math]::Max(1, $latest[0] - $first)
+        $first    = $window[0][$iAt]
+        $span     = [math]::Max(1, $latest[$iAt] - $first)
         $lastSlot = -1
         foreach ($point in $window) {
-            $slot  = [math]::Min($slots - 1, [math]::Floor(($point[0] - $first) / $span * $slots))
-            $entry = @([long]$point[0], [long]$point[1])
+            $slot  = [math]::Min($slots - 1, [math]::Floor(($point[$iAt] - $first) / $span * $slots))
+            $entry = @([long]$point[$iAt], [long]$point[$iUsed])
             if ($slot -ne $lastSlot) { $spark.Add($entry); $lastSlot = $slot }
             else { $spark[$spark.Count - 1] = $entry }
         }
@@ -193,14 +202,14 @@ function Get-CapacityTrend {
         $target = $now - $Seconds
         $base   = $null
         foreach ($point in $all) {
-            if ($point[0] -le $target) { $base = $point } else { break }
+            if ($point[$iAt] -le $target) { $base = $point } else { break }
         }
         $fullPeriod = $null -ne $base
         if (-not $fullPeriod) { $base = $all[0] }
-        if ($base[0] -ge $latest[0]) { return $null }
+        if ($base[$iAt] -ge $latest[$iAt]) { return $null }
         [pscustomobject]@{
-            Bytes = [long]($latest[1] - $base[1])
-            Hours = [math]::Round(($latest[0] - $base[0]) / 3600, 1)
+            Bytes = [long]($latest[$iUsed] - $base[$iUsed])
+            Hours = [math]::Round(($latest[$iAt] - $base[$iAt]) / 3600, 1)
             Full  = $fullPeriod
         }
     }
@@ -209,6 +218,6 @@ function Get-CapacityTrend {
         Points   = $spark
         Day      = & $changeOver 86400
         Week     = & $changeOver (7 * 86400)
-        Capacity = [long]$latest[2]
+        Capacity = [long]$latest[$iCapacity]
     }
 }

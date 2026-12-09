@@ -4,27 +4,49 @@ import { state } from './state.js';
 import { visibleRows } from './filters.js';
 import { render } from './main.js';
 
+// One entry per column, in the default order; a new column needs an entry here and its cell in table.js.
 // sort: value to order by. text: what a regex filter on that column is tested against (what you see, plus
-// the status/severity words so "critical" or "unreach" work on Status and Free %).
+// the status/severity words so "critical" or "unreach" work on Status and Free %). csv: the CSV export's
+// [header, value] pairs for it (see exportCsv).
 export const ARRAY_COLUMNS = [
   { key: 'status',   label: 'Status',
     sort: r => SEV_RANK[rowSev(r)] * 1000 + (r.FreePercent ?? 999),
     text: r => [STATUS_LABEL[r.Status] || r.Status, r.Status, r.Severity, r.DataStale ? 'stale' : '',
-                r.AlarmCount ? `alarm ${r.AlarmSeverity}` : '', hwSev(r) !== 'ok' ? `hardware ${hwSev(r)}` : ''] },
-  { key: 'name',     label: 'Array',    sort: r => r.Name.toLowerCase(),             text: r => [r.Name] },
-  { key: 'model',    label: 'Model',    sort: r => (r.Model || '').toLowerCase(),     text: r => [r.Model || '—', r.Family] },
-  { key: 'group',    label: 'Group',    sort: r => (r.GroupName || '').toLowerCase(), text: r => [r.GroupName || '—'] },
-  { key: 'version',  label: 'Version',  sort: r => versionKey(r.Version),         text: r => [r.Version || '—'] },
-  { key: 'capacity', label: 'Capacity', num: true, sort: r => r.CapacityBytes ?? -1, text: r => [tib(r.CapacityBytes)] },
-  { key: 'used',     label: 'Used',     num: true, sort: r => r.UsedBytes ?? -1,     text: r => [tib(r.UsedBytes), trendInfo(r)?.text] },
-  { key: 'free',     label: 'Free',     num: true, sort: r => r.FreeBytes ?? -1,     text: r => [tib(r.FreeBytes)] },
-  { key: 'freePct',  label: 'Free %',   num: true, sort: r => r.FreePercent ?? 999,  text: r => [pctText(r), r.Severity, forecastInfo(r)?.text] },
+                r.AlarmCount ? `alarm ${r.AlarmSeverity}` : '', hwSev(r) !== 'ok' ? `hardware ${hwSev(r)}` : ''],
+    csv: r => [['Status', (STATUS_LABEL[r.Status] || r.Status) + (r.DataStale ? ' (last-known data)' : '')],
+               ['Message', r.Message || ''], ['Active alarms', r.AlarmCount || 0], ['Alarm severity', r.AlarmSeverity || ''],
+               ['Hardware', r.Hardware ? hwSev(r) : ''],
+               ['Hardware problems', r.Hardware && r.Hardware.Problems ? r.Hardware.Problems.map(p => `${p.Component}: ${p.Text}`).join('; ') : ''],
+               ['Ping avg (ms)', r.PingMs ?? '']] },
+  { key: 'name',     label: 'Array',    sort: r => r.Name.toLowerCase(),             text: r => [r.Name],
+    csv: r => [['Array', r.Name], ['Console URL', r.ConsoleUrl || '']] },
+  { key: 'model',    label: 'Model',    sort: r => (r.Model || '').toLowerCase(),     text: r => [r.Model || '—', r.Family],
+    csv: r => [['Model', r.Model || ''], ['PowerShell ArrayType', r.Family || '']] },
+  { key: 'group',    label: 'Group',    sort: r => (r.GroupName || '').toLowerCase(), text: r => [r.GroupName || '—'],
+    csv: r => [['Group', r.GroupName || '']] },
+  { key: 'version',  label: 'Version',  sort: r => versionKey(r.Version),         text: r => [r.Version || '—'],
+    csv: r => [['Version', r.Version || '']] },
+  { key: 'capacity', label: 'Capacity', num: true, sort: r => r.CapacityBytes ?? -1, text: r => [tib(r.CapacityBytes)],
+    csv: r => [['Capacity (TiB)', r.CapacityBytes != null ? (r.CapacityBytes / TIB).toFixed(2) : '']] },
+  { key: 'used',     label: 'Used',     num: true, sort: r => r.UsedBytes ?? -1,     text: r => [tib(r.UsedBytes), trendInfo(r)?.text],
+    csv: r => [['Used (TiB)', r.UsedBytes != null ? (r.UsedBytes / TIB).toFixed(2) : ''],
+               ['Used change', trendInfo(r)?.text || '']] },
+  { key: 'free',     label: 'Free',     num: true, sort: r => r.FreeBytes ?? -1,     text: r => [tib(r.FreeBytes)],
+    csv: r => [['Free (TiB)', r.FreeBytes != null ? (r.FreeBytes / TIB).toFixed(2) : '']] },
+  { key: 'freePct',  label: 'Free %',   num: true, sort: r => r.FreePercent ?? 999,  text: r => [pctText(r), r.Severity, forecastInfo(r)?.text],
+    csv: r => [['Free %', r.FreePercent ?? ''], ['Capacity level', r.Severity && r.Status !== 'Checking' && r.FreePercent != null ? r.Severity : ''],
+               ['Forecast', forecastInfo(r)?.text || '']] },
   { key: 'vols',     label: 'Volumes',  num: true, sort: r => volCountOf(r)?.count ?? -1,
-    text: r => { const c = volCountOf(r); return c ? [String(c.count), c.offline ? `${c.offline} offline` : ''] : ['—']; } },
-  { key: 'lat',      label: 'Latency',  num: true, sort: r => sparkOf(r)?.latNow ?? -1,  text: r => [sparkOf(r)?.latNow != null ? latText(sparkOf(r).latNow) : '—'] },
-  { key: 'iops',     label: 'IOPS',     num: true, sort: r => sparkOf(r)?.iopsNow ?? -1, text: r => [sparkOf(r)?.iopsNow != null ? iopsText(sparkOf(r).iopsNow) : '—'] },
-  { key: 'tp',       label: 'Throughput', num: true, sort: r => sparkOf(r)?.tpNow ?? -1,  text: r => [sparkOf(r)?.tpNow != null ? rate(sparkOf(r).tpNow) : '—'] },
-  { key: 'qd',       label: 'Queue depth', num: true, sort: r => sparkOf(r)?.qdNow ?? -1, text: r => [qdText(sparkOf(r)?.qdNow)] }
+    text: r => { const c = volCountOf(r); return c ? [String(c.count), c.offline ? `${c.offline} offline` : ''] : ['—']; },
+    csv: r => [['Volumes', volCountOf(r)?.count ?? ''], ['Volumes offline', volCountOf(r)?.offline ?? '']] },
+  { key: 'iops',     label: 'IOPS',     num: true, sort: r => sparkOf(r)?.iopsNow ?? -1, text: r => [sparkOf(r)?.iopsNow != null ? iopsText(sparkOf(r).iopsNow) : '—'],
+    csv: r => [['IOPS', sparkOf(r)?.iopsNow != null ? Math.round(sparkOf(r).iopsNow) : '']] },
+  { key: 'tp',       label: 'Throughput', num: true, sort: r => sparkOf(r)?.tpNow ?? -1,  text: r => [sparkOf(r)?.tpNow != null ? rate(sparkOf(r).tpNow) : '—'],
+    csv: r => [['Throughput (MiB/s)', sparkOf(r)?.tpNow != null ? (sparkOf(r).tpNow / 1048576).toFixed(1) : '']] },
+  { key: 'lat',      label: 'Latency',  num: true, sort: r => sparkOf(r)?.latNow ?? -1,  text: r => [sparkOf(r)?.latNow != null ? latText(sparkOf(r).latNow) : '—'],
+    csv: r => [['Latency (ms)', sparkOf(r)?.latNow != null ? (sparkOf(r).latNow / 1000).toFixed(2) : '']] },
+  { key: 'qd',       label: 'Queue depth', num: true, sort: r => sparkOf(r)?.qdNow ?? -1, text: r => [qdText(sparkOf(r)?.qdNow)],
+    csv: r => [['Queue depth', sparkOf(r)?.qdNow != null ? sparkOf(r).qdNow.toFixed(2) : '']] }
 ];
 
 export const SPARK_COLS = new Set(['lat', 'iops', 'tp', 'qd']);
@@ -46,26 +68,44 @@ export const volCountOf = r => state.vol.byArray.get(r.Name) ??
 // each view keeps its own.
 export const volOnline = v => v.Online === false ? 'offline' : v.Online === true ? 'online' : 'unknown';
 
+export const GIBN = b => b == null ? '' : (b / 1073741824).toFixed(2);
+
 export const VOL_COLUMNS = [
   { key: 'status', label: 'Status', sort: v => (v.Online === false ? 0 : 2) - (volStale(v) ? 1 : 0),
-    text: v => [volOnline(v), volStale(v) ? 'stale last known' : ''] },
-  { key: 'name',   label: 'Volume', sort: v => v.Name.toLowerCase(), text: v => [v.Name] },
-  { key: 'array',  label: 'Array',  sort: v => v.Array.toLowerCase(), text: v => [v.Array] },
-  { key: 'pool',   label: 'Pool',   sort: v => (v.Pool || '').toLowerCase(), text: v => [v.Pool || '—'] },
-  { key: 'folder', label: 'Folder', sort: v => (v.Folder || '').toLowerCase(), text: v => [v.Folder || '—'] },
-  { key: 'policy', label: 'Perf policy', sort: v => (v.Policy || '').toLowerCase(), text: v => [v.Policy || '—'] },
-  { key: 'size',   label: 'Size',   num: true, sort: v => v.SizeBytes ?? -1, text: v => [sizeOrDash(v.SizeBytes)] },
-  { key: 'used',   label: 'Used',   num: true, sort: v => volUsed(v) ?? -1, text: v => [sizeOrDash(volUsed(v)), volUsedPct(v)] },
-  { key: 'free',   label: 'Free',   num: true, sort: v => volFree(v) ?? -1, text: v => [sizeOrDash(volFree(v))] },
+    text: v => [volOnline(v), volStale(v) ? 'stale last known' : ''],
+    csv: v => [['Status', volOnline(v) + (volStale(v) ? ' (last-known data)' : '')]] },
+  { key: 'name',   label: 'Volume', sort: v => v.Name.toLowerCase(), text: v => [v.Name],
+    csv: v => [['Volume', v.Name]] },
+  { key: 'array',  label: 'Array',  sort: v => v.Array.toLowerCase(), text: v => [v.Array],
+    csv: v => [['Array', v.Array]] },
+  { key: 'pool',   label: 'Pool',   sort: v => (v.Pool || '').toLowerCase(), text: v => [v.Pool || '—'],
+    csv: v => [['Pool', v.Pool || '']] },
+  { key: 'folder', label: 'Folder', sort: v => (v.Folder || '').toLowerCase(), text: v => [v.Folder || '—'],
+    csv: v => [['Folder', v.Folder || '']] },
+  { key: 'policy', label: 'Perf policy', sort: v => (v.Policy || '').toLowerCase(), text: v => [v.Policy || '—'],
+    csv: v => [['Perf policy', v.Policy || '']] },
+  { key: 'size',   label: 'Size',   num: true, sort: v => v.SizeBytes ?? -1, text: v => [sizeOrDash(v.SizeBytes)],
+    csv: v => [['Size (GiB)', GIBN(v.SizeBytes)]] },
+  { key: 'used',   label: 'Used',   num: true, sort: v => volUsed(v) ?? -1, text: v => [sizeOrDash(volUsed(v)), volUsedPct(v)],
+    csv: v => [['Used (GiB)', GIBN(volUsed(v))], ['Total usage with snapshots (GiB)', GIBN(v.UsedBytes)]] },
+  { key: 'free',   label: 'Free',   num: true, sort: v => volFree(v) ?? -1, text: v => [sizeOrDash(volFree(v))],
+    csv: v => [['Free (GiB)', GIBN(volFree(v))]] },
   { key: 'freePct', label: 'Free %', num: true, sort: v => volFreePct(v) ?? 999,
-    text: v => [volFreePct(v) != null ? volFreePct(v).toFixed(1) + '%' : '—', volFreeSev(v)] },
+    text: v => [volFreePct(v) != null ? volFreePct(v).toFixed(1) + '%' : '—', volFreeSev(v)],
+    csv: v => [['Free %', volFreePct(v) != null ? volFreePct(v).toFixed(1) : '']] },
   { key: 'snap',   label: 'Snapshots', num: true, sort: v => v.SnapBytes ?? -1,
-    text: v => [sizeOrDash(v.SnapBytes), v.Snaps != null ? `${v.Snaps} snapshots` : ''] },
-  { key: 'conns',  label: 'Connections', num: true, sort: v => v.Connections ?? -1, text: v => [v.Connections ?? '—'] },
-  { key: 'lat',    label: 'Latency',  num: true, sort: v => v.spark.latNow ?? -1,  text: v => [v.spark.latNow != null ? latText(v.spark.latNow) : '—'] },
-  { key: 'qd',     label: 'Queue depth', num: true, sort: v => v.spark.qdNow ?? -1, text: v => [qdText(v.spark.qdNow)] },
-  { key: 'iops',   label: 'IOPS',     num: true, sort: v => v.spark.iopsNow ?? -1, text: v => [v.spark.iopsNow != null ? iopsText(v.spark.iopsNow) : '—'] },
-  { key: 'tp',     label: 'Throughput', num: true, sort: v => v.spark.tpNow ?? -1, text: v => [v.spark.tpNow != null ? rate(v.spark.tpNow) : '—'] }
+    text: v => [sizeOrDash(v.SnapBytes), v.Snaps != null ? `${v.Snaps} snapshots` : ''],
+    csv: v => [['Snapshot usage (GiB)', GIBN(v.SnapBytes)], ['Snapshots', v.Snaps ?? '']] },
+  { key: 'conns',  label: 'Connections', num: true, sort: v => v.Connections ?? -1, text: v => [v.Connections ?? '—'],
+    csv: v => [['Connections', v.Connections ?? '']] },
+  { key: 'iops',   label: 'IOPS',     num: true, sort: v => v.spark.iopsNow ?? -1, text: v => [v.spark.iopsNow != null ? iopsText(v.spark.iopsNow) : '—'],
+    csv: v => [['IOPS', v.spark.iopsNow != null ? Math.round(v.spark.iopsNow) : '']] },
+  { key: 'tp',     label: 'Throughput', num: true, sort: v => v.spark.tpNow ?? -1, text: v => [v.spark.tpNow != null ? rate(v.spark.tpNow) : '—'],
+    csv: v => [['Throughput (MiB/s)', v.spark.tpNow != null ? (v.spark.tpNow / 1048576).toFixed(1) : '']] },
+  { key: 'lat',    label: 'Latency',  num: true, sort: v => v.spark.latNow ?? -1,  text: v => [v.spark.latNow != null ? latText(v.spark.latNow) : '—'],
+    csv: v => [['Latency (ms)', v.spark.latNow != null ? (v.spark.latNow / 1000).toFixed(2) : '']] },
+  { key: 'qd',     label: 'Queue depth', num: true, sort: v => v.spark.qdNow ?? -1, text: v => [qdText(v.spark.qdNow)],
+    csv: v => [['Queue depth', v.spark.qdNow != null ? v.spark.qdNow.toFixed(2) : '']] }
 ];
 
 export const sizeOrDash = b => b == null ? '—' : size(b);
@@ -103,72 +143,25 @@ export let COLUMNS = ARRAY_COLUMNS;
 
 export let COL = Object.fromEntries(COLUMNS.map(c => [c.key, c]));
 
-// ----- CSV export -----
-// Exports exactly what the table shows: the rows as filtered and sorted, and the visible columns. Values are
-// written plainly for spreadsheets (numbers without units; the unit is in the header), and a few columns
-// carry their related details as extra fields, e.g. Status adds alarm and hardware state.
-export const ARRAY_CSV = {
-  status:   r => [['Status', (STATUS_LABEL[r.Status] || r.Status) + (r.DataStale ? ' (last-known data)' : '')],
-                  ['Message', r.Message || ''], ['Active alarms', r.AlarmCount || 0], ['Alarm severity', r.AlarmSeverity || ''],
-                  ['Hardware', r.Hardware ? hwSev(r) : ''],
-                  ['Hardware problems', r.Hardware && r.Hardware.Problems ? r.Hardware.Problems.map(p => `${p.Component}: ${p.Text}`).join('; ') : ''],
-                  ['Ping avg (ms)', r.PingMs ?? '']],
-  name:     r => [['Array', r.Name], ['Console URL', r.ConsoleUrl || '']],
-  model:    r => [['Model', r.Model || ''], ['PowerShell ArrayType', r.Family || '']],
-  group:    r => [['Group', r.GroupName || '']],
-  version:  r => [['Version', r.Version || '']],
-  capacity: r => [['Capacity (TiB)', r.CapacityBytes != null ? (r.CapacityBytes / TIB).toFixed(2) : '']],
-  used:     r => [['Used (TiB)', r.UsedBytes != null ? (r.UsedBytes / TIB).toFixed(2) : ''],
-                  ['Used change', trendInfo(r)?.text || '']],
-  free:     r => [['Free (TiB)', r.FreeBytes != null ? (r.FreeBytes / TIB).toFixed(2) : '']],
-  freePct:  r => [['Free %', r.FreePercent ?? ''], ['Capacity level', r.Severity && r.Status !== 'Checking' && r.FreePercent != null ? r.Severity : ''],
-                  ['Forecast', forecastInfo(r)?.text || '']],
-  lat:      r => [['Latency (ms)', sparkOf(r)?.latNow != null ? (sparkOf(r).latNow / 1000).toFixed(2) : '']],
-  iops:     r => [['IOPS', sparkOf(r)?.iopsNow != null ? Math.round(sparkOf(r).iopsNow) : '']],
-  tp:       r => [['Throughput (MiB/s)', sparkOf(r)?.tpNow != null ? (sparkOf(r).tpNow / 1048576).toFixed(1) : '']],
-  qd:       r => [['Queue depth', sparkOf(r)?.qdNow != null ? sparkOf(r).qdNow.toFixed(2) : '']],
-  vols:     r => [['Volumes', volCountOf(r)?.count ?? ''], ['Volumes offline', volCountOf(r)?.offline ?? '']]
-};
-
-export const GIBN = b => b == null ? '' : (b / 1073741824).toFixed(2);
-
-export const VOL_CSV = {
-  status: v => [['Status', volOnline(v) + (volStale(v) ? ' (last-known data)' : '')]],
-  name:   v => [['Volume', v.Name]],
-  array:  v => [['Array', v.Array]],
-  pool:   v => [['Pool', v.Pool || '']],
-  folder: v => [['Folder', v.Folder || '']],
-  policy: v => [['Perf policy', v.Policy || '']],
-  size:   v => [['Size (GiB)', GIBN(v.SizeBytes)]],
-  used:   v => [['Used (GiB)', GIBN(volUsed(v))], ['Total usage with snapshots (GiB)', GIBN(v.UsedBytes)]],
-  free:   v => [['Free (GiB)', GIBN(volFree(v))]],
-  freePct: v => [['Free %', volFreePct(v) != null ? volFreePct(v).toFixed(1) : '']],
-  snap:   v => [['Snapshot usage (GiB)', GIBN(v.SnapBytes)], ['Snapshots', v.Snaps ?? '']],
-  conns:  v => [['Connections', v.Connections ?? '']],
-  lat:    v => [['Latency (ms)', v.spark.latNow != null ? (v.spark.latNow / 1000).toFixed(2) : '']],
-  iops:   v => [['IOPS', v.spark.iopsNow != null ? Math.round(v.spark.iopsNow) : '']],
-  tp:     v => [['Throughput (MiB/s)', v.spark.tpNow != null ? (v.spark.tpNow / 1048576).toFixed(1) : '']],
-  qd:     v => [['Queue depth', v.spark.qdNow != null ? v.spark.qdNow.toFixed(2) : '']]
-};
-
-export let CSV_FIELDS = ARRAY_CSV;
-
 export const VIEWS = {
-  // defaultOrder/defaultHidden: what a browser with nothing saved shows, and what Default order goes back to.
-  arrays:  { columns: ARRAY_COLUMNS, csv: ARRAY_CSV, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'],
-             defaultOrder: ['status', 'name', 'model', 'group', 'version', 'capacity', 'used', 'free', 'freePct', 'vols', 'iops', 'tp', 'lat', 'qd'] },
-  volumes: { columns: VOL_COLUMNS,   csv: VOL_CSV,   ls: 'Vol', file: 'HPEVolumes', defaultHidden: ['pool', 'folder', 'policy', 'conns'],
-             defaultOrder: ['status', 'name', 'array', 'pool', 'folder', 'policy', 'size', 'used', 'free', 'freePct', 'snap', 'conns', 'iops', 'tp', 'lat', 'qd'] }
+  // A browser with nothing saved shows the columns in the order they're defined (Default order goes back to
+  // that), less defaultHidden.
+  arrays:  { columns: ARRAY_COLUMNS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
+  volumes: { columns: VOL_COLUMNS,   ls: 'Vol', file: 'HPEVolumes', defaultHidden: ['pool', 'folder', 'policy', 'conns'] }
 };
 
 // Switches the column set the table, column menu and CSV export use.
 export function useViewColumns(v) {
   COLUMNS = VIEWS[v].columns;
   COL = Object.fromEntries(COLUMNS.map(c => [c.key, c]));
-  CSV_FIELDS = VIEWS[v].csv;
 }
 
 export const lsKey = name => 'hpeDash' + VIEWS[state.tview].ls + name;
+
+// ----- CSV export -----
+// Exports exactly what the table shows: the rows as filtered and sorted, and the visible columns. Values are
+// written plainly for spreadsheets (numbers without units; the unit is in the header), and a few columns
+// carry their related details as extra fields, e.g. Status adds alarm and hardware state.
 
 export function csvCell(v) {
   const t = v === null || v === undefined ? '' : String(v);
@@ -179,7 +172,7 @@ export function exportCsv() {
   const cols = orderedColumns().filter(c => !state.hiddenCols.has(c.key));
   const rows = visibleRows();
   const checked = r => r.isVolume ? (r.At ? new Date(r.At).toLocaleString() : '') : (r.CheckedAt ? new Date(r.CheckedAt).toLocaleString() : '');
-  const fieldsOf = r => cols.flatMap(c => CSV_FIELDS[c.key](r)).concat([['Checked at', checked(r)]]);
+  const fieldsOf = r => cols.flatMap(c => c.csv(r)).concat([['Checked at', checked(r)]]);
   const sample = rows[0] || { Name: '' };
   const header = fieldsOf(sample).map(([h]) => h);
   const lines = [header.map(csvCell).join(',')];
@@ -219,7 +212,7 @@ export function fillOrder(keys, base) {
   return order;
 }
 
-export const defaultOrder = () => fillOrder(VIEWS[state.tview].defaultOrder || [], COLUMNS.map(c => c.key));
+export const defaultOrder = () => COLUMNS.map(c => c.key);
 
 export const normalizeOrder = keys => fillOrder(keys, defaultOrder());
 

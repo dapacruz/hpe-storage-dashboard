@@ -29,4 +29,9 @@ export const state = {
   logsVersion: '',
   logView: { days: 1, text: '', focus: null, name: null }   // array-log card: range, text filter, focused issue
 };
-try { const d = Number(localStorage.getItem('hpeDashLogDays')); if ([1, 7, 30].includes(d)) state.logView.days = d; } catch { /* ignore */ }
+// The array-log card's range. Saved as hpeDashLogDays before it was renamed (too close to the Logs panel's
+// hpeDashLogsDays): read from there until the card is next changed, which moves it.
+try {
+  const d = Number(localStorage.getItem('hpeDashDetailLogDays') ?? localStorage.getItem('hpeDashLogDays'));
+  if ([1, 7, 30].includes(d)) state.logView.days = d;
+} catch { /* ignore */ }

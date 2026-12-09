@@ -4,9 +4,10 @@
 import { el, size, stamp } from './format.js';
 import { state } from './state.js';
 import { COLUMNS, volFree, volFreePct, volFreeSev, volUsed } from './columns.js';
-import { closeDetails, renderRows, rowAnim, showArray } from './table.js';
+import { closeDetails, renderRows, rowAnim, showArray, untilLoaded } from './table.js';
 import { dcard, kv, perfSeriesCard } from './detail.js';
 
+// The server's key for a volume (Get-VolumeKey in Volumes.ps1).
 export const volumeKey = v => `${v.Array}|${v.Name}`;
 
 // Chart data per volume and range, fetched when a volume is opened or its range switched.
@@ -51,8 +52,8 @@ export async function toggleVolumeDetail(v) {
     closeDetails(() => { if (state.vdetail === key) { state.vdetail = null; renderRows(); } });
     return;
   }
-  // Fetch the charts first, so the details open at their full height. The row shows it's loading meanwhile
-  // (usually not at all: hovering the row has already fetched them); after 5 seconds it opens anyway.
+  // Fetch the charts first (see untilLoaded). The row shows it's loading meanwhile (usually not at all: hovering
+  // the row has already fetched them).
   const ticket = ++opening;
   const cached = seriesCache.has(seriesKey(v, state.vdetailHours));
   const load = loadVolumeSeries(v, state.vdetailHours);
@@ -60,7 +61,7 @@ export async function toggleVolumeDetail(v) {
     // Marks the row in place: re-rendering 200 rows just to show this would itself be the lag.
     state.vpending = key;
     document.querySelector(`#rows tr[data-vkey="${CSS.escape(key)}"]`)?.classList.add('loading');
-    await Promise.race([load, new Promise(r => setTimeout(r, 5000))]);
+    await untilLoaded(load);
     if (state.vpending === key) state.vpending = null;
     if (ticket !== opening) return;
   }
