@@ -293,13 +293,13 @@ export function dcard(title, cls) {
   return c;
 }
 
-// Label and value pairs; pairs without a value are left out. A pair's optional third item, [field key, value],
-// adds a button that searches the table for rows with that value (search.js).
+// Label and value pairs. Every pair is listed, with — when it has no value, so a card always shows the same
+// fields. A pair's optional third item, [field key, value], adds a button that searches the table for rows with
+// that value (search.js).
 export function kv(pairs) {
   const dl = el('dl', 'kv');
   for (const [k, v, find] of pairs) {
-    if (v === null || v === undefined || v === '') continue;
-    const dd = el('dd', '', String(v));
+    const dd = el('dd', '', v === null || v === undefined || v === '' ? '—' : String(v));
     if (find && find[1] != null && find[1] !== '') dd.append(searchButton(k, find[0], String(find[1])));
     dl.append(el('dt', '', k), dd);
   }
@@ -501,16 +501,15 @@ export function detailRow(r) {
     ['Data reduction', ratio(grp.DataReductionRatio, grp.DataReductionBytes)],
     ['  Deduplication', ratio(grp.DedupeRatio, grp.DedupeBytes)],
     ['  Compression', ratio(grp.CompressionRatio, grp.CompressionBytes)],
-    ['Clones', grp.CloneRatio != null && Number(grp.CloneRatio) > 1.005 ? ratio(grp.CloneRatio, grp.CloneBytes) : null],
+    ['Clones', ratio(grp.CloneRatio, grp.CloneBytes)],
     ['Thin provisioning', grp.ThinRatio != null ? `${Number(grp.ThinRatio).toFixed(2)} : 1` + (grp.ThinBytes != null ? ` · ${size(Number(grp.ThinBytes))} provisioned, unwritten` : '') : null]
-  ].filter(([, v]) => v);
-  if (!eff.length && grp.SavingsRatio != null) eff.push(['Total savings', `${Number(grp.SavingsRatio).toFixed(2)} : 1 (incl. thin provisioning)`]);
-  if (eff.length) {
-    cap.append(el('div', 'sub', 'Efficiency, as reported by the array'));
-    const dl = kv(eff);
-    dl.classList.add('eff');
-    cap.append(dl);
-  }
+  ];
+  // NimbleOS versions without the detailed fields report only total savings (which includes thin provisioning).
+  if (eff.every(([, v]) => v == null) && grp.SavingsRatio != null) eff.push(['Total savings', `${Number(grp.SavingsRatio).toFixed(2)} : 1 (incl. thin provisioning)`]);
+  cap.append(el('div', 'sub', 'Efficiency, as reported by the array'));
+  const effList = kv(eff);
+  effList.classList.add('eff');
+  cap.append(effList);
   if (grp.VolumeUsageBytes || grp.SnapshotUsageBytes) {
     const v = Number(grp.VolumeUsageBytes || 0), sn = Number(grp.SnapshotUsageBytes || 0), tot = v + sn || 1;
     const split = el('div', 'split');
