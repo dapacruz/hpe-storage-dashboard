@@ -477,6 +477,7 @@ if ($inventory.Count -eq 0) {
 
 # ----- Dashboard code ----------------------------------------------------------------------------------------
 
+. (Join-Path -Path $dashboardSource -ChildPath 'Common.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Collector.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Capacity.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'PerfHistory.ps1')

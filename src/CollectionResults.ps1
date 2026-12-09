@@ -85,17 +85,8 @@ function Receive-ArrayCollection {
             }
 
             if ($CacheFile) {
-                # Write to a temp file and swap it in, so a process killed mid-write never leaves a
-                # half-written cache behind.
-                $tempFile = "$CacheFile.tmp"
-                try {
-                    [ordered]@{ generatedAt = $script:snapshot.GeneratedAt.ToString('o'); arrays = $rows } |
-                        ConvertTo-Json -Depth 8 |
-                        Set-Content -LiteralPath $tempFile -Encoding utf8 -ErrorAction Stop
-                    [System.IO.File]::Move($tempFile, $CacheFile, $true)
-                }
-                catch {
-                    Write-DashboardLog -Level Warning -Message "Could not write cache file $CacheFile : $($_.Exception.Message)"
+                $null = Save-FileAtomic -Path $CacheFile -Description 'cache file' -Text {
+                    [ordered]@{ generatedAt = $script:snapshot.GeneratedAt.ToString('o'); arrays = $rows } | ConvertTo-Json -Depth 8
                 }
             }
         }
@@ -125,22 +116,22 @@ function Update-ResyncTracking {
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $Rows) {
         if ($row.Status -ne 'Up') { continue }
-        $hw = Get-RowValue -Row $row -Name 'Hardware'
+        $hw = Get-FieldValue -Object $row -Name 'Hardware'
         if ($null -eq $hw) { continue }
         [void]$seen.Add([string]$row.Name)
-        $current = @(Get-LogField -Entry $hw -Name 'Resyncing')
+        $current = @(Get-FieldValue -Object $hw -Name 'Resyncing')
         $keys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $long = [System.Collections.Generic.List[object]]::new()
         foreach ($r in $current) {
             if ($null -eq $r) { continue }
-            $component = Get-LogField -Entry $r -Name 'Component'
-            $raidId    = Get-LogField -Entry $r -Name 'RaidId'
+            $component = Get-FieldValue -Object $r -Name 'Component'
+            $raidId    = Get-FieldValue -Object $r -Name 'RaidId'
             $key = '{0}|{1}|{2}' -f $row.Name, $component, $raidId
             [void]$keys.Add($key)
             if (-not $script:resyncSince.ContainsKey($key)) { $script:resyncSince[$key] = $now }
             elseif (($now - $script:resyncSince[$key]).TotalMinutes -ge $ResyncWarnMinutes) {
                 # Fixed wording (no running time), so the event timeline sees one problem, not a new one each round.
-                $long.Add([pscustomobject]@{ Severity = 'warn'; Component = $component; Text = "internal RAID $raidId resynchronizing for over an hour" })
+                $long.Add([pscustomobject]@{ Severity = 'warning'; Component = $component; Text = "internal RAID $raidId resynchronizing for over an hour" })
             }
         }
         # Resyncs on this array that have finished.
@@ -148,8 +139,8 @@ function Update-ResyncTracking {
             if ($key.StartsWith("$($row.Name)|", [System.StringComparison]::OrdinalIgnoreCase) -and -not $keys.Contains($key)) { [void]$script:resyncSince.Remove($key) }
         }
         if ($long.Count) {
-            $problems = @(@(Get-LogField -Entry $hw -Name 'Problems') | Where-Object -FilterScript { $null -ne $_ }) + $long
-            $status   = if (@($problems | Where-Object -FilterScript { (Get-LogField -Entry $_ -Name 'Severity') -eq 'crit' }).Count) { 'crit' } else { 'warn' }
+            $problems = @(@(Get-FieldValue -Object $hw -Name 'Problems') | Where-Object -FilterScript { $null -ne $_ }) + $long
+            $status   = if (@($problems | Where-Object -FilterScript { (Get-FieldValue -Object $_ -Name 'Severity') -eq 'critical' }).Count) { 'critical' } else { 'warning' }
             if ($hw -is [System.Collections.IDictionary]) { $hw['Problems'] = $problems; $hw['Status'] = $status }
             else { $hw.Problems = $problems; $hw.Status = $status }
         }
@@ -159,21 +150,6 @@ function Update-ResyncTracking {
         $name = $key.Split('|')[0]
         if (-not ($inventory.Name -contains $name)) { [void]$script:resyncSince.Remove($key) }
     }
-}
-
-# Reads a property that older cache files may not have, without tripping StrictMode.
-function Get-RowValue {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [object]$Row,
-
-        [Parameter(Mandatory)]
-        [string]$Name
-    )
-
-    $prop = $Row.PSObject.Properties[$Name]
-    if ($null -eq $prop) { $null } else { $prop.Value }
 }
 
 # Arrays that couldn't be read this round keep their last good capacity numbers (from the previous
@@ -193,31 +169,31 @@ function Merge-LastGoodData {
     foreach ($row in $Rows) {
         # Details are only collected every -DetailRefreshMinutes; in between, keep the last ones.
         if ($null -eq $row.Details -and $previous.ContainsKey($row.Name)) {
-            $row.Details   = Get-RowValue -Row $previous[$row.Name] -Name 'Details'
-            $row.DetailsAt = Get-RowValue -Row $previous[$row.Name] -Name 'DetailsAt'
+            $row.Details   = Get-FieldValue -Object $previous[$row.Name] -Name 'Details'
+            $row.DetailsAt = Get-FieldValue -Object $previous[$row.Name] -Name 'DetailsAt'
         }
         if ($row.Status -ne 'Up' -and $previous.ContainsKey($row.Name)) {
             $old = $previous[$row.Name]
-            if ($null -ne (Get-RowValue -Row $old -Name 'CapacityBytes')) {
-                $lastSuccess = Get-RowValue -Row $old -Name 'LastSuccessAt'
-                if ($null -eq $lastSuccess) { $lastSuccess = Get-RowValue -Row $old -Name 'CheckedAt' }
+            if ($null -ne (Get-FieldValue -Object $old -Name 'CapacityBytes')) {
+                $lastSuccess = Get-FieldValue -Object $old -Name 'LastSuccessAt'
+                if ($null -eq $lastSuccess) { $lastSuccess = Get-FieldValue -Object $old -Name 'CheckedAt' }
 
-                $row.GroupName     = Get-RowValue -Row $old -Name 'GroupName'
-                $row.Version       = Get-RowValue -Row $old -Name 'Version'
-                $row.Model         = Get-RowValue -Row $old -Name 'Model'
-                $oldAlarms         = Get-RowValue -Row $old -Name 'Alarms'
+                $row.GroupName     = Get-FieldValue -Object $old -Name 'GroupName'
+                $row.Version       = Get-FieldValue -Object $old -Name 'Version'
+                $row.Model         = Get-FieldValue -Object $old -Name 'Model'
+                $oldAlarms         = Get-FieldValue -Object $old -Name 'Alarms'
                 $row.Alarms        = if ($null -ne $oldAlarms) { @($oldAlarms) } else { @() }
-                $row.AlarmCount    = [int](Get-RowValue -Row $old -Name 'AlarmCount')
-                $row.AlarmSeverity = Get-RowValue -Row $old -Name 'AlarmSeverity'
-                $row.AlarmTotal    = [int](Get-RowValue -Row $old -Name 'AlarmTotal')
-                $row.VolumeCount   = Get-RowValue -Row $old -Name 'VolumeCount'
-                $row.VolumeOffline = Get-RowValue -Row $old -Name 'VolumeOffline'
-                $row.AlarmsAll     = [bool](Get-RowValue -Row $old -Name 'AlarmsAll')
-                $row.Hardware      = Get-RowValue -Row $old -Name 'Hardware'
-                $row.CapacityBytes = Get-RowValue -Row $old -Name 'CapacityBytes'
-                $row.UsedBytes     = Get-RowValue -Row $old -Name 'UsedBytes'
-                $row.FreeBytes     = Get-RowValue -Row $old -Name 'FreeBytes'
-                $row.FreePercent   = Get-RowValue -Row $old -Name 'FreePercent'
+                $row.AlarmCount    = [int](Get-FieldValue -Object $old -Name 'AlarmCount')
+                $row.AlarmSeverity = Get-FieldValue -Object $old -Name 'AlarmSeverity'
+                $row.AlarmTotal    = [int](Get-FieldValue -Object $old -Name 'AlarmTotal')
+                $row.VolumeCount   = Get-FieldValue -Object $old -Name 'VolumeCount'
+                $row.VolumeOffline = Get-FieldValue -Object $old -Name 'VolumeOffline'
+                $row.AlarmsAll     = [bool](Get-FieldValue -Object $old -Name 'AlarmsAll')
+                $row.Hardware      = Get-FieldValue -Object $old -Name 'Hardware'
+                $row.CapacityBytes = Get-FieldValue -Object $old -Name 'CapacityBytes'
+                $row.UsedBytes     = Get-FieldValue -Object $old -Name 'UsedBytes'
+                $row.FreeBytes     = Get-FieldValue -Object $old -Name 'FreeBytes'
+                $row.FreePercent   = Get-FieldValue -Object $old -Name 'FreePercent'
                 $row.LastSuccessAt = $lastSuccess
                 $row.DataStale     = $true
 

@@ -23,9 +23,7 @@ export const sevOf = r => r.Status === 'Checking' ? 'checking' : (r.Severity || 
 // their own look; info alarms show a badge but don't tint the row.
 export const RANK = { ok: 0, warning: 1, critical: 2 };
 
-export const HW_SEV = { crit: 'critical', warn: 'warning' };
-
-export const hwSev = r => (r.Hardware && HW_SEV[r.Hardware.Status]) || 'ok';
+export const hwSev = r => (r.Hardware && r.Hardware.Status) || 'ok';
 
 export const rowSev = r => {
   const cap = sevOf(r);
@@ -38,7 +36,7 @@ export const rowSev = r => {
 export const hwTip = r => {
   const h = r.Hardware;
   if (!h || !h.Problems || !h.Problems.length) return '';
-  const lines = h.Problems.slice(0, 10).map(p => `${p.Severity === 'crit' ? 'CRITICAL' : 'WARNING'} · ${p.Component}: ${p.Text}`);
+  const lines = h.Problems.slice(0, 10).map(p => `${p.Severity.toUpperCase()} · ${p.Component}: ${p.Text}`);
   if (h.Problems.length > 10) lines.push(`+${h.Problems.length - 10} more (see the Hardware card)`);
   if (r.DataStale) lines.push('(as of last successful read)');
   return lines.join('\n');

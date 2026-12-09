@@ -13,24 +13,16 @@ $logCollector = {
     Set-StrictMode -Version Latest
     $logTarget = $Name
     $logOpt    = $Options
-    $readProp  = {
-        param($Object, [string[]]$Names)
-        foreach ($n in $Names) {
-            $p = $Object.PSObject.Properties[$n]
-            if ($null -ne $p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { return $p.Value }
-        }
-        $null
-    }
+    . ([scriptblock]::Create($logOpt.RunspaceHelpers))    # $readProp, $readRestPages (see Collector.ps1)
 
     $since   = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $logOpt.LogDays * 86400
     # Entries dated more than an hour ahead (an array clock that was once wrong, or a bad timestamp) can't have
     # happened yet: they're skipped and counted. The hour allows for ordinary clock drift between servers.
     $until   = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 3600
-    $future  = 0
+    $count   = @{ Future = 0; Pages = 0 }    # a hashtable, so the per-page script block below can add to it
     $entries = [System.Collections.Generic.List[object]]::new()
     $errors  = [System.Collections.Generic.List[string]]::new()
     $methods = [System.Collections.Generic.List[string]]::new()
-    $pages   = 0
 
     $addEntry = {
         param($Record, [long]$Epoch)
@@ -57,17 +49,6 @@ $logCollector = {
     # sortBy=-timestamp so paging stops at the first entry older than -LogDays. Unsorted, the array returns
     # pages in no useful order, so if the sort is refused or ignored every page is read and filtered here;
     # if the call fails outright, Get-NSEvent is used as before.
-    $readPage = {
-        param($Module, [string]$Severity, [int]$StartRow, [bool]$Sorted)
-        & $Module {
-            param($Severity, $StartRow, $Sorted)
-            $ErrorActionPreference = 'Stop'
-            $query = @{ severity = $Severity; startRow = $StartRow }
-            if ($Sorted) { $query.sortBy = '-timestamp' }   # leading '-' = descending; the API rejects sortOrder
-            Invoke-NimbleStorageRestAPI -ResourcePath 'events/detail' -Method GET -RequestParams $query
-        } $Severity $StartRow $Sorted
-    }
-
     try {
         & $logOpt.ConnectPath -ArrayNameOrIPAddress $logTarget -Credential $logOpt.Credential -MappingFile $logOpt.MappingFile *> $null
         $toolkit = (Get-Command -Name Get-NSEvent -ErrorAction Stop).Module
@@ -76,31 +57,26 @@ $logCollector = {
             $done = $false
             foreach ($sorted in $true, $false) {
                 if ($done) { break }
-                $found    = [System.Collections.Generic.List[object]]::new()
-                $startRow = 0
-                $newest   = [long]::MaxValue
-                $inOrder  = $sorted
+                $found = [System.Collections.Generic.List[object]]::new()
+                $scan  = @{ Newest = [long]::MaxValue; InOrder = $sorted }
+                $query = @{ severity = $severity }
+                if ($sorted) { $query.sortBy = '-timestamp' }   # leading '-' = descending; the API rejects sortOrder
                 try {
-                    while ($true) {
-                        $response = & $readPage $toolkit $severity $startRow $sorted
-                        $pages++
-                        $rows = @(& $readProp $response 'data')
+                    & $readRestPages $toolkit 'events/detail' $query {
+                        param($Rows)
+                        $count.Pages++
                         $reachedOld = $false
-                        foreach ($row in $rows) {
-                            if ($null -eq $row) { continue }
+                        foreach ($row in $Rows) {
                             $epoch = & $epochOf $row
-                            if ($epoch -gt $newest) { $inOrder = $false }   # the array ignored the sort
-                            $newest = $epoch
-                            if ($epoch -gt $until) { $future++ }
-                            elseif ($epoch -ge $since) { $found.Add($row) } elseif ($inOrder) { $reachedOld = $true }
+                            if ($epoch -gt $scan.Newest) { $scan.InOrder = $false }   # the array ignored the sort
+                            $scan.Newest = $epoch
+                            if ($epoch -gt $until) { $count.Future++ }
+                            elseif ($epoch -ge $since) { $found.Add($row) } elseif ($scan.InOrder) { $reachedOld = $true }
                         }
-                        $endRow = (& $readProp $response 'endRow') -as [int]
-                        $total  = (& $readProp $response 'totalRows') -as [int]
-                        if ($reachedOld -or $rows.Count -eq 0 -or $null -eq $endRow -or $null -eq $total -or $endRow -ge $total) { break }
-                        $startRow = $endRow
+                        $reachedOld
                     }
                     foreach ($row in $found) { & $addEntry $row (& $epochOf $row) }
-                    $methods.Add("$severity`: $(if ($inOrder) { 'newest first' } else { 'all pages' })")
+                    $methods.Add("$severity`: $(if ($scan.InOrder) { 'newest first' } else { 'all pages' })")
                     $done = $true
                 }
                 catch {
@@ -111,7 +87,7 @@ $logCollector = {
                 try {
                     foreach ($e in @(Get-NSEvent -severity $severity -ErrorAction Stop)) {
                         $epoch = & $epochOf $e
-                        if ($epoch -gt $until) { $future++ }
+                        if ($epoch -gt $until) { $count.Future++ }
                         elseif ($epoch -ge $since) { & $addEntry $e $epoch }
                     }
                     $methods.Add("$severity`: Get-NSEvent")
@@ -148,8 +124,8 @@ $logCollector = {
         Entries     = $latest
         Truncated   = $inRange.Count -gt $logOpt.LogMaxEntries
         Error       = if ($errors.Count) { $errors -join '; ' } else { $null }
-        Method      = ($methods -join ', ') + " ($pages page$(if ($pages -ne 1) { 's' }))"
-        Future      = $future
+        Method      = ($methods -join ', ') + " ($($count.Pages) page$(if ($count.Pages -ne 1) { 's' }))"
+        Future      = $count.Future
         CollectedAt = (Get-Date).ToString('o')
     }
 }
@@ -159,14 +135,6 @@ $logHung     = [System.Collections.Generic.List[object]]::new()   # timed-out ru
 $logRound    = $null
 $logsVersion = 0
 $arrayLogs   = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
-
-function Get-LogField {
-    # Reads a field from a collected entry (ordered dictionary) or a loaded one (pscustomobject), StrictMode-safe.
-    param($Entry, [string]$Name)
-    if ($Entry -is [System.Collections.IDictionary]) { if ($Entry.Contains($Name)) { return $Entry[$Name] } return $null }
-    $property = $Entry.PSObject.Properties[$Name]
-    if ($null -ne $property) { $property.Value } else { $null }
-}
 
 function Merge-LogEntries {
     # Combines newly collected entries with saved ones: de-duplicated (event id, or time + text when there is
@@ -183,29 +151,29 @@ function Merge-LogEntries {
     $all   = [System.Collections.Generic.List[object]]::new()
     foreach ($entry in @($New) + @($Old)) {
         if ($null -eq $entry) { continue }
-        $epoch = (Get-LogField -Entry $entry -Name 'Epoch') -as [long]
+        $epoch = (Get-FieldValue -Object $entry -Name 'Epoch') -as [long]
         if (-not $epoch) {
-            $time = Get-LogField -Entry $entry -Name 'Time'
+            $time = Get-FieldValue -Object $entry -Name 'Time'
             if ($time) { $epoch = ([DateTimeOffset][datetime]$time).ToUnixTimeSeconds() }
         }
         if (-not $epoch -or $epoch -lt $since -or $epoch -gt $until) { continue }
-        $id  = Get-LogField -Entry $entry -Name 'Id'
+        $id  = Get-FieldValue -Object $entry -Name 'Id'
         $key = if ($id) { "id:$id" } else {
-            'x:{0}|{1}|{2}|{3}|{4}' -f $epoch, (Get-LogField -Entry $entry -Name 'Severity'),
-                (Get-LogField -Entry $entry -Name 'Summary'), (Get-LogField -Entry $entry -Name 'Target'),
-                (Get-LogField -Entry $entry -Name 'Activity')
+            'x:{0}|{1}|{2}|{3}|{4}' -f $epoch, (Get-FieldValue -Object $entry -Name 'Severity'),
+                (Get-FieldValue -Object $entry -Name 'Summary'), (Get-FieldValue -Object $entry -Name 'Target'),
+                (Get-FieldValue -Object $entry -Name 'Activity')
         }
         if (-not $seen.Add($key)) { continue }
         $all.Add([ordered]@{
             Id         = $id
             Epoch      = $epoch
             Time       = [DateTimeOffset]::FromUnixTimeSeconds($epoch).LocalDateTime.ToString('o')
-            Severity   = Get-LogField -Entry $entry -Name 'Severity'
-            Summary    = Get-LogField -Entry $entry -Name 'Summary'
-            Activity   = Get-LogField -Entry $entry -Name 'Activity'
-            Category   = Get-LogField -Entry $entry -Name 'Category'
-            Target     = Get-LogField -Entry $entry -Name 'Target'
-            TargetType = Get-LogField -Entry $entry -Name 'TargetType'
+            Severity   = Get-FieldValue -Object $entry -Name 'Severity'
+            Summary    = Get-FieldValue -Object $entry -Name 'Summary'
+            Activity   = Get-FieldValue -Object $entry -Name 'Activity'
+            Category   = Get-FieldValue -Object $entry -Name 'Category'
+            Target     = Get-FieldValue -Object $entry -Name 'Target'
+            TargetType = Get-FieldValue -Object $entry -Name 'TargetType'
         })
     }
     $sorted = @($all | Sort-Object -Property { $_.Epoch } -Descending)
@@ -220,20 +188,13 @@ function Save-LogCache {
     param()
 
     if (-not $LogCacheFile) { return }
-    $tempFile = "$LogCacheFile.tmp"
-    try {
+    $null = Save-FileAtomic -Path $LogCacheFile -Description 'log cache' -Text {
         $arrays = [ordered]@{}
         foreach ($name in $script:arrayLogs.Keys) {
             $log = $script:arrayLogs[$name]
             $arrays[$name] = [ordered]@{ CollectedAt = $log.CollectedAt; Truncated = $log.Truncated; Entries = @($log.Entries) }
         }
-        [ordered]@{ version = 1; savedAt = (Get-Date).ToString('o'); arrays = $arrays } |
-            ConvertTo-Json -Depth 6 -Compress |
-            Set-Content -LiteralPath $tempFile -Encoding utf8 -ErrorAction Stop
-        [System.IO.File]::Move($tempFile, $LogCacheFile, $true)
-    }
-    catch {
-        Write-DashboardLog -Level Warning -Message "Could not write log cache $LogCacheFile : $($_.Exception.Message)"
+        [ordered]@{ version = 1; savedAt = (Get-Date).ToString('o'); arrays = $arrays } | ConvertTo-Json -Depth 6 -Compress
     }
 }
 

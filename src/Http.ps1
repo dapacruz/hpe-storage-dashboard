@@ -185,7 +185,7 @@ function Get-ArrayDetailJson {
 
     [ordered]@{
         name    = $row.Name
-        details = Get-RowValue -Row $row -Name 'Details'
+        details = Get-FieldValue -Object $row -Name 'Details'
         alarms  = @($row.Alarms)
         logs    = if ($script:arrayLogs.ContainsKey($Name)) { $script:arrayLogs[$Name] } else { $null }
         logsCollecting = $script:logRuns.Count -gt 0

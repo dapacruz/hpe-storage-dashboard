@@ -239,7 +239,7 @@ export function hardwareCard(r) {
     for (const p of h.Problems) {
       const li = el('li'); const body = el('div');
       body.append(el('div', '', `${p.Component}: ${p.Text}`));
-      li.append(el('span', 'dot ' + (p.Severity === 'crit' ? 'critical' : 'warning')), body);
+      li.append(el('span', 'dot ' + p.Severity), body);
       ul.append(li);
     }
     card.append(ul, el('hr', 'sep'));

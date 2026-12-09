@@ -24,6 +24,20 @@ if ($CacheFile -and (Test-Path -LiteralPath $CacheFile -PathType Leaf)) {
             [datetimeoffset]::Parse([string]$saved.generatedAt, [cultureinfo]::InvariantCulture).LocalDateTime
         }
         $snapshot = [pscustomobject]@{ GeneratedAt = $generated; Rows = @($saved.arrays) }
+        # Caches written before hardware severities used the array's words say crit/warn.
+        & {
+            $oldSeverity = @{ crit = 'critical'; warn = 'warning' }
+            foreach ($row in $snapshot.Rows) {
+                $hardware = Get-FieldValue -Object $row -Name 'Hardware'
+                if ($null -eq $hardware) { continue }
+                $status = [string](Get-FieldValue -Object $hardware -Name 'Status')
+                if ($oldSeverity.ContainsKey($status)) { $hardware.Status = $oldSeverity[$status] }
+                foreach ($problem in @(Get-FieldValue -Object $hardware -Name 'Problems')) {
+                    $severity = [string](Get-FieldValue -Object $problem -Name 'Severity')
+                    if ($oldSeverity.ContainsKey($severity)) { $problem.Severity = $oldSeverity[$severity] }
+                }
+            }
+        }
         # A snapshot younger than the interval isn't re-collected at startup.
         $lastStart = $snapshot.GeneratedAt
         Write-DashboardLog -Message "Loaded snapshot from $CacheFile (collected $($snapshot.GeneratedAt))."

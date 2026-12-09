@@ -4,7 +4,50 @@
 
 # ----- Collection ------------------------------------------------------------------------------------------
 
+# Helpers for code that runs in its own runspace (the collector below and the log collector in ArrayLogs.ps1),
+# where the dashboard's functions don't exist. Sent along as text in $collectParams.RunspaceHelpers; each
+# runspace dot-sources it with . ([scriptblock]::Create(...)).
+$runspaceHelpers = {
+    # Reads the first non-empty property from a list of candidate names. Toolkit objects are plain REST
+    # payloads whose fields vary by NimbleOS version, so nothing is assumed to exist.
+    $readProp = {
+        param($Object, [string[]]$Names)
+        foreach ($n in $Names) {
+            $p = $Object.PSObject.Properties[$n]
+            if ($null -ne $p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { return $p.Value }
+        }
+        $null
+    }
+
+    # Reads a REST listing ('<resource>/detail') page by page through the toolkit's own helper, in the session
+    # the connect script opened: whole pages, not one request per object as the toolkit's Get- cmdlets do.
+    # -OnPage gets each page's rows and returns $true to stop early; the reading stops by itself at the last
+    # page. startRow is sent only after the first page: some endpoints (controllers, shelves) reject it
+    # outright, and they hold far fewer than a page of records anyway. -OnPage runs in a child scope, so it
+    # keeps its results in collections or hashtables rather than assigning the caller's variables.
+    $readRestPages = {
+        param($Module, [string]$ResourcePath, [hashtable]$Query, [scriptblock]$OnPage)
+        $restStart = 0
+        while ($true) {
+            $restQuery = $Query.Clone()
+            if ($restStart -gt 0) { $restQuery.startRow = $restStart }
+            $restResponse = & $Module {
+                param($ResourcePath, $RequestParams)
+                $ErrorActionPreference = 'Stop'
+                Invoke-NimbleStorageRestAPI -ResourcePath $ResourcePath -Method GET -RequestParams $RequestParams
+            } $ResourcePath $restQuery
+            $restRows = @(& $readProp $restResponse 'data')
+            if (& $OnPage @($restRows | Where-Object -FilterScript { $null -ne $_ })) { break }
+            $restEnd   = (& $readProp $restResponse 'endRow') -as [int]
+            $restTotal = (& $readProp $restResponse 'totalRows') -as [int]
+            if ($restRows.Count -eq 0 -or $null -eq $restEnd -or $null -eq $restTotal -or $restEnd -ge $restTotal) { break }
+            $restStart = $restEnd
+        }
+    }
+}
+
 $collectParams = @{
+    RunspaceHelpers = $runspaceHelpers.ToString()
     ConnectPath     = $connectPath
     MappingFile     = $MappingFile
     Credential      = $Credential
@@ -33,17 +76,7 @@ $collector = {
         $dashTarget = $_.Target
         $dashOpt    = $_.Options
         $dashTimer  = [System.Diagnostics.Stopwatch]::StartNew()
-
-        # Reads the first non-empty property from a list of candidate names. Toolkit objects are plain
-        # REST payloads whose fields vary by NimbleOS version, so nothing is assumed to exist.
-        $readProp = {
-            param($Object, [string[]]$Names)
-            foreach ($n in $Names) {
-                $p = $Object.PSObject.Properties[$n]
-                if ($null -ne $p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { return $p.Value }
-            }
-            $null
-        }
+        . ([scriptblock]::Create($dashOpt.RunspaceHelpers))    # $readProp, $readRestPages
 
         $dashRow = [ordered]@{
             Name          = $dashTarget.Name
@@ -228,24 +261,7 @@ $collector = {
                         $readAllPages = {
                             param([string]$Resource)
                             $out = [System.Collections.Generic.List[object]]::new()
-                            $startRow = 0
-                            while ($true) {
-                                # startRow only for later pages: some endpoints (controllers, shelves) reject it outright,
-                                # and they hold far fewer than a page of records anyway.
-                                $response = & $hwToolkit {
-                                    param($R, $StartRow)
-                                    $ErrorActionPreference = 'Stop'
-                                    $query = @{}
-                                    if ($StartRow -gt 0) { $query.startRow = $StartRow }
-                                    Invoke-NimbleStorageRestAPI -ResourcePath "$R/detail" -Method GET -RequestParams $query
-                                } $Resource $startRow
-                                $page = @(& $readProp $response 'data')
-                                foreach ($item in $page) { if ($null -ne $item) { $out.Add($item) } }
-                                $endRow = (& $readProp $response 'endRow') -as [int]
-                                $total  = (& $readProp $response 'totalRows') -as [int]
-                                if ($null -eq $endRow -or $null -eq $total -or $endRow -ge $total -or $page.Count -eq 0) { break }
-                                $startRow = $endRow
-                            }
+                            & $readRestPages $hwToolkit "$Resource/detail" @{} { param($Rows) $out.AddRange([object[]]$Rows) }
                             $out
                         }
                         $problems = [System.Collections.Generic.List[object]]::new()
@@ -279,18 +295,18 @@ $collector = {
                             if (-not $byArray.ContainsKey($arrayName)) { $byArray[$arrayName] = [System.Collections.Generic.List[string]]::new() }
                             $byArray[$arrayName].Add($cState)
 
-                            if ($cState -notin 'active', 'standby') { & $addProblem 'crit' $label "state is $cState" }
+                            if ($cState -notin 'active', 'standby') { & $addProblem 'critical' $label "state is $cState" }
                             if ($info.Power -and $info.Power -ne 'ps_okay') {
                                 $bad = @(& $notOk (& $readProp $c 'power_supplies') 'state' 'sensor_ok')
-                                & $addProblem 'warn' $label ("power: {0}{1}" -f $info.Power, $(if ($bad.Count) { ' - ' + ($bad -join ', ') } else { '' }))
+                                & $addProblem 'warning' $label ("power: {0}{1}" -f $info.Power, $(if ($bad.Count) { ' - ' + ($bad -join ', ') } else { '' }))
                             }
                             if ($info.Fans -and $info.Fans -ne 'fan_okay') {
                                 $bad = @(& $notOk (& $readProp $c 'fans') 'state' 'sensor_ok')
-                                & $addProblem 'warn' $label ("fans: {0}{1}" -f $info.Fans, $(if ($bad.Count) { ' - ' + ($bad -join ', ') } else { '' }))
+                                & $addProblem 'warning' $label ("fans: {0}{1}" -f $info.Fans, $(if ($bad.Count) { ' - ' + ($bad -join ', ') } else { '' }))
                             }
                             if ($info.Temperature -and $info.Temperature -ne 'temperature_okay') {
                                 $bad = @(& $notOk (& $readProp $c 'temperature_sensors') 'state' 'sensor_ok')
-                                & $addProblem 'warn' $label ("temperature: {0}{1}" -f $info.Temperature, $(if ($bad.Count) { ' - ' + ($bad -join ', ') } else { '' }))
+                                & $addProblem 'warning' $label ("temperature: {0}{1}" -f $info.Temperature, $(if ($bad.Count) { ' - ' + ($bad -join ', ') } else { '' }))
                             }
                             # Controller system partitions resync routinely in the background, so a resync isn't a
                             # problem here: it's reported in Resyncing, and the dashboard flags it only if it lasts
@@ -303,14 +319,14 @@ $collector = {
                                 if ((& $readProp $part 'is_resyncing') -eq $true) {
                                     $resyncing.Add([ordered]@{ Component = $label; RaidId = [string]$raidId })
                                 }
-                                elseif ($null -ne $cur -and $null -ne $max -and $cur -lt $max) { & $addProblem 'warn' $label "internal RAID $raidId degraded ($cur of $max copies)" }
+                                elseif ($null -ne $cur -and $null -ne $max -and $cur -lt $max) { & $addProblem 'warning' $label "internal RAID $raidId degraded ($cur of $max copies)" }
                             }
                         }
                         foreach ($arrayName in $byArray.Keys) {
                             $states = $byArray[$arrayName]
                             $activeCount = @($states | Where-Object -FilterScript { $_ -eq 'active' }).Count
-                            if ($activeCount -eq 0) { & $addProblem 'crit' "Array $arrayName" 'no active controller' }
-                            elseif (-not ($states -contains 'standby')) { & $addProblem 'warn' "Array $arrayName" 'no standby controller (no failover protection)' }
+                            if ($activeCount -eq 0) { & $addProblem 'critical' "Array $arrayName" 'no active controller' }
+                            elseif (-not ($states -contains 'standby')) { & $addProblem 'warning' "Array $arrayName" 'no standby controller (no failover protection)' }
                         }
 
                         # Shelves
@@ -322,22 +338,22 @@ $collector = {
                             $before = $problems.Count
                             foreach ($pair in @(('psu_overall_status', 'power supplies'), ('fan_overall_status', 'fans'), ('temp_overall_status', 'temperature'))) {
                                 $v = [string](& $readProp $sh $pair[0])
-                                if ($v -and $v -ne 'OK') { & $addProblem 'warn' $label "$($pair[1]): $v" }
+                                if ($v -and $v -ne 'OK') { & $addProblem 'warning' $label "$($pair[1]): $v" }
                             }
                             $bad = @(& $notOk (& $readProp $sh 'chassis_sensors') 'status' 'OK')
-                            if ($bad.Count) { & $addProblem 'warn' $label ("chassis sensors: " + ($bad -join ', ')) }
+                            if ($bad.Count) { & $addProblem 'warning' $label ("chassis sensors: " + ($bad -join ', ')) }
                             $diskSet = & $readProp $sh 'disk_sets'
                             $swState = if ($null -ne $diskSet) { [string](& $readProp $diskSet 'sw_state') } else { '' }
-                            if ($swState -and $swState -ne 'online') { & $addProblem 'crit' $label "disk set is $swState" }
+                            if ($swState -and $swState -ne 'online') { & $addProblem 'critical' $label "disk set is $swState" }
                             foreach ($sc in @(& $readProp $sh 'ctrlrs')) {
                                 if ($null -eq $sc) { continue }
                                 $side = & $readProp $sc 'ctrlr_side'
-                                if ((& $readProp $sc 'hw_mship_failure') -eq $true) { & $addProblem 'warn' $label "controller $side reports a hardware membership failure" }
+                                if ((& $readProp $sc 'hw_mship_failure') -eq $true) { & $addProblem 'warning' $label "controller $side reports a hardware membership failure" }
                                 $bad = @(& $notOk (& $readProp $sc 'ctrlr_sensors') 'status' 'OK')
-                                if ($bad.Count) { & $addProblem 'warn' $label ("controller $side sensors: " + ($bad -join ', ')) }
+                                if ($bad.Count) { & $addProblem 'warning' $label ("controller $side sensors: " + ($bad -join ', ')) }
                                 foreach ($attr in @(& $readProp $sc 'ctrlr_attrset_list')) {
                                     $hw = if ($null -ne $attr) { [string](& $readProp $attr 'hw_state') } else { '' }
-                                    if ($hw -and $hw -ne 'ready') { & $addProblem 'warn' $label "controller $side hardware state is $hw" }
+                                    if ($hw -and $hw -ne 'ready') { & $addProblem 'warning' $label "controller $side hardware state is $hw" }
                                 }
                             }
                             if ($problems.Count -eq $before) { $shelfOk++ }
@@ -358,20 +374,20 @@ $collector = {
                                 'spare' { $diskSummary.Spare++ }
                                 default {
                                     $diskSummary.Other++
-                                    & $addProblem $(if ($state -match 'fail|fault|absent|missing|removed') { 'crit' } else { 'warn' }) $where "$state ($what)"
+                                    & $addProblem $(if ($state -match 'fail|fault|absent|missing|removed') { 'critical' } else { 'warning' }) $where "$state ($what)"
                                 }
                             }
                             if ($raid -and $raid -notin 'okay', 'N/A') {
                                 $diskSummary.Rebuilding++
                                 $pct = & $readProp $dk 'raid_resync_percent'
-                                & $addProblem 'warn' $where ("RAID {0}{1} ({2})" -f $raid, $(if ($pct) { " $pct%" } else { '' }), $what)
+                                & $addProblem 'warning' $where ("RAID {0}{1} ({2})" -f $raid, $(if ($pct) { " $pct%" } else { '' }), $what)
                             }
                             foreach ($attr in @(& $readProp $dk 'smart_attribute_list')) {
                                 if ($null -eq $attr) { continue }
                                 $threshold = (& $readProp $attr 'threshold') -as [int]
                                 $current   = (& $readProp $attr 'cur_value') -as [int]
                                 if ($threshold -gt 0 -and $null -ne $current -and $current -le $threshold) {
-                                    & $addProblem 'warn' $where ("SMART {0} at threshold ({1} <= {2}; {3})" -f (& $readProp $attr 'name'), $current, $threshold, $what)
+                                    & $addProblem 'warning' $where ("SMART {0} at threshold ({1} <= {2}; {3})" -f (& $readProp $attr 'name'), $current, $threshold, $what)
                                 }
                                 if ($type -eq 'ssd' -and (& $readProp $attr 'smart_id') -eq 177 -and $null -ne $current) {
                                     if ($null -eq $diskSummary.MinSsdLife -or $current -lt $diskSummary.MinSsdLife) { $diskSummary.MinSsdLife = $current }
@@ -379,11 +395,11 @@ $collector = {
                             }
                         }
 
-                        $status = if (@($problems | Where-Object -Property Severity -EQ 'crit').Count) { 'crit' }
-                                  elseif ($problems.Count) { 'warn' } else { 'ok' }
+                        $status = if (@($problems | Where-Object -Property Severity -EQ 'critical').Count) { 'critical' }
+                                  elseif ($problems.Count) { 'warning' } else { 'ok' }
                         $dashRow.Hardware = [ordered]@{
                             Status      = $status
-                            Problems    = @($problems | Sort-Object -Property @{ Expression = { if ($_.Severity -eq 'crit') { 0 } else { 1 } } }, Component | Select-Object -First 50)
+                            Problems    = @($problems | Sort-Object -Property @{ Expression = { if ($_.Severity -eq 'critical') { 0 } else { 1 } } }, Component | Select-Object -First 50)
                             Controllers = @($controllerInfo)
                             Resyncing   = @($resyncing)
                             Active      = @($controllerInfo | Where-Object -FilterScript { $_.State -eq 'active' } | ForEach-Object -Process { "$($_.Array):$($_.Name)" })
@@ -406,28 +422,14 @@ $collector = {
                         foreach ($useFields in $true, $false) {
                             $volumeStats.Clear()
                             try {
-                                $startRow = 0
-                                while ($true) {
-                                    $response = & $toolkit {
-                                        param($StartRow, $UseFields)
-                                        $ErrorActionPreference = 'Stop'
-                                        $query = @{ startRow = $StartRow }
-                                        if ($UseFields) {
-                                            # If the array rejects any of these names, the fallback below asks for
-                                            # every field instead.
-                                            $query.fields = @('name', 'avg_stats_last_5mins', 'size', 'total_usage_bytes',
-                                                'snap_usage_uncompressed_bytes', 'num_snaps', 'num_connections', 'perfpolicy_name',
-                                                'online', 'pool_name', 'folder_name', 'vol_usage_uncompressed_bytes')
-                                        }
-                                        Invoke-NimbleStorageRestAPI -ResourcePath 'volumes/detail' -Method GET -RequestParams $query
-                                    } $startRow $useFields
-                                    $page = @(& $readProp $response 'data')
-                                    foreach ($v in $page) { if ($null -ne $v) { $volumeStats.Add($v) } }
-                                    $endRow = (& $readProp $response 'endRow') -as [int]
-                                    $total  = (& $readProp $response 'totalRows') -as [int]
-                                    if ($null -eq $endRow -or $null -eq $total -or $endRow -ge $total -or $page.Count -eq 0) { break }
-                                    $startRow = $endRow
+                                $query = @{}
+                                if ($useFields) {
+                                    # If the array rejects any of these names, the fallback below asks for every field instead.
+                                    $query.fields = @('name', 'avg_stats_last_5mins', 'size', 'total_usage_bytes',
+                                        'snap_usage_uncompressed_bytes', 'num_snaps', 'num_connections', 'perfpolicy_name',
+                                        'online', 'pool_name', 'folder_name', 'vol_usage_uncompressed_bytes')
                                 }
+                                & $readRestPages $toolkit 'volumes/detail' $query { param($Rows) $volumeStats.AddRange([object[]]$Rows) }
                                 break    # this attempt worked; the fallback without 'fields' isn't needed
                             }
                             catch {

@@ -198,6 +198,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | File | What it holds |
 | --- | --- |
 | `Logging.ps1` | The dashboard log, and `Get-ErrorLocation` for file:line in messages. |
+| `Common.ps1` | Shared helpers: `Get-FieldValue` (a field that may be missing) and `Save-FileAtomic` (temp file and swap). |
 | `Collector.ps1` | The script block the collection thread job runs: ping, connect, read each array. |
 | `Capacity.ps1` | Capacity history and the days-to-full forecast. |
 | `PerfHistory.ps1` | Per-array performance history. |

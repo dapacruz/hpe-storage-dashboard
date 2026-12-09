@@ -51,7 +51,7 @@ function Update-PerfHistory {
     $num    = { param($v) if ($null -eq $v) { -1.0 } else { [double]$v } }
 
     $up       = @($Rows | Where-Object -FilterScript { $_.Status -eq 'Up' })
-    $withPerf = @($up | Where-Object -FilterScript { $null -ne (Get-RowValue -Row $_ -Name 'Perf') })
+    $withPerf = @($up | Where-Object -FilterScript { $null -ne (Get-FieldValue -Object $_ -Name 'Perf') })
     if ($withPerf.Count -eq 0) { return }
 
     # Per array: every array that returned performance this round.
@@ -62,12 +62,12 @@ function Update-PerfHistory {
         # Rounded here so the file stays compact and saving needs no per-number work.
         $list.Add([double[]]@(
             $now,
-            [math]::Round([double](Get-LogField -Entry $perf -Name 'ReadIops'), 1),
-            [math]::Round([double](Get-LogField -Entry $perf -Name 'WriteIops'), 1),
-            [math]::Round([double](Get-LogField -Entry $perf -Name 'ReadThroughput')),
-            [math]::Round([double](Get-LogField -Entry $perf -Name 'WriteThroughput')),
-            [math]::Round((& $num (Get-LogField -Entry $perf -Name 'ReadLatency')), 1),
-            [math]::Round((& $num (Get-LogField -Entry $perf -Name 'WriteLatency')), 1)))
+            [math]::Round([double](Get-FieldValue -Object $perf -Name 'ReadIops'), 1),
+            [math]::Round([double](Get-FieldValue -Object $perf -Name 'WriteIops'), 1),
+            [math]::Round([double](Get-FieldValue -Object $perf -Name 'ReadThroughput')),
+            [math]::Round([double](Get-FieldValue -Object $perf -Name 'WriteThroughput')),
+            [math]::Round((& $num (Get-FieldValue -Object $perf -Name 'ReadLatency')), 1),
+            [math]::Round((& $num (Get-FieldValue -Object $perf -Name 'WriteLatency')), 1)))
         while ($list.Count -and $list[0][0] -lt $cutoff) { $list.RemoveAt(0) }
     }
     foreach ($name in @($script:arrayPerf.Keys)) {
@@ -83,10 +83,10 @@ function Update-PerfHistory {
     if ($withPerf.Count -eq $up.Count) {
         $iops = 0.0; $throughput = 0.0; $latencyWeighted = 0.0
         foreach ($row in $withPerf) {
-            $rowIops = [double](Get-LogField -Entry $row.Perf -Name 'Iops')
-            $latency = Get-LogField -Entry $row.Perf -Name 'Latency'
+            $rowIops = [double](Get-FieldValue -Object $row.Perf -Name 'Iops')
+            $latency = Get-FieldValue -Object $row.Perf -Name 'Latency'
             $iops += $rowIops
-            $throughput += [double](Get-LogField -Entry $row.Perf -Name 'Throughput')
+            $throughput += [double](Get-FieldValue -Object $row.Perf -Name 'Throughput')
             if ($null -ne $latency) { $latencyWeighted += [double]$latency * $rowIops }
         }
         $script:perfHistory.Add([double[]]@($now, [math]::Round($iops, 1), [math]::Round($throughput),
@@ -96,13 +96,7 @@ function Update-PerfHistory {
     $script:perfVersion++
 
     if (-not $PerfHistoryFile) { return }
-    $tempFile = "$PerfHistoryFile.tmp"
-    # Numbers are written with the invariant culture (a decimal point, never a comma) whatever the server's
-    # regional settings.
-    $thread  = [System.Threading.Thread]::CurrentThread
-    $culture = $thread.CurrentCulture
-    try {
-        $thread.CurrentCulture = [cultureinfo]::InvariantCulture
+    $null = Save-FileAtomic -Path $PerfHistoryFile -Description 'performance history' -Text {
         $sb = [System.Text.StringBuilder]::new()
         $writeList = {
             param($List)
@@ -125,13 +119,6 @@ function Update-PerfHistory {
             [void]$sb.Append(']')
         }
         [void]$sb.Append('}}')
-        [System.IO.File]::WriteAllText($tempFile, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
-        [System.IO.File]::Move($tempFile, $PerfHistoryFile, $true)
-    }
-    catch {
-        Write-DashboardLog -Level Warning -Message "Could not write performance history $PerfHistoryFile : $($_.Exception.Message)"
-    }
-    finally {
-        $thread.CurrentCulture = $culture
+        $sb.ToString()
     }
 }

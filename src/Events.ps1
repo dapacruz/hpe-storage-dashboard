@@ -236,7 +236,7 @@ function Update-EventTimeline {
     foreach ($row in $Current) {
         if (-not $before.ContainsKey($row.Name)) { continue }
         $old       = $before[$row.Name]
-        $oldStatus = [string](Get-RowValue -Row $old -Name 'Status')
+        $oldStatus = [string](Get-FieldValue -Object $old -Name 'Status')
 
         # Status
         if ($oldStatus -and $oldStatus -ne 'Checking' -and $oldStatus -ne $row.Status) {
@@ -248,14 +248,13 @@ function Update-EventTimeline {
         if ($row.Status -ne 'Up') { continue }
 
         # Capacity level
-        $oldSeverity = [string](Get-RowValue -Row $old -Name 'Severity')
+        $oldSeverity = [string](Get-FieldValue -Object $old -Name 'Severity')
         $newSeverity = [string]$row.Severity
         if ($rank.ContainsKey($oldSeverity) -and $rank.ContainsKey($newSeverity) -and $oldSeverity -ne $newSeverity) {
             $pct = '{0:N1}% free' -f $row.FreePercent
             if ($rank[$newSeverity] -gt $rank[$oldSeverity]) {
                 $limit = if ($newSeverity -eq 'critical') { $CriticalPercent } else { $WarningPercent }
-                $level = if ($newSeverity -eq 'critical') { 'crit' } else { 'warn' }
-                Add-DashboardEvent -Array $row.Name -Kind capacity -Level $level -Text "Reached $newSeverity level: $pct (at or below $limit%)"
+                Add-DashboardEvent -Array $row.Name -Kind capacity -Level (ConvertTo-EventLevel -Severity $newSeverity) -Text "Reached $newSeverity level: $pct (at or below $limit%)"
             }
             else {
                 Add-DashboardEvent -Array $row.Name -Kind capacity -Level ok -Text "Improved from $oldSeverity to $newSeverity`: $pct"
@@ -264,28 +263,28 @@ function Update-EventTimeline {
 
         # Hardware: problems appearing or clearing (keyed by component + text), and controller failovers.
         # Skipped when either read has no hardware data, since "no problems" would then just mean "unknown".
-        $oldHw = Get-RowValue -Row $old -Name 'Hardware'
-        $newHw = Get-RowValue -Row $row -Name 'Hardware'
-        if ($null -ne $oldHw -and $null -ne $newHw -and -not (Get-RowValue -Row $row -Name 'HardwareError')) {
-            $problemKey = { param($p) '{0}|{1}' -f (Get-LogField -Entry $p -Name 'Component'), (Get-LogField -Entry $p -Name 'Text') }
+        $oldHw = Get-FieldValue -Object $old -Name 'Hardware'
+        $newHw = Get-FieldValue -Object $row -Name 'Hardware'
+        if ($null -ne $oldHw -and $null -ne $newHw -and -not (Get-FieldValue -Object $row -Name 'HardwareError')) {
+            $problemKey = { param($p) '{0}|{1}' -f (Get-FieldValue -Object $p -Name 'Component'), (Get-FieldValue -Object $p -Name 'Text') }
             $oldProblems = @{}
-            foreach ($p in @(Get-LogField -Entry $oldHw -Name 'Problems')) { if ($null -ne $p) { $oldProblems[(& $problemKey $p)] = $p } }
+            foreach ($p in @(Get-FieldValue -Object $oldHw -Name 'Problems')) { if ($null -ne $p) { $oldProblems[(& $problemKey $p)] = $p } }
             $newProblems = @{}
-            foreach ($p in @(Get-LogField -Entry $newHw -Name 'Problems')) { if ($null -ne $p) { $newProblems[(& $problemKey $p)] = $p } }
+            foreach ($p in @(Get-FieldValue -Object $newHw -Name 'Problems')) { if ($null -ne $p) { $newProblems[(& $problemKey $p)] = $p } }
             foreach ($key in $newProblems.Keys) {
                 if ($oldProblems.ContainsKey($key)) { continue }
                 $p = $newProblems[$key]
-                Add-DashboardEvent -Array $row.Name -Kind hardware -Level $(if ((Get-LogField -Entry $p -Name 'Severity') -eq 'crit') { 'crit' } else { 'warn' }) -Text (
-                    '{0}: {1}' -f (Get-LogField -Entry $p -Name 'Component'), (Get-LogField -Entry $p -Name 'Text'))
+                Add-DashboardEvent -Array $row.Name -Kind hardware -Level (ConvertTo-EventLevel -Severity (Get-FieldValue -Object $p -Name 'Severity')) -Text (
+                    '{0}: {1}' -f (Get-FieldValue -Object $p -Name 'Component'), (Get-FieldValue -Object $p -Name 'Text'))
             }
             foreach ($key in $oldProblems.Keys) {
                 if ($newProblems.ContainsKey($key)) { continue }
                 $p = $oldProblems[$key]
                 Add-DashboardEvent -Array $row.Name -Kind hardware -Level ok -Text (
-                    'Cleared - {0}: {1}' -f (Get-LogField -Entry $p -Name 'Component'), (Get-LogField -Entry $p -Name 'Text'))
+                    'Cleared - {0}: {1}' -f (Get-FieldValue -Object $p -Name 'Component'), (Get-FieldValue -Object $p -Name 'Text'))
             }
-            $oldActive = @(Get-LogField -Entry $oldHw -Name 'Active') -join ', '
-            $newActive = @(Get-LogField -Entry $newHw -Name 'Active') -join ', '
+            $oldActive = @(Get-FieldValue -Object $oldHw -Name 'Active') -join ', '
+            $newActive = @(Get-FieldValue -Object $newHw -Name 'Active') -join ', '
             if ($oldActive -and $newActive -and $oldActive -ne $newActive) {
                 Add-DashboardEvent -Array $row.Name -Kind hardware -Level warn -Text "Controller failover: active controller $oldActive -> $newActive"
             }
@@ -293,14 +292,14 @@ function Update-EventTimeline {
 
         # Alarms, keyed by severity + object + text (stable across reads). Skipped when either read's
         # alarm lookup failed, since "no alarms" would then just mean "unknown".
-        if ((Get-RowValue -Row $old -Name 'AlarmError') -or $row.AlarmError) { continue }
+        if ((Get-FieldValue -Object $old -Name 'AlarmError') -or $row.AlarmError) { continue }
         # Acknowledged alarms are listed too. They don't count as new (info level, so no notification), acknowledging
         # one is recorded as such rather than as "cleared", and the first round after an upgrade, when the old row's
         # list didn't include acknowledged alarms, leaves them out so they don't all appear as new.
         $alarmKey  = { param($a) '{0}|{1}|{2}' -f $a.Severity, $a.Object, $a.Description }
-        $bothAll   = [bool](Get-RowValue -Row $old -Name 'AlarmsAll')
+        $bothAll   = [bool](Get-FieldValue -Object $old -Name 'AlarmsAll')
         $oldAlarms = @{}
-        foreach ($a in @(Get-RowValue -Row $old -Name 'Alarms')) { if ($null -ne $a) { $oldAlarms[(& $alarmKey $a)] = $a } }
+        foreach ($a in @(Get-FieldValue -Object $old -Name 'Alarms')) { if ($null -ne $a) { $oldAlarms[(& $alarmKey $a)] = $a } }
         $newAlarms = @{}
         foreach ($a in @($row.Alarms)) { if ($null -ne $a -and ($bothAll -or -not $a.Acknowledged)) { $newAlarms[(& $alarmKey $a)] = $a } }
 
@@ -317,8 +316,7 @@ function Update-EventTimeline {
                 Add-DashboardEvent -Array $row.Name -Kind alarm -Level info -Text "New $($a.Severity) alarm, already acknowledged - $what"
                 continue
             }
-            $level = switch ($a.Severity) { 'critical' { 'crit' } 'warning' { 'warn' } default { 'info' } }
-            Add-DashboardEvent -Array $row.Name -Kind alarm -Level $level -Text "New $($a.Severity) alarm - $what"
+            Add-DashboardEvent -Array $row.Name -Kind alarm -Level (ConvertTo-EventLevel -Severity $a.Severity) -Text "New $($a.Severity) alarm - $what"
         }
         if (-not $bothAll) { continue }
         foreach ($key in $oldAlarms.Keys) {
@@ -342,19 +340,32 @@ function Save-EventTimeline {
     $script:events = $kept
 
     if ($EventFile) {
-        $tempFile = "$EventFile.tmp"
-        try {
-            [ordered]@{ version = 1; events = $script:events } |
-                ConvertTo-Json -Depth 4 -Compress |
-                Set-Content -LiteralPath $tempFile -Encoding utf8 -ErrorAction Stop
-            [System.IO.File]::Move($tempFile, $EventFile, $true)
+        $saved = Save-FileAtomic -Path $EventFile -Description 'event file' -Text {
+            [ordered]@{ version = 1; events = $script:events } | ConvertTo-Json -Depth 4 -Compress
         }
-        catch {
-            Write-DashboardLog -Level Warning -Message "Could not write event file $EventFile : $($_.Exception.Message)"
-            return
-        }
+        if (-not $saved) { return }
     }
     $script:eventsDirty = $false
+}
+
+# The event level for a severity: critical -> crit, warning -> warn, anything else (info, notice) -> info.
+# Severities (alarms, array log entries, hardware problems, spikes) use the array's words; event levels are the
+# timeline's own short ones, which also name its CSS classes.
+function ConvertTo-EventLevel {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [AllowNull()]
+        [string]$Severity
+    )
+
+    switch ($Severity) {
+        'critical' { 'crit' }
+        'warning' { 'warn' }
+        default { 'info' }
+    }
 }
 
 function Get-EventSummary {

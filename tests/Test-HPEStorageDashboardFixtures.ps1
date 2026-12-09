@@ -228,9 +228,9 @@ try {
         }
         if ($scenario.Expect -eq 'hardware') {
             $texts = @($row.Hardware.Problems | ForEach-Object -Process { '{0}: {1}' -f $_.Severity, $_.Text }) -join '; '
-            Assert-That -Condition ($row.Hardware.Status -eq 'crit') -Message "$label hardware is $($row.Hardware.Status), expected crit"
-            Assert-That -Condition ($texts -match 'crit: failed') -Message "$label doesn't report the failed disk as critical: $texts"
-            Assert-That -Condition ($texts -match 'warn: power supplies: Failed') -Message "$label doesn't report the power supply fault: $texts"
+            Assert-That -Condition ($row.Hardware.Status -eq 'critical') -Message "$label hardware is $($row.Hardware.Status), expected critical"
+            Assert-That -Condition ($texts -match 'critical: failed') -Message "$label doesn't report the failed disk as critical: $texts"
+            Assert-That -Condition ($texts -match 'warning: power supplies: Failed') -Message "$label doesn't report the power supply fault: $texts"
             Assert-That -Condition ($row.AlarmSeverity -eq 'critical') -Message "$label alarm severity is '$($row.AlarmSeverity)', expected critical"
         }
 

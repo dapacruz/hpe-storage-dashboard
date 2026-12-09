@@ -119,13 +119,10 @@ function ConvertTo-JsonValue {
 }
 
 function Save-VolumeHistory {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Slot', Justification = 'Used in the -Text script block.')]
     param([long]$Slot)
     if (-not $VolumePerfFile) { return }
-    $thread  = [System.Threading.Thread]::CurrentThread
-    $culture = $thread.CurrentCulture
-    $tempFile = "$VolumePerfFile.tmp"
-    try {
-        $thread.CurrentCulture = [cultureinfo]::InvariantCulture
+    $null = Save-FileAtomic -Path $VolumePerfFile -Description 'volume history' -Text {
         $sb = [System.Text.StringBuilder]::new()
         [void]$sb.Append('{"version":1,"slot":').Append($Slot).Append(',"volumes":{')
         $first = $true
@@ -162,14 +159,7 @@ function Save-VolumeHistory {
             [void]$sb.Append(']}')
         }
         [void]$sb.Append('}}')
-        [System.IO.File]::WriteAllText($tempFile, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
-        [System.IO.File]::Move($tempFile, $VolumePerfFile, $true)
-    }
-    catch {
-        Write-DashboardLog -Level Warning -Message "Could not write volume history $VolumePerfFile : $($_.Exception.Message)"
-    }
-    finally {
-        $thread.CurrentCulture = $culture
+        $sb.ToString()
     }
 }
 
@@ -391,10 +381,9 @@ function Save-VolumeDetailHistory {
 
     $script:volumeDetailSaved = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     if (-not $VolumeHistoryFile) { return }
-    $tempFile = "$VolumeHistoryFile.tmp"
-    try {
-        $stream = [System.IO.File]::Create($tempFile)
-        $writer = [System.IO.BinaryWriter]::new($stream)
+    $null = Save-FileAtomic -Path $VolumeHistoryFile -Description 'volume detail history' -Stream {
+        param($File)
+        $writer = [System.IO.BinaryWriter]::new($File, [System.Text.Encoding]::UTF8, $true)
         try {
             $writer.Write([string]$VolumeDetailMagic)
             $writer.Write([int]$VolumeDetailSlotSeconds)
@@ -412,12 +401,7 @@ function Save-VolumeDetailHistory {
         }
         finally {
             $writer.Dispose()
-            $stream.Dispose()
         }
-        [System.IO.File]::Move($tempFile, $VolumeHistoryFile, $true)
-    }
-    catch {
-        Write-DashboardLog -Level Warning -Message "Could not write volume detail history $VolumeHistoryFile : $($_.Exception.Message)"
     }
 }
 

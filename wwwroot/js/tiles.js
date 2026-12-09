@@ -158,7 +158,7 @@ export const spikeTip = list => list.map(x =>
 export const spikeReason = list => {
   if (!list.length) return '';
   const ratio = x => x.normal > 0 ? (x.value ?? x.peak) / x.normal : 0;
-  const hot = x => ratio(x) >= 5 || (x.metric === 'latency' && (x.value ?? x.peak) >= 10000);
+  const hot = x => x.severity === 'critical';
   const w = list.find(hot) || [...list].sort((a, b) => ratio(b) - ratio(a))[0];
   const what = `${String(w.array).replace(/\..*$/, '')} ${SPIKE_LABEL[w.metric].toLowerCase()} at ${ratio(w).toFixed(1)}× normal`;
   return hot(w) ? `Red: ${what}${ratio(w) < 5 ? `, ${spikeValue(w.metric, w.value ?? w.peak)} (10 ms or more)` : ''}.`
@@ -216,7 +216,7 @@ export function renderFleetPerf() {
   // Spikes: arrays whose latency, IOPS or throughput is at SpikeFactor x its normal for this hour right now.
   const sp = state.spikes;
   const spikeArrays = [...new Set(sp.map(x => x.array))];
-  const worst = sp.some(x => x.value / x.normal >= 5 || (x.metric === 'latency' && x.value >= 10000)) ? 'crit' : sp.length ? 'warn' : 'zero';
+  const worst = sp.some(x => x.severity === 'critical') ? 'crit' : sp.length ? 'warn' : 'zero';
   const st = tile('Spikes', String(spikeArrays.length),
     [sp.length ? spikeArrays.join(', ') : 'none right now'], worst,
     (sp.length ? spikeTip(sp) : `Flagged when latency, IOPS or throughput reaches ${state.spikeFactor}× what's normal for that array at that hour.`) +

@@ -71,24 +71,16 @@ function Update-CapacityHistory {
         if ($kept.Count -gt 0) { $script:history[$name] = $kept } else { [void]$script:history.Remove($name) }
     }
 
-    # Temp file + swap, like the cache, so a kill mid-write can't corrupt the history.
-    $tempFile = "$HistoryFile.tmp"
-    try {
+    $saved = Save-FileAtomic -Path $HistoryFile -Description 'history file' -Text {
         $arrays = [ordered]@{}
         foreach ($name in $script:history.Keys) {
             $out = [System.Collections.Generic.List[object]]::new()
             foreach ($point in $script:history[$name]) { $out.Add(@([long]$point[0], [long]$point[1], [long]$point[2])) }
             $arrays[$name] = $out
         }
-        [ordered]@{ version = 1; arrays = $arrays } |
-            ConvertTo-Json -Depth 5 -Compress |
-            Set-Content -LiteralPath $tempFile -Encoding utf8 -ErrorAction Stop
-        [System.IO.File]::Move($tempFile, $HistoryFile, $true)
-        $script:historyDirty = $false
+        [ordered]@{ version = 1; arrays = $arrays } | ConvertTo-Json -Depth 5 -Compress
     }
-    catch {
-        Write-DashboardLog -Level Warning -Message "Could not write history file $HistoryFile : $($_.Exception.Message)"
-    }
+    if ($saved) { $script:historyDirty = $false }
 }
 
 # Least-squares straight line through used space over the last -ForecastDays, projected forward to the

@@ -24,22 +24,22 @@ function Get-FleetLogEntries {
             name        = $name
             collectedAt = $log.CollectedAt
             stale       = [bool]$log.Stale
-            saved       = [bool](Get-LogField -Entry $log -Name 'Saved')
+            saved       = [bool](Get-FieldValue -Object $log -Name 'Saved')
             truncated   = [bool]$log.Truncated
             error       = $log.Error
         })
         foreach ($e in $log.Entries) {
-            $epoch = [long](Get-LogField -Entry $e -Name 'Epoch')
+            $epoch = [long](Get-FieldValue -Object $e -Name 'Epoch')
             if ($epoch -lt $since) { continue }
             $entries.Add([ordered]@{
                 a = $name
                 t = $epoch
-                s = Get-LogField -Entry $e -Name 'Severity'
-                m = Get-LogField -Entry $e -Name 'Summary'
-                x = Get-LogField -Entry $e -Name 'Activity'
-                c = Get-LogField -Entry $e -Name 'Category'
-                g = Get-LogField -Entry $e -Name 'Target'
-                y = Get-LogField -Entry $e -Name 'TargetType'
+                s = Get-FieldValue -Object $e -Name 'Severity'
+                m = Get-FieldValue -Object $e -Name 'Summary'
+                x = Get-FieldValue -Object $e -Name 'Activity'
+                c = Get-FieldValue -Object $e -Name 'Category'
+                g = Get-FieldValue -Object $e -Name 'Target'
+                y = Get-FieldValue -Object $e -Name 'TargetType'
             })
         }
     }
@@ -62,10 +62,10 @@ function Get-FleetLogSummary {
     $issues   = @{}
     foreach ($name in $script:arrayLogs.Keys) {
         foreach ($e in $script:arrayLogs[$name].Entries) {
-            if ([long](Get-LogField -Entry $e -Name 'Epoch') -lt $since) { continue }
+            if ([long](Get-FieldValue -Object $e -Name 'Epoch') -lt $since) { continue }
             $count++
-            if ((Get-LogField -Entry $e -Name 'Severity') -eq 'critical') { $critical++ }
-            $summary = [string](Get-LogField -Entry $e -Name 'Summary')
+            if ((Get-FieldValue -Object $e -Name 'Severity') -eq 'critical') { $critical++ }
+            $summary = [string](Get-FieldValue -Object $e -Name 'Summary')
             if (-not $issues.ContainsKey($summary)) { $issues[$summary] = [System.Collections.Generic.HashSet[string]]::new() }
             [void]$issues[$summary].Add($name)
         }
@@ -104,39 +104,39 @@ function Get-FleetSummary {
     catch { Write-DashboardLog -Level Warning -Message "Fleet trend failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))" }
     foreach ($row in $script:snapshot.Rows) {
         if (-not $inScope.Contains([string]$row.Name)) { continue }
-        $capacity = Get-RowValue -Row $row -Name 'CapacityBytes'
+        $capacity = Get-FieldValue -Object $row -Name 'CapacityBytes'
         if ($null -eq $capacity -or [double]$capacity -le 0) { continue }
-        $used = [double](Get-RowValue -Row $row -Name 'UsedBytes')
+        $used = [double](Get-FieldValue -Object $row -Name 'UsedBytes')
         $fleet.arrays++
-        if (Get-RowValue -Row $row -Name 'DataStale') { $fleet.stale++ }
+        if (Get-FieldValue -Object $row -Name 'DataStale') { $fleet.stale++ }
         $fleet.capacity += [double]$capacity
         $fleet.used     += $used
-        $fleet.free     += [double](Get-RowValue -Row $row -Name 'FreeBytes')
+        $fleet.free     += [double](Get-FieldValue -Object $row -Name 'FreeBytes')
 
-        $forecast = Get-RowValue -Row $row -Name 'Forecast'
+        $forecast = Get-FieldValue -Object $row -Name 'Forecast'
         if ($null -ne $forecast) {
-            $state = Get-LogField -Entry $forecast -Name 'State'
+            $state = Get-FieldValue -Object $forecast -Name 'State'
             if ($state -in 'growing', 'flat') {
-                $fleet.growthPerDay += [double](Get-LogField -Entry $forecast -Name 'GrowthPerDay')
+                $fleet.growthPerDay += [double](Get-FieldValue -Object $forecast -Name 'GrowthPerDay')
                 $fleet.growthArrays++
             }
-            $toFull = Get-LogField -Entry $forecast -Name 'DaysToFull'
+            $toFull = Get-FieldValue -Object $forecast -Name 'DaysToFull'
             if ($state -eq 'growing' -and $null -ne $toFull -and ($null -eq $fleet.soonest -or [double]$toFull -lt $fleet.soonest.days)) {
                 $fleet.soonest = [ordered]@{ name = [string]$row.Name; days = [double]$toFull }
             }
         }
 
         # Performance only from arrays read this round; last-known numbers would be a stale snapshot of load.
-        $perf = Get-RowValue -Row $row -Name 'Perf'
+        $perf = Get-FieldValue -Object $row -Name 'Perf'
         if ($null -ne $perf -and $row.Status -eq 'Up') {
-            $iops    = [double](Get-LogField -Entry $perf -Name 'Iops')
-            $latency = Get-LogField -Entry $perf -Name 'Latency'
+            $iops    = [double](Get-FieldValue -Object $perf -Name 'Iops')
+            $latency = Get-FieldValue -Object $perf -Name 'Latency'
             $fleet.perfArrays++
-            $fleet.readIops        += [double](Get-LogField -Entry $perf -Name 'ReadIops')
-            $fleet.writeIops       += [double](Get-LogField -Entry $perf -Name 'WriteIops')
-            $fleet.readThroughput  += [double](Get-LogField -Entry $perf -Name 'ReadThroughput')
-            $fleet.writeThroughput += [double](Get-LogField -Entry $perf -Name 'WriteThroughput')
-            $fleet.throughput      += [double](Get-LogField -Entry $perf -Name 'Throughput')
+            $fleet.readIops        += [double](Get-FieldValue -Object $perf -Name 'ReadIops')
+            $fleet.writeIops       += [double](Get-FieldValue -Object $perf -Name 'WriteIops')
+            $fleet.readThroughput  += [double](Get-FieldValue -Object $perf -Name 'ReadThroughput')
+            $fleet.writeThroughput += [double](Get-FieldValue -Object $perf -Name 'WriteThroughput')
+            $fleet.throughput      += [double](Get-FieldValue -Object $perf -Name 'Throughput')
             if ($null -ne $latency) { $fleet.latencyWeighted += [double]$latency * $iops }
             if ($iops -gt 0 -and ($null -eq $fleet.busiest -or $iops -gt $fleet.busiest.iops)) {
                 $fleet.busiest = [ordered]@{ name = [string]$row.Name; iops = $iops }
@@ -145,7 +145,7 @@ function Get-FleetSummary {
             if ($null -ne $latency -and $iops -ge 100 -and ($null -eq $fleet.slowest -or [double]$latency -gt $fleet.slowest.latency)) {
                 $fleet.slowest = [ordered]@{ name = [string]$row.Name; latency = [double]$latency; iops = $iops }
             }
-            $rowThroughput = [double](Get-LogField -Entry $perf -Name 'Throughput')
+            $rowThroughput = [double](Get-FieldValue -Object $perf -Name 'Throughput')
             if ($rowThroughput -gt 0 -and ($null -eq $fleet.fastest -or $rowThroughput -gt $fleet.fastest.throughput)) {
                 $fleet.fastest = [ordered]@{ name = [string]$row.Name; throughput = $rowThroughput }
             }
@@ -158,9 +158,9 @@ function Get-FleetSummary {
             }
         }
 
-        $details = Get-RowValue -Row $row -Name 'Details'
-        $group   = if ($null -ne $details) { Get-LogField -Entry $details -Name 'Group' } else { $null }
-        $saved   = if ($null -ne $group) { Get-LogField -Entry $group -Name 'DataReductionBytes' } else { $null }
+        $details = Get-FieldValue -Object $row -Name 'Details'
+        $group   = if ($null -ne $details) { Get-FieldValue -Object $details -Name 'Group' } else { $null }
+        $saved   = if ($null -ne $group) { Get-FieldValue -Object $group -Name 'DataReductionBytes' } else { $null }
         if ($null -ne $saved -and $used -gt 0) {
             $fleet.reductionUsed  += $used
             $fleet.reductionSaved += [double]$saved

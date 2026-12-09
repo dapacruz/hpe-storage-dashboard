@@ -110,7 +110,7 @@ export let COL = Object.fromEntries(COLUMNS.map(c => [c.key, c]));
 export const ARRAY_CSV = {
   status:   r => [['Status', (STATUS_LABEL[r.Status] || r.Status) + (r.DataStale ? ' (last-known data)' : '')],
                   ['Message', r.Message || ''], ['Active alarms', r.AlarmCount || 0], ['Alarm severity', r.AlarmSeverity || ''],
-                  ['Hardware', r.Hardware ? (r.Hardware.Status === 'crit' ? 'critical' : r.Hardware.Status === 'warn' ? 'warning' : 'ok') : ''],
+                  ['Hardware', r.Hardware ? hwSev(r) : ''],
                   ['Hardware problems', r.Hardware && r.Hardware.Problems ? r.Hardware.Problems.map(p => `${p.Component}: ${p.Text}`).join('; ') : ''],
                   ['Ping avg (ms)', r.PingMs ?? '']],
   name:     r => [['Array', r.Name], ['Console URL', r.ConsoleUrl || '']],

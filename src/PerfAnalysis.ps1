@@ -115,6 +115,20 @@ function Test-Spike {
     }
 }
 
+# How bad a spike is: critical at 5x normal or more, or latency of 10 ms or more; otherwise warning. The page
+# colours the Spikes tile from this (the severity in /api/status spikes) rather than repeating the rule.
+function Get-SpikeSeverity {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string]$Metric,
+        [Parameter(Mandatory)] [double]$Value,
+        [Parameter(Mandatory)] [double]$Normal
+    )
+
+    if (($Normal -gt 0 -and $Value / $Normal -ge 5) -or ($Metric -eq 'latency' -and $Value -ge 10000)) { 'critical' } else { 'warning' }
+}
+
 function Format-PerfValue {
     param([string]$Metric, [double]$Value)
     switch ($Metric) {
@@ -151,7 +165,7 @@ function Update-SpikeState {
                         Normal = $normal.Value; Basis = $normal.Basis; Quiet = 0
                     }
                     $ratio = $v / $normal.Value
-                    $level = if ($ratio -ge 5 -or ($metric -eq 'latency' -and $v -ge 10000)) { 'crit' } else { 'warn' }
+                    $level = ConvertTo-EventLevel -Severity (Get-SpikeSeverity -Metric $metric -Value $v -Normal $normal.Value)
                     $basisText = if ($normal.Basis -eq 'hour') { 'at this hour' } else { 'all-day' }
                     Add-DashboardEvent -Array $name -Kind performance -Level $level -Text (
                         '{0} spike: {1} ({2:N1}x normal, ~{3} {4})' -f $label[$metric], (Format-PerfValue -Metric $metric -Value $v),
@@ -191,9 +205,11 @@ function Update-SpikeState {
 
 function Get-ActiveSpikes {
     foreach ($state in $script:spikeState.Values) {
+        $now = if ($null -ne $state.Value) { $state.Value } else { $state.Peak }
         [ordered]@{
             array  = $state.Array; metric = $state.Metric; since = [long]$state.Since
             value  = $state.Value; peak = $state.Peak; normal = $state.Normal; basis = $state.Basis
+            severity = Get-SpikeSeverity -Metric $state.Metric -Value $now -Normal $state.Normal
         }
     }
 }
