@@ -37,8 +37,10 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     case-insensitive regular expressions; a leading `!` means "not".
   * **Field search**: `field:text` in the search box searches one field, including details that aren't columns,
     e.g. `desc:exchange`, `!compression:on`, `volcoll:gold`, `desc:"two words"`. Field names are the column names
-    (any unambiguous start works); press ↓ in the box for the list. Suggestions offer field names as you type,
-    then the values present. Several terms must all match. Plain text still searches every column (plus a
+    (any unambiguous start works); press ↓ in the box for the list. Number fields compare numbers, with an
+    optional unit: `iops:>10000`, `lat:>2` (ms), `tp:>=1GiB`, `size:>=2TiB` (volume sizes default to GiB, array
+    sizes to TiB), `conns:0`, `snap:0` (no snapshots). Suggestions offer field names as you type, then the values
+    present or a number field's examples. Several terms must all match. Plain text still searches every column (plus a
     volume's description or an array's message). In a volume's details, the search button beside a value finds
     the volumes with the same value.
   * Show, hide and reorder columns with **Columns**; each view keeps its own choice. **Export CSV** saves the rows

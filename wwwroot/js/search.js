@@ -1,8 +1,10 @@
 // Table search. Plain text is one regex matched against every column (and the few details marked free, such as a
 // volume's description), as it always was. A field term searches one field, a column or a detail that isn't a
-// column: desc:exchange, !compression:on (rows that don't match), desc:"two words". Field names are the column
-// keys, their labels without spaces, and a few aliases; any unambiguous start of one works (descr:). Every term
-// must match. A list under the box suggests field names as they're typed, then the values present.
+// column: desc:exchange, !compression:on (rows that don't match), desc:"two words". A number field also takes a
+// comparison of its value, with an optional unit: iops:>10000, lat:>2 (ms), size:>=2TiB, conns:0. Field names are
+// the column keys, their labels without spaces, and a few aliases; any unambiguous start of one works (descr:).
+// Every term must match. A list under the box suggests field names as they're typed, then the values present (or
+// a number field's examples).
 import { $, el, escapeRe } from './format.js';
 import { state } from './state.js';
 import { VIEWS } from './columns.js';
@@ -18,7 +20,7 @@ export function searchFields(view = state.tview) {
   if (!fieldCache.has(view)) {
     const v = VIEWS[view];
     fieldCache.set(view, [...v.columns, ...v.fields].map(f => ({
-      key: f.key, label: f.label, text: f.text, num: !!f.num, free: !!f.free, column: v.columns.includes(f),
+      key: f.key, label: f.label, text: f.text, measure: f.measure, examples: f.examples || [], free: !!f.free, column: v.columns.includes(f),
       names: [...new Set([f.key.toLowerCase(), ...(f.aliases || []), slug(f.label)])]
     })));
   }
@@ -70,6 +72,52 @@ function tokenize(text) {
 }
 
 const FIELD_TERM = /^(!?)([a-z][a-z0-9_]*):(.*)$/is;
+
+// ----- Number comparisons -----
+// A number field's value: a comparison (> >= < <=), or a number alone (equal, to the decimals typed: size:2TiB
+// finds 2.00 TiB), with an optional unit. Without a unit the number is in the field's unit: GiB for a volume's
+// sizes, TiB for an array's, MiB/s for throughput, ms for latency. Binary units throughout (1 KiB = 1024 bytes);
+// KB, MB, GB and TB are read as their binary twins, as the arrays' own UI does.
+const KIB = 1024;
+const byteUnits = Object.fromEntries([['b'], ['k', 'kb', 'kib'], ['m', 'mb', 'mib'], ['g', 'gb', 'gib'], ['t', 'tb', 'tib'], ['p', 'pb', 'pib']]
+  .flatMap((names, power) => names.map(n => [n, KIB ** power])));
+const UNITS = {
+  bytes: byteUnits,
+  rate: byteUnits,                                  // per second: MiB/s, MB/s and MBps are all MiB
+  time: { us: 1, µs: 1, ms: 1000, s: 1e6 },         // latency is kept in microseconds
+  count: { '': 1, k: 1000 },
+  percent: { '': 1, '%': 1 }
+};
+const UNIT_HELP = {
+  bytes: u => `in ${u} unless a unit is given (MiB, GiB, TiB)`,
+  rate: () => 'in MiB/s unless a unit is given (KiB, MiB, GiB)',
+  time: () => 'in ms unless a unit is given (us, ms, s)',
+  count: () => 'k for thousands',
+  percent: () => 'in %'
+};
+const COMPARE = /^(>=|<=|>|<|=)?\s*(\d+(?:\.\d+)?|\.\d+)\s*([a-zµ%]*)(?:\/s|ps)?$/i;
+
+// A value typed for a number field: { test } when it's a comparison, { error } when it is one but its unit isn't
+// known, null when it isn't one at all (then it's matched as text, e.g. freepct:critical).
+export function numberTerm(value, field) {
+  const m = field.measure, x = COMPARE.exec(value.trim());
+  if (!m || !x) return null;
+  const [, op = '=', num, unitText] = x;
+  const unit = unitText.toLowerCase();
+  let get = m.get, factor;
+  if (!unit && m.count) { get = m.count; factor = 1; }   // Snapshots: a number alone counts them
+  else {
+    factor = unit ? UNITS[m.kind][unit] : (m.unit ? UNITS[m.kind][m.unit.toLowerCase()] : 1);
+    if (factor == null) return { error: `${field.names[0]}: "${unitText}" isn't a unit here; ${field.label} is ${UNIT_HELP[m.kind](m.unit)}` };
+  }
+  const target = Number(num) * factor;
+  const decimals = (num.split('.')[1] || '').length, scale = 10 ** decimals;
+  const compare = {
+    '>': v => v > target, '>=': v => v >= target, '<': v => v < target, '<=': v => v <= target,
+    '=': v => Math.round(v / factor * scale) === Math.round(Number(num) * scale)
+  }[op];
+  return { test: r => { const v = get(r); return v != null && Number.isFinite(Number(v)) && compare(Number(v)); } };
+}
 const unquote = s => s.startsWith('"') ? s.slice(1, s.endsWith('"') && s.length > 1 ? -1 : undefined) : s;
 
 // The search as typed: { text, free, terms, error }, or null when there's nothing to filter by. Text without any
@@ -87,7 +135,11 @@ export function parseSearch(text, view = state.tview) {
     const r = resolveField(m[2], fields);
     if (!r.field) { errors.push(r.error); free.push(t.raw); continue; }
     fieldTerms++;
-    const f = compileFilter(unquote(m[3]));
+    const value = unquote(m[3]);
+    const n = numberTerm(value, r.field);
+    if (n?.test) { terms.push({ field: r.field, test: n.test, negate: !!m[1], start: t.start, end: t.end }); continue; }
+    if (n?.error) errors.push(n.error);
+    const f = compileFilter(value);
     if (!f) continue;                               // "desc:" while typing: no filter yet
     if (m[1]) f.negate = !f.negate;
     if (f.error) errors.push(`${r.field.names[0]}: invalid regex, matching literally: ${f.error}`);
@@ -101,7 +153,7 @@ export function parseSearch(text, view = state.tview) {
 
 export function searchPasses(q, r) {
   if (q.free && !passes(q.free, searchFields().filter(f => f.column || f.free).flatMap(f => f.text(r)))) return false;
-  return q.terms.every(t => passes(t.filter, t.field.text(r)));
+  return q.terms.every(t => t.test ? t.test(r) !== t.negate : passes(t.filter, t.field.text(r)));
 }
 
 // ----- The search box -----
@@ -114,6 +166,7 @@ const describeFields = () => {
   return 'Plain text: a case-insensitive regex across all columns' + (freeExtra.length ? ` and the ${freeExtra.join(', ')}` : '') + '.\n' +
     'field:text searches one field, e.g. ' + (state.tview === 'volumes' ? 'desc:exchange' : 'version:6.1') +
     '; quote text with spaces; several terms must all match.\n' +
+    'Number fields compare: ' + (state.tview === 'volumes' ? 'iops:>10000, lat:>2 (ms), size:>=2TiB, conns:0' : 'iops:>10000, lat:>2 (ms), free:<50 (TiB)') + '.\n' +
     'Prefix with ! to exclude: !text, !field:text.\n' +
     `Columns: ${cols.join(', ')}.\n` + (more.length ? `Details: ${more.join(', ')}.\n` : '') + 'Press ↓ for the field list.';
 };
@@ -194,7 +247,17 @@ function suggestionsFor(box) {
   if (m) {
     const r = resolveField(m[2]);
     if (!r.field) return { note: r.error };
-    if (r.field.num) return { note: `${r.field.label}: matched against the text shown, e.g. ${r.field.names[0]}:TiB` };
+    const meas = r.field.measure;
+    if (meas) {
+      // A number field: how to compare it, a problem with what's typed so far, and its examples.
+      const problem = numberTerm(unquote(m[3]), r.field)?.error;
+      const how = meas.count ? 'a number alone counts snapshots; with a unit (GiB, TiB) it compares snapshot usage'
+                             : UNIT_HELP[meas.kind](meas.unit);
+      return {
+        note: problem || `Compare with > >= < <= or a number alone; ${how}. Text works too.`,
+        list: r.field.examples.map(([term, what]) => ({ label: term, hint: what, apply: () => replaceToken(box, tok, m[1] + term + ' ') }))
+      };
+    }
     const typed = unquote(m[3]).replace(/^!/, '').toLowerCase();
     const list = distinctValues(r.field).filter(x => x.value.toLowerCase().includes(typed)).slice(0, 10);
     return {

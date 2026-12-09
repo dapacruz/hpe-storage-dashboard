@@ -5,13 +5,15 @@ import { visibleRows } from './filters.js';
 import { render } from './main.js';
 
 // One entry per column, in the default order; a new column needs an entry here and its cell in table.js.
+// measure (number columns): the value a number search compares (iops:>10000; see search.js), its kind and the
+// unit a number without one is in; count, for Snapshots, is what a number without a unit compares instead.
+// examples: field searches and what they find, offered in the search suggestions.
 // sort: value to order by. text: what a regex filter on that column is tested against (what you see, plus
 // the status/severity words so "critical" or "unreach" work on Status and Free %). csv: the CSV export's
 // [header, value] pairs for it (see exportCsv).
 export const ARRAY_COLUMNS = [
   { key: 'status',   label: 'Status',
-    sort: r => SEV_RANK[rowSev(r)] * 1000 + (r.FreePercent ?? 999),
-    text: r => [STATUS_LABEL[r.Status] || r.Status, r.Status, r.Severity, r.DataStale ? 'stale' : '',
+    sort: r => SEV_RANK[rowSev(r)] * 1000 + (r.FreePercent ?? 999), text: r => [STATUS_LABEL[r.Status] || r.Status, r.Status, r.Severity, r.DataStale ? 'stale' : '',
                 r.AlarmCount ? `alarm ${r.AlarmSeverity}` : '', hwSev(r) !== 'ok' ? `hardware ${hwSev(r)}` : ''],
     csv: r => [['Status', (STATUS_LABEL[r.Status] || r.Status) + (r.DataStale ? ' (last-known data)' : '')],
                ['Message', r.Message || ''], ['Active alarms', r.AlarmCount || 0], ['Alarm severity', r.AlarmSeverity || ''],
@@ -26,26 +28,43 @@ export const ARRAY_COLUMNS = [
     csv: r => [['Group', r.GroupName || '']] },
   { key: 'version',  label: 'Version',  sort: r => versionKey(r.Version),         text: r => [r.Version || '—'],
     csv: r => [['Version', r.Version || '']] },
-  { key: 'capacity', label: 'Capacity', num: true, sort: r => r.CapacityBytes ?? -1, text: r => [tib(r.CapacityBytes)],
+  { key: 'capacity', label: 'Capacity', num: true,
+    measure: { kind: 'bytes', unit: 'TiB', get: r => r.CapacityBytes }, examples: [['capacity:>=500', '500 TiB or more']],
+    sort: r => r.CapacityBytes ?? -1, text: r => [tib(r.CapacityBytes)],
     csv: r => [['Capacity (TiB)', r.CapacityBytes != null ? (r.CapacityBytes / TIB).toFixed(2) : '']] },
-  { key: 'used',     label: 'Used',     num: true, sort: r => r.UsedBytes ?? -1,     text: r => [tib(r.UsedBytes), trendInfo(r)?.text],
+  { key: 'used',     label: 'Used',     num: true,
+    measure: { kind: 'bytes', unit: 'TiB', get: r => r.UsedBytes }, examples: [['used:>200', 'over 200 TiB used']],
+    sort: r => r.UsedBytes ?? -1, text: r => [tib(r.UsedBytes), trendInfo(r)?.text],
     csv: r => [['Used (TiB)', r.UsedBytes != null ? (r.UsedBytes / TIB).toFixed(2) : ''],
                ['Used change', trendInfo(r)?.text || '']] },
-  { key: 'free',     label: 'Free',     num: true, sort: r => r.FreeBytes ?? -1,     text: r => [tib(r.FreeBytes)],
+  { key: 'free',     label: 'Free',     num: true,
+    measure: { kind: 'bytes', unit: 'TiB', get: r => r.FreeBytes }, examples: [['free:<50', 'under 50 TiB free']],
+    sort: r => r.FreeBytes ?? -1, text: r => [tib(r.FreeBytes)],
     csv: r => [['Free (TiB)', r.FreeBytes != null ? (r.FreeBytes / TIB).toFixed(2) : '']] },
-  { key: 'freePct',  label: 'Free %',   num: true, sort: r => r.FreePercent ?? 999,  text: r => [pctText(r), r.Severity, forecastInfo(r)?.text],
+  { key: 'freePct',  label: 'Free %',   num: true,
+    measure: { kind: 'percent', get: r => r.FreePercent }, examples: [['freepct:<20', 'under 20% free'], ['freepct:critical', 'at the critical level']],
+    sort: r => r.FreePercent ?? 999, text: r => [pctText(r), r.Severity, forecastInfo(r)?.text],
     csv: r => [['Free %', r.FreePercent ?? ''], ['Capacity level', r.Severity && r.Status !== 'Checking' && r.FreePercent != null ? r.Severity : ''],
                ['Forecast', forecastInfo(r)?.text || '']] },
-  { key: 'vols',     label: 'Volumes',  num: true, sort: r => volCountOf(r)?.count ?? -1,
-    text: r => { const c = volCountOf(r); return c ? [String(c.count), c.offline ? `${c.offline} offline` : ''] : ['—']; },
+  { key: 'vols',     label: 'Volumes',  num: true,
+    measure: { kind: 'count', get: r => volCountOf(r)?.count }, examples: [['vols:>100', 'over 100 volumes'], ['vols:offline', 'with offline volumes']],
+    sort: r => volCountOf(r)?.count ?? -1, text: r => { const c = volCountOf(r); return c ? [String(c.count), c.offline ? `${c.offline} offline` : ''] : ['—']; },
     csv: r => [['Volumes', volCountOf(r)?.count ?? ''], ['Volumes offline', volCountOf(r)?.offline ?? '']] },
-  { key: 'iops',     label: 'IOPS',     num: true, sort: r => sparkOf(r)?.iopsNow ?? -1, text: r => [sparkOf(r)?.iopsNow != null ? iopsText(sparkOf(r).iopsNow) : '—'],
+  { key: 'iops',     label: 'IOPS',     num: true,
+    measure: { kind: 'count', get: r => sparkOf(r)?.iopsNow }, examples: [['iops:>10000', 'over 10,000 IOPS'], ['iops:<100', 'under 100 IOPS']],
+    sort: r => sparkOf(r)?.iopsNow ?? -1, text: r => [sparkOf(r)?.iopsNow != null ? iopsText(sparkOf(r).iopsNow) : '—'],
     csv: r => [['IOPS', sparkOf(r)?.iopsNow != null ? Math.round(sparkOf(r).iopsNow) : '']] },
-  { key: 'tp',       label: 'Throughput', num: true, sort: r => sparkOf(r)?.tpNow ?? -1,  text: r => [sparkOf(r)?.tpNow != null ? rate(sparkOf(r).tpNow) : '—'],
+  { key: 'tp',       label: 'Throughput', num: true,
+    measure: { kind: 'rate', unit: 'MiB', get: r => sparkOf(r)?.tpNow }, examples: [['tp:>500', 'over 500 MiB/s'], ['tp:>=1GiB', '1 GiB/s or more']],
+    sort: r => sparkOf(r)?.tpNow ?? -1, text: r => [sparkOf(r)?.tpNow != null ? rate(sparkOf(r).tpNow) : '—'],
     csv: r => [['Throughput (MiB/s)', sparkOf(r)?.tpNow != null ? (sparkOf(r).tpNow / 1048576).toFixed(1) : '']] },
-  { key: 'lat',      label: 'Latency',  num: true, sort: r => sparkOf(r)?.latNow ?? -1,  text: r => [sparkOf(r)?.latNow != null ? latText(sparkOf(r).latNow) : '—'],
+  { key: 'lat',      label: 'Latency',  num: true,
+    measure: { kind: 'time', unit: 'ms', get: r => sparkOf(r)?.latNow }, examples: [['lat:>2', 'over 2 ms'], ['lat:<500us', 'under 0.5 ms']],
+    sort: r => sparkOf(r)?.latNow ?? -1, text: r => [sparkOf(r)?.latNow != null ? latText(sparkOf(r).latNow) : '—'],
     csv: r => [['Latency (ms)', sparkOf(r)?.latNow != null ? (sparkOf(r).latNow / 1000).toFixed(2) : '']] },
-  { key: 'qd',       label: 'Queue depth', num: true, sort: r => sparkOf(r)?.qdNow ?? -1, text: r => [qdText(sparkOf(r)?.qdNow)],
+  { key: 'qd',       label: 'Queue depth', num: true,
+    measure: { kind: 'count', get: r => sparkOf(r)?.qdNow }, examples: [['qd:>=1', '1 or more outstanding I/Os']],
+    sort: r => sparkOf(r)?.qdNow ?? -1, text: r => [qdText(sparkOf(r)?.qdNow)],
     csv: r => [['Queue depth', sparkOf(r)?.qdNow != null ? sparkOf(r).qdNow.toFixed(2) : '']] }
 ];
 
@@ -93,27 +112,45 @@ export const VOL_COLUMNS = [
   { key: 'partner', label: 'Replication partner', sort: v => (v.ReplicationPartner || '').toLowerCase(),
     text: v => [v.ReplicationPartner || '—', volReplication(v)],
     csv: v => [['Replication partner', v.ReplicationPartner || ''], ['Replication', volReplication(v)]] },
-  { key: 'size',   label: 'Size',   num: true, sort: v => v.SizeBytes ?? -1, text: v => [sizeOrDash(v.SizeBytes)],
+  { key: 'size',   label: 'Size',   num: true,
+    measure: { kind: 'bytes', unit: 'GiB', get: v => v.SizeBytes }, examples: [['size:>=2TiB', '2 TiB or more'], ['size:<100', 'under 100 GiB']],
+    sort: v => v.SizeBytes ?? -1, text: v => [sizeOrDash(v.SizeBytes)],
     csv: v => [['Size (GiB)', GIBN(v.SizeBytes)]] },
-  { key: 'used',   label: 'Used',   num: true, sort: v => volUsed(v) ?? -1, text: v => [sizeOrDash(volUsed(v)), volUsedPct(v)],
+  { key: 'used',   label: 'Used',   num: true,
+    measure: { kind: 'bytes', unit: 'GiB', get: v => volUsed(v) }, examples: [['used:>1TiB', 'over 1 TiB used']],
+    sort: v => volUsed(v) ?? -1, text: v => [sizeOrDash(volUsed(v)), volUsedPct(v)],
     csv: v => [['Used (GiB)', GIBN(volUsed(v))], ['Total usage with snapshots (GiB)', GIBN(v.UsedBytes)]] },
-  { key: 'free',   label: 'Free',   num: true, sort: v => volFree(v) ?? -1, text: v => [sizeOrDash(volFree(v))],
+  { key: 'free',   label: 'Free',   num: true,
+    measure: { kind: 'bytes', unit: 'GiB', get: v => volFree(v) }, examples: [['free:<10', 'under 10 GiB free']],
+    sort: v => volFree(v) ?? -1, text: v => [sizeOrDash(volFree(v))],
     csv: v => [['Free (GiB)', GIBN(volFree(v))]] },
-  { key: 'freePct', label: 'Free %', num: true, sort: v => volFreePct(v) ?? 999,
-    text: v => [volFreePct(v) != null ? volFreePct(v).toFixed(1) + '%' : '—', volFreeSev(v)],
+  { key: 'freePct', label: 'Free %', num: true,
+    measure: { kind: 'percent', get: v => volFreePct(v) }, examples: [['freepct:<20', 'under 20% free'], ['freepct:critical', 'at the critical level']],
+    sort: v => volFreePct(v) ?? 999, text: v => [volFreePct(v) != null ? volFreePct(v).toFixed(1) + '%' : '—', volFreeSev(v)],
     csv: v => [['Free %', volFreePct(v) != null ? volFreePct(v).toFixed(1) : '']] },
-  { key: 'snap',   label: 'Snapshots', num: true, sort: v => v.SnapBytes ?? -1,
-    text: v => [sizeOrDash(v.SnapBytes), v.Snaps != null ? `${v.Snaps} snapshots` : ''],
+  { key: 'snap',   label: 'Snapshots', num: true,
+    measure: { kind: 'bytes', unit: 'GiB', get: v => v.SnapBytes, count: v => v.Snaps }, examples: [['snap:0', 'no snapshots'], ['snap:>100GiB', 'over 100 GiB of snapshots']],
+    sort: v => v.SnapBytes ?? -1, text: v => [sizeOrDash(v.SnapBytes), v.Snaps != null ? `${v.Snaps} snapshots` : ''],
     csv: v => [['Snapshot usage (GiB)', GIBN(v.SnapBytes)], ['Snapshots', v.Snaps ?? '']] },
-  { key: 'conns',  label: 'Connections', num: true, sort: v => v.Connections ?? -1, text: v => [v.Connections ?? '—'],
+  { key: 'conns',  label: 'Connections', num: true,
+    measure: { kind: 'count', get: v => v.Connections }, examples: [['conns:0', 'no connections'], ['conns:>10', 'over 10 connections']],
+    sort: v => v.Connections ?? -1, text: v => [v.Connections ?? '—'],
     csv: v => [['Connections', v.Connections ?? '']] },
-  { key: 'iops',   label: 'IOPS',     num: true, sort: v => v.spark.iopsNow ?? -1, text: v => [v.spark.iopsNow != null ? iopsText(v.spark.iopsNow) : '—'],
+  { key: 'iops',   label: 'IOPS',     num: true,
+    measure: { kind: 'count', get: v => v.spark.iopsNow }, examples: [['iops:>10000', 'over 10,000 IOPS'], ['iops:0', 'no I/O']],
+    sort: v => v.spark.iopsNow ?? -1, text: v => [v.spark.iopsNow != null ? iopsText(v.spark.iopsNow) : '—'],
     csv: v => [['IOPS', v.spark.iopsNow != null ? Math.round(v.spark.iopsNow) : '']] },
-  { key: 'tp',     label: 'Throughput', num: true, sort: v => v.spark.tpNow ?? -1, text: v => [v.spark.tpNow != null ? rate(v.spark.tpNow) : '—'],
+  { key: 'tp',     label: 'Throughput', num: true,
+    measure: { kind: 'rate', unit: 'MiB', get: v => v.spark.tpNow }, examples: [['tp:>500', 'over 500 MiB/s'], ['tp:>=1GiB', '1 GiB/s or more']],
+    sort: v => v.spark.tpNow ?? -1, text: v => [v.spark.tpNow != null ? rate(v.spark.tpNow) : '—'],
     csv: v => [['Throughput (MiB/s)', v.spark.tpNow != null ? (v.spark.tpNow / 1048576).toFixed(1) : '']] },
-  { key: 'lat',    label: 'Latency',  num: true, sort: v => v.spark.latNow ?? -1,  text: v => [v.spark.latNow != null ? latText(v.spark.latNow) : '—'],
+  { key: 'lat',    label: 'Latency',  num: true,
+    measure: { kind: 'time', unit: 'ms', get: v => v.spark.latNow }, examples: [['lat:>2', 'over 2 ms'], ['lat:<500us', 'under 0.5 ms']],
+    sort: v => v.spark.latNow ?? -1, text: v => [v.spark.latNow != null ? latText(v.spark.latNow) : '—'],
     csv: v => [['Latency (ms)', v.spark.latNow != null ? (v.spark.latNow / 1000).toFixed(2) : '']] },
-  { key: 'qd',     label: 'Queue depth', num: true, sort: v => v.spark.qdNow ?? -1, text: v => [qdText(v.spark.qdNow)],
+  { key: 'qd',     label: 'Queue depth', num: true,
+    measure: { kind: 'count', get: v => v.spark.qdNow }, examples: [['qd:>=1', '1 or more outstanding I/Os']],
+    sort: v => v.spark.qdNow ?? -1, text: v => [qdText(v.spark.qdNow)],
     csv: v => [['Queue depth', v.spark.qdNow != null ? v.spark.qdNow.toFixed(2) : '']] }
 ];
 
@@ -136,6 +173,7 @@ const VOL_FIELDS = [
   { key: 'dedupe',      label: 'Deduplication', aliases: ['dedup'], text: v => [onOff(v.Dedupe)],
     csv: v => [['Deduplication', onOff(v.Dedupe) || '']] },
   { key: 'limit',       label: 'Volume limit', text: v => [v.LimitPercent != null ? v.LimitPercent + '%' : null],
+    measure: { kind: 'percent', get: v => v.LimitPercent }, examples: [['limit:<100', 'limited below the full size']],
     csv: v => [['Volume limit (% of size)', v.LimitPercent ?? '']] }
 ];
 
@@ -229,7 +267,8 @@ export function exportCsv(all = false) {
   const rows = visibleRows();
   const checked = r => r.isVolume ? (r.At ? new Date(r.At).toLocaleString() : '') : (r.CheckedAt ? new Date(r.CheckedAt).toLocaleString() : '');
   const fieldsOf = r => cols.flatMap(c => c.csv(r)).concat(extra.flatMap(f => f(r)), [['Checked at', checked(r)]]);
-  const sample = rows[0] || { Name: '' };
+  // The header comes from the first row's fields; with no rows, from an empty row of the view.
+  const sample = rows[0] || (state.tview === 'volumes' ? { isVolume: true, Name: '', Array: '', spark: {} } : { Name: '' });
   const header = fieldsOf(sample).map(([h]) => h);
   const lines = [header.map(csvCell).join(',')];
   for (const r of rows) lines.push(fieldsOf(r).map(([, v]) => csvCell(v)).join(','));
