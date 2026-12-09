@@ -1,9 +1,10 @@
-// A volume's expanded details in the Volumes view: performance history (the same stacked charts as an array's:
-// IOPS, throughput, latency and queue depth, read and write, 24 hours or 7 days, from /api/volumeseries),
-// capacity, and where it lives.
-import { el, onOff, size, stamp } from './format.js';
+// A volume's expanded details in the Volumes view: everything the columns show (so a hidden column's value is
+// still here) and more: where it lives and its settings, capacity, the last 5 minutes' performance and its
+// history (the same stacked charts as an array's: IOPS, throughput, latency and queue depth, read and write,
+// 24 hours or 7 days, from /api/volumeseries).
+import { el, iopsText, latText, onOff, qdOf, qdText, rate, size, stamp } from './format.js';
 import { state } from './state.js';
-import { COLUMNS, volFree, volFreePct, volFreeSev, volUsed } from './columns.js';
+import { COLUMNS, volEncryption, volFree, volFreePct, volFreeSev, volReplication, volStale, volUsed } from './columns.js';
 import { closeDetails, renderRows, rowAnim, showArray, untilLoaded } from './table.js';
 import { dcard, kv, perfSeriesCard } from './detail.js';
 
@@ -104,6 +105,17 @@ export function volumeDetailRow(v) {
     cached: withLatest(seriesCache.get(seriesKey(v, state.vdetailHours)), v),
     empty: 'Collecting: the volume\'s history fills in as rounds run (15-minute points for 24 hours, 30-minute for 7 days).'
   });
+  // The latest reading, as in the table's IOPS, Throughput, Latency and Queue depth columns, read and write apart.
+  const rw = (fmt, all, r, w) => all == null ? null : `${fmt(all)} · R ${fmt(r)} · W ${fmt(w)}`;
+  const num = fmt => n => n == null ? '—' : fmt(n);
+  const s = v.spark;
+  const now = kv([
+    ['IOPS', rw(num(iopsText), s.iopsNow, v.ReadIops, v.WriteIops)],
+    ['Throughput', rw(num(rate), s.tpNow, v.ReadThroughput, v.WriteThroughput)],
+    ['Latency', rw(latText, s.latNow, v.ReadLatency, v.WriteLatency)],
+    ['Queue depth', rw(qdText, s.qdNow, qdOf(v.ReadIops, v.ReadLatency), qdOf(v.WriteIops, v.WriteLatency))]
+  ]);
+  perf.querySelector('.phist-head').after(el('div', 'sub', 'Last 5 minutes'), now);
 
   // Capacity
   const cap = dcard('Capacity', 'cap-' + (volFreeSev(v) || 'ok'));
@@ -140,10 +152,16 @@ export function volumeDetailRow(v) {
   arrayLink.title = `Show ${v.Array} in the Arrays view`;
   arrayLink.addEventListener('click', () => showArray(v.Array));
   const dl = kv([
-    ['State', v.Online === false ? 'Offline' : v.Online === true ? 'Online' : 'Unknown'],
+    ['State', (v.Online === false ? 'Offline' : v.Online === true ? 'Online' : 'Unknown') +
+      (volStale(v) ? ' (last known: the array wasn\'t read this round)' : '')],
     ['Description', v.Description, ['description', v.Description]],
     ['Pool', v.Pool, ['pool', v.Pool]], ['Folder', v.Folder, ['folder', v.Folder]],
     ['Performance policy', v.Policy, ['policy', v.Policy]],
+    ['Encryption', volEncryption(v), ['enc', volEncryption(v)]],
+    ['Serial number', v.Serial, ['serial', v.Serial]],
+    ['Volume collection', v.Collection, ['volcoll', v.Collection]],
+    ['Replication', v.ReplicationRole === 'no_replication' ? 'None' : volReplication(v)],
+    ['Replication partner', v.ReplicationPartner, ['partner', v.ReplicationPartner]],
     ['Connections', v.Connections ?? null],
     [v.Target?.startsWith('iqn.') ? 'Target IQN' : 'Target', v.Target, ['target', v.Target]],
     ['Read', at ? stamp(at) : null]
