@@ -152,6 +152,9 @@ hour over the last 7 days.
 | `tools\Export-HPEStorageFixture.ps1` | Captures scrubbed sample responses from live arrays into `tests\fixtures`. |
 | `shared\` | A copy of `Connect-HPEGroup.ps1` and `HPEArrayMap.psd1`, for setting up another workstation. |
 | `tests\fixtures\` | Scrubbed sample array responses for testing without an array. |
+| `tests\Test-HPEStorageDashboardFixtures.ps1` | Starts the dashboard against the fixtures and checks what it serves. |
+| `tests\Connect-FixtureGroup.ps1` | Stands in for `Connect-HPEGroup.ps1` in that test: answers from a fixture folder. |
+| `tests\stubs\` | An empty `HPEStorage` module, so the test also runs where the toolkit isn't installed. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
 | `jsconfig.json`, `types\` | Turns on VS Code's JavaScript checking for `wwwroot\js`. |
 | `.vscode\` | Workspace settings: analyzer, formatting, line endings. |
@@ -211,6 +214,12 @@ set up state at load time (reading a history file, say) must load before anythin
 
 Run `.\tools\Test-HPEStorageDashboard.ps1` before restarting the task. It parses every PowerShell file, checks
 the dot-source list and that no function is defined twice, and checks the web page's file references.
+
+Run `.\tests\Test-HPEStorageDashboardFixtures.ps1` after changing anything in `src`. It starts the dashboard on a
+free port against the recorded arrays in `tests\fixtures` (no real array is contacted), waits for a collection,
+and checks every array's row against its fixture, every route, and what happens when things go wrong: a failed
+disk, a power supply fault, an open critical alarm, REST pages failing (and the fallbacks), and a rejected
+login. It takes a few seconds.
 
 ## Deploying from a zip
 

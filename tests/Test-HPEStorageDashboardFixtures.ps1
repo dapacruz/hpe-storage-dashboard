@@ -1,0 +1,322 @@
+#Requires -Version 7.1
+
+<#
+.SYNOPSIS
+Starts the dashboard against the recorded arrays in tests\fixtures and checks what it serves.
+
+.DESCRIPTION
+Runs Start-HPEStorageDashboard.ps1 in a second PowerShell process on a free port, with
+tests\Connect-FixtureGroup.ps1 in place of Connect-HPEGroup.ps1, so every array is a folder of recorded
+responses and nothing real is contacted. It waits for the first collection, then checks each array's row
+against its fixture, the fault scenarios (failed disk, power supply fault, open critical alarm, REST failures
+and their fallbacks, a rejected login), and every route. One line per problem; exits with 1 if it found any.
+
+The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
+machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
+at the end of the list are skipped and named in the output.
+
+Runtime files (cache, history, logs) go to a temporary folder, removed afterwards unless -Keep is given.
+
+.PARAMETER FixturePath
+The fixtures folder. Defaults to the fixtures folder next to this script.
+
+.PARAMETER TimeoutSeconds
+How long to wait for the server to start, and again for the collections to finish.
+
+.PARAMETER Keep
+Keeps the temporary folder (the server's output is in server.log) and prints its path.
+
+.EXAMPLE
+.\tests\Test-HPEStorageDashboardFixtures.ps1
+#>
+
+[CmdletBinding()]
+param(
+    [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
+    [string]$FixturePath = (Join-Path -Path $PSScriptRoot -ChildPath 'fixtures'),
+
+    [ValidateRange(10, 600)]
+    [int]$TimeoutSeconds = 90,
+
+    [switch]$Keep
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$appRoot  = Split-Path -Path $PSScriptRoot -Parent
+$problems = [System.Collections.Generic.List[string]]::new()
+$checks   = 0
+$timeout  = $TimeoutSeconds
+
+function Assert-That {
+    param([bool]$Condition, [string]$Message)
+    $script:checks++
+    if (-not $Condition) { $script:problems.Add($Message) }
+}
+
+function Read-Json {
+    param([string]$Path)
+    Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+}
+
+# ----- Scenarios -------------------------------------------------------------------------------------------
+# Most valuable first: with fewer pingable names, the ones at the end are dropped.
+
+$scenarios = @(
+    @{ Fixture = 'array3'; Faults = @(); Expect = 'healthy' }
+    @{ Fixture = 'array3'; Faults = @('disk', 'psu', 'alarm'); Expect = 'hardware' }
+    @{ Fixture = 'array2'; Faults = @('fields', 'sort'); Expect = 'healthy' }
+    @{ Fixture = 'array4'; Faults = @('rest'); Expect = 'restDown' }
+    @{ Fixture = 'array1'; Faults = @('login'); Expect = 'loginFailed' }
+    @{ Fixture = 'array1'; Faults = @(); Expect = 'healthy' }
+    @{ Fixture = 'array2'; Faults = @(); Expect = 'healthy' }
+    @{ Fixture = 'array4'; Faults = @(); Expect = 'healthy' }
+) | Where-Object -FilterScript { Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $_.Fixture) -PathType Container }
+$scenarios = @($scenarios)
+if ($scenarios.Count -eq 0) { throw "No fixture folders in $FixturePath." }
+
+$pinger  = [System.Net.NetworkInformation.Ping]::new()
+$targets = foreach ($candidate in @(1..12 | ForEach-Object -Process { "127.0.0.$_" }) + 'localhost', '::1') {
+    try {
+        if ($pinger.Send($candidate, 500).Status -eq [System.Net.NetworkInformation.IPStatus]::Success) { $candidate }
+    }
+    catch { Write-Verbose "$candidate does not answer a ping: $($_.Exception.Message)" }
+}
+$pinger.Dispose()
+$targets = @($targets | Select-Object -First $scenarios.Count)
+if ($targets.Count -eq 0) { throw 'Nothing on this machine answers a ping (not even 127.0.0.1), so the dashboard would report every array as down.' }
+if ($targets.Count -lt $scenarios.Count) {
+    $skipped = $scenarios | Select-Object -Skip $targets.Count | ForEach-Object -Process { '{0} [{1}]' -f $_.Fixture, ($_.Faults -join ',') }
+    Write-Warning "Only $($targets.Count) names answer a ping here; skipping: $($skipped -join '; ')"
+    $scenarios = @($scenarios | Select-Object -First $targets.Count)
+}
+for ($i = 0; $i -lt $scenarios.Count; $i++) { $scenarios[$i].Target = $targets[$i] }
+
+# ----- Start the server ------------------------------------------------------------------------------------
+
+$work = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('hpedash-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$null = New-Item -Path $work -ItemType Directory
+
+$plan = [ordered]@{}
+$map  = [System.Text.StringBuilder]::new("@{`n")
+foreach ($scenario in $scenarios) {
+    $plan[$scenario.Target] = @{ fixture = (Join-Path -Path $FixturePath -ChildPath $scenario.Fixture); faults = @($scenario.Faults) }
+    $null = $map.AppendLine("    '$($scenario.Target)' = 'Nimble'")
+}
+$null = $map.AppendLine('}')
+$planFile = Join-Path -Path $work -ChildPath 'plan.json'
+$mapFile  = Join-Path -Path $work -ChildPath 'map.psd1'
+Set-Content -LiteralPath $planFile -Value (ConvertTo-Json -InputObject $plan -Depth 5)
+Set-Content -LiteralPath $mapFile -Value $map.ToString()
+
+# The dashboard requires the HPEStorage module. Where the toolkit isn't installed, an empty stand-in satisfies
+# that; the commands themselves come from the fixture connect script either way.
+if (-not (Get-Module -Name HPEStorage -ListAvailable)) {
+    $env:PSModulePath = (Join-Path -Path $PSScriptRoot -ChildPath 'stubs') + [System.IO.Path]::PathSeparator + $env:PSModulePath
+}
+$env:HPEDASH_FIXTURE_PLAN = $planFile
+
+$probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$probe.Start()
+$port = $probe.LocalEndpoint.Port
+$probe.Stop()
+$base = "http://localhost:$port"
+
+$quote  = { param([string]$Text) "'" + $Text.Replace("'", "''") + "'" }
+$data   = { param([string]$Name) & $quote (Join-Path -Path $work -ChildPath $Name) }
+$runner = Join-Path -Path $work -ChildPath 'run.ps1'
+Set-Content -LiteralPath $runner -Value @"
+`$credential = [pscredential]::new('fixture', (ConvertTo-SecureString -String 'fixture' -AsPlainText -Force))
+& $(& $quote (Join-Path -Path $appRoot -ChildPath 'Start-HPEStorageDashboard.ps1')) -Credential `$credential -Port $port ``
+    -MappingFile $(& $quote $mapFile) -ConnectScript $(& $quote (Join-Path -Path $PSScriptRoot -ChildPath 'Connect-FixtureGroup.ps1')) ``
+    -PingCount 1 -PingTimeoutMilliseconds 500 -ConnectAttempts 1 -LogTimeoutSeconds 60 ``
+    -CacheFile $(& $data 'cache.json') -HistoryFile $(& $data 'history.json') -LogCacheFile $(& $data 'logs.json') ``
+    -PerfHistoryFile $(& $data 'perf.json') -VolumePerfFile $(& $data 'volperf.json') -VolumeHistoryFile $(& $data 'volhist.bin') ``
+    -EventFile $(& $data 'events.json') -LogPath $(& $data 'log')
+"@
+
+$serverLog = Join-Path -Path $work -ChildPath 'server.log'
+$server = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-File', $runner `
+    -RedirectStandardOutput $serverLog -RedirectStandardError (Join-Path -Path $work -ChildPath 'server.err') -PassThru
+
+function Get-Page {
+    param([string]$Path, [string]$Method = 'GET')
+    Invoke-WebRequest -Uri ($script:base + $Path) -Method $Method -SkipHttpErrorCheck -TimeoutSec 30
+}
+
+function Get-Api {
+    param([string]$Path)
+    $response = Get-Page -Path $Path
+    Assert-That -Condition ($response.StatusCode -eq 200) -Message "$Path answered $($response.StatusCode)"
+    if ($response.StatusCode -eq 200) { , ($response.Content | ConvertFrom-Json -NoEnumerate) }
+}
+
+function Wait-Until {
+    param([scriptblock]$Condition, [string]$What)
+    $deadline = [DateTime]::UtcNow.AddSeconds($script:timeout)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($script:server.HasExited) { throw "The dashboard stopped (exit code $($script:server.ExitCode)) while waiting for $What. See $serverLog" }
+        try { if (& $Condition) { return } } catch { Write-Verbose "Waiting for ${What}: $($_.Exception.Message)" }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "Timed out after $script:timeout s waiting for $What. See $serverLog"
+}
+
+try {
+    Wait-Until -What 'the server to start' -Condition { (Get-Page -Path '/api/status').StatusCode -eq 200 }
+    Wait-Until -What 'the first collection' -Condition {
+        $now = (Get-Page -Path '/api/status').Content | ConvertFrom-Json
+        -not $now.collecting -and -not @($now.arrays | Where-Object -FilterScript { $_.Status -eq 'Checking' }).Count
+    }
+    Wait-Until -What 'the array logs' -Condition {
+        $now = (Get-Page -Path '/api/status').Content | ConvertFrom-Json
+        -not $now.logsCollecting -and $now.logsVersion
+    }
+
+    # ----- Rows against their fixtures ---------------------------------------------------------------------
+
+    $status = Get-Api -Path '/api/status'
+    Assert-That -Condition (-not $status.error) -Message "/api/status reports a collection error: $($status.error)"
+    Assert-That -Condition (@($status.arrays).Count -eq $scenarios.Count) -Message "/api/status lists $(@($status.arrays).Count) arrays, expected $($scenarios.Count)"
+
+    foreach ($scenario in $scenarios) {
+        $label  = '{0} ({1}{2})' -f $scenario.Target, $scenario.Fixture, $(if ($scenario.Faults) { ' + ' + ($scenario.Faults -join ', ') } else { '' })
+        $folder = Join-Path -Path $FixturePath -ChildPath $scenario.Fixture
+        $row    = @($status.arrays | Where-Object -FilterScript { $_.Name -eq $scenario.Target }) | Select-Object -First 1
+        Assert-That -Condition ($null -ne $row) -Message "$label has no row"
+        if ($null -eq $row) { continue }
+
+        if ($scenario.Expect -eq 'loginFailed') {
+            Assert-That -Condition ($row.Status -eq 'LoginFailed') -Message "$label status is $($row.Status), expected LoginFailed"
+            Assert-That -Condition ($row.Attempts -eq 1) -Message "$label was tried $($row.Attempts) times; a rejected login must not be retried"
+            continue
+        }
+
+        $group  = @(Read-Json -Path (Join-Path -Path $folder -ChildPath 'group.json'))[0]
+        $member = @(Read-Json -Path (Join-Path -Path $folder -ChildPath 'arrays.json'))[0]
+        $alarms = @(Read-Json -Path (Join-Path -Path $folder -ChildPath 'alarms.json'))
+        $disks  = @((Read-Json -Path (Join-Path -Path $folder -ChildPath 'rest-disks-0.json')).data)
+        $open   = @($alarms | Where-Object -FilterScript { $_.status -notmatch 'ack' })
+
+        Assert-That -Condition ($row.Status -eq 'Up') -Message "$label status is $($row.Status): $($row.Message)"
+        Assert-That -Condition ([double]$row.CapacityBytes -eq [double]$group.usable_capacity_bytes) -Message "$label capacity is $($row.CapacityBytes), fixture has $($group.usable_capacity_bytes)"
+        Assert-That -Condition ([double]$row.UsedBytes -eq [double]$group.usage) -Message "$label used is $($row.UsedBytes), fixture has $($group.usage)"
+        Assert-That -Condition ($row.Version -eq $group.version_current) -Message "$label version is $($row.Version), fixture has $($group.version_current)"
+        Assert-That -Condition ($row.Model -eq $member.model) -Message "$label model is '$($row.Model)', fixture has '$($member.model)'"
+        Assert-That -Condition (-not $row.AlarmError) -Message "$label alarm error: $($row.AlarmError)"
+
+        $extraAlarm = [int]($scenario.Faults -contains 'alarm')
+        Assert-That -Condition ($row.AlarmTotal -eq $alarms.Count + $extraAlarm) -Message "$label has $($row.AlarmTotal) alarms, expected $($alarms.Count + $extraAlarm)"
+        Assert-That -Condition ($row.AlarmCount -eq $open.Count + $extraAlarm) -Message "$label counts $($row.AlarmCount) unacknowledged alarms, expected $($open.Count + $extraAlarm)"
+
+        switch ($scenario.Expect) {
+            'restDown' {
+                # Hardware and performance come only from REST pages; capacity, model and alarms don't.
+                Assert-That -Condition ([bool]$row.HardwareError) -Message "$label should report a hardware error when REST pages fail"
+                Assert-That -Condition ([bool]$row.PerfError) -Message "$label should report a performance error when REST pages fail"
+            }
+            default {
+                Assert-That -Condition (-not $row.HardwareError) -Message "$label hardware error: $($row.HardwareError)"
+                Assert-That -Condition (-not $row.PerfError) -Message "$label performance error: $($row.PerfError)"
+                Assert-That -Condition ($null -ne $row.Perf) -Message "$label has no performance reading"
+                Assert-That -Condition ($null -ne $row.Hardware -and $row.Hardware.Disks.Total -eq $disks.Count) -Message "$label counts $($row.Hardware.Disks.Total) disks, fixture has $($disks.Count)"
+            }
+        }
+        if ($scenario.Expect -eq 'healthy') {
+            Assert-That -Condition ($row.Hardware.Status -eq 'ok') -Message "$label hardware is $($row.Hardware.Status): $(@($row.Hardware.Problems | ForEach-Object -Process { $_.Text }) -join '; ')"
+        }
+        if ($scenario.Expect -eq 'hardware') {
+            $texts = @($row.Hardware.Problems | ForEach-Object -Process { '{0}: {1}' -f $_.Severity, $_.Text }) -join '; '
+            Assert-That -Condition ($row.Hardware.Status -eq 'crit') -Message "$label hardware is $($row.Hardware.Status), expected crit"
+            Assert-That -Condition ($texts -match 'crit: failed') -Message "$label doesn't report the failed disk as critical: $texts"
+            Assert-That -Condition ($texts -match 'warn: power supplies: Failed') -Message "$label doesn't report the power supply fault: $texts"
+            Assert-That -Condition ($row.AlarmSeverity -eq 'critical') -Message "$label alarm severity is '$($row.AlarmSeverity)', expected critical"
+        }
+
+        $detail = Get-Api -Path ('/api/detail?name=' + [uri]::EscapeDataString($scenario.Target))
+        Assert-That -Condition ($null -ne $detail -and $null -ne $detail.details) -Message "$label has no details after a details round"
+        $null = Get-Api -Path ('/api/perfseries?name=' + [uri]::EscapeDataString($scenario.Target))
+    }
+
+    # ----- Fleet-wide routes -------------------------------------------------------------------------------
+
+    $up      = @($scenarios | Where-Object -FilterScript { $_.Expect -ne 'loginFailed' })
+    $volumes = Get-Api -Path '/api/volumes'
+    $rows    = @($volumes.volumes)
+    # An online array without a volume list is reported, which is exactly what the REST-down scenario is.
+    $restDown = @($up | Where-Object -FilterScript { $_.Expect -eq 'restDown' })
+    if ($restDown.Count) {
+        Assert-That -Condition ($status.volumeError -match "^$($restDown.Count) online array") -Message "Volume error should name $($restDown.Count) array(s) without a volume list: '$($status.volumeError)'"
+    }
+    else {
+        Assert-That -Condition (-not $status.volumeError) -Message "Volume error: $($status.volumeError)"
+    }
+    foreach ($scenario in $up | Where-Object -FilterScript { $_.Expect -ne 'restDown' }) {
+        $page  = if ($scenario.Faults -contains 'fields') { 'rest-volumes-0.json' } else { 'rest-volumes-fields-0.json' }
+        $want  = @((Read-Json -Path (Join-Path -Path $FixturePath -ChildPath $scenario.Fixture -AdditionalChildPath $page)).data).Count
+        $found = @($rows | Where-Object -FilterScript { $_.a -eq $scenario.Target }).Count
+        Assert-That -Condition ($found -eq $want) -Message "/api/volumes has $found volumes for $($scenario.Target), fixture has $want"
+    }
+    if ($rows.Count) {
+        $first  = $rows[0]
+        $series = Get-Page -Path ('/api/volumeseries?array={0}&name={1}' -f [uri]::EscapeDataString($first.a), [uri]::EscapeDataString($first.n))
+        Assert-That -Condition ($series.StatusCode -eq 200) -Message "/api/volumeseries answered $($series.StatusCode) for $($first.a)|$($first.n)"
+    }
+
+    $logs = Get-Api -Path '/api/logs?days=30'
+    Assert-That -Condition (@($logs.entries).Count -gt 0) -Message '/api/logs has no entries'
+    foreach ($scenario in $up) {
+        Assert-That -Condition (@($logs.arrays | Where-Object -FilterScript { $_.name -eq $scenario.Target }).Count -eq 1) -Message "/api/logs doesn't list $($scenario.Target)"
+    }
+
+    $events = Get-Api -Path '/api/events?days=1'
+    Assert-That -Condition ($null -ne $events -and $null -ne $events.PSObject.Properties['events']) -Message '/api/events has no events list'
+    foreach ($metric in 'latency', 'iops', 'throughput') {
+        $perfMap = Get-Api -Path "/api/perfmap?metric=$metric"
+        Assert-That -Condition ($null -ne $perfMap -and $perfMap.metric -eq $metric) -Message "/api/perfmap?metric=$metric answered for '$($perfMap.metric)'"
+    }
+
+    # ----- Pages, files and refusals -----------------------------------------------------------------------
+
+    foreach ($expected in @(
+            @{ Path = '/'; Code = 200; Type = 'text/html' }
+            @{ Path = '/css/dashboard.css'; Code = 200; Type = 'text/css' }
+            @{ Path = '/js/main.js'; Code = 200; Type = 'text/javascript' }
+            @{ Path = '/img/hpe-logo-bar.png'; Code = 200; Type = 'image/png' }
+            @{ Path = '/favicon.ico'; Code = 204 }
+            @{ Path = '/api/nope'; Code = 404 }
+            @{ Path = '/api/detail?name=no-such-array'; Code = 404 }
+            @{ Path = '/api/perfseries?name=no-such-array'; Code = 404 }
+            @{ Path = '/api/volumeseries?array=no-such-array&name=x'; Code = 404 }
+            @{ Path = '/%2e%2e/README.md'; Code = 404 }
+            @{ Path = '/api/status'; Code = 405; Method = 'POST' }
+        )) {
+        $method   = if ($expected.ContainsKey('Method')) { $expected.Method } else { 'GET' }
+        $response = Get-Page -Path $expected.Path -Method $method
+        Assert-That -Condition ($response.StatusCode -eq $expected.Code) -Message "$method $($expected.Path) answered $($response.StatusCode), expected $($expected.Code)"
+        if ($expected.ContainsKey('Type')) {
+            $type = [string]$response.Headers['Content-Type']
+            Assert-That -Condition ($type -like "$($expected.Type)*") -Message "$($expected.Path) is served as '$type', expected $($expected.Type)"
+        }
+    }
+
+    $errors = @(Get-Content -LiteralPath $serverLog | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+    Assert-That -Condition ($errors.Count -eq 0) -Message "The server logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+}
+catch {
+    $problems.Add($_.Exception.Message)
+}
+finally {
+    if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+    $null = $server.WaitForExit(5000)
+    if ($Keep -or $problems.Count) { Write-Host "Server output and runtime files kept in $work" }
+    else { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+if ($problems.Count) {
+    $problems | ForEach-Object -Process { Write-Warning $_ }
+    Write-Host "$($problems.Count) problem(s) found in $checks checks." -ForegroundColor Red
+    exit 1
+}
+Write-Host ('OK: {0} checks across {1} scenarios ({2}).' -f $checks, $scenarios.Count, (($scenarios | ForEach-Object -Process { $_.Fixture + $(if ($_.Faults) { '+' + ($_.Faults -join '+') } else { '' }) }) -join ', ')) -ForegroundColor Green

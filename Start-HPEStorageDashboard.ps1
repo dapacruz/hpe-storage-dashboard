@@ -88,6 +88,10 @@ Files are read from disk when they change, so page edits show on the next browse
 Array name/IP to array type map. Defaults to HPEArrayMap.psd1 in $HOME\Scripts\HPEStorage, shared with
 Connect-HPEGroup.ps1.
 
+.PARAMETER ConnectScript
+The script that logs in to one array. Defaults to Connect-HPEGroup.ps1 in $HOME\Scripts\HPEStorage, then the
+one on the PATH. The tests pass a stand-in that serves recorded responses instead of a real array.
+
 .PARAMETER ThrottleLimit
 Maximum concurrent array connections for capacity, alarm and detail collection. Defaults to 10. Log
 collection is not limited by this: every array's log is read at the same time.
@@ -278,6 +282,9 @@ param(
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
     [string]$MappingFile = (Join-Path -Path "$HOME\Scripts\HPEStorage" -ChildPath 'HPEArrayMap.psd1'),
 
+    [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
+    [string]$ConnectScript,
+
     [ValidateRange(1, 32)]
     [int]$ThrottleLimit = 10,
 
@@ -428,7 +435,10 @@ if ($CriticalPercent -ge $WarningPercent) {
 
 # Prefer the shared copy in $HOME\Scripts\HPEStorage: a background task doesn't get your interactive PATH.
 $localConnect = Join-Path -Path "$HOME\Scripts\HPEStorage" -ChildPath 'Connect-HPEGroup.ps1'
-$connectPath  = if (Test-Path -LiteralPath $localConnect -PathType Leaf) {
+$connectPath  = if ($ConnectScript) {
+    (Resolve-Path -LiteralPath $ConnectScript).ProviderPath
+}
+elseif (Test-Path -LiteralPath $localConnect -PathType Leaf) {
     $localConnect
 }
 else {
