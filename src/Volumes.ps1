@@ -212,8 +212,13 @@ if ($VolumePerfFile -and (Test-Path -LiteralPath $VolumePerfFile -PathType Leaf)
     }
 }
 
-# /api/volumes: every volume's latest figures plus its 24-hour series, built once per round and cached.
+# /api/volumes: every volume's latest figures plus its 24-hour series, built once per round and cached. A failure
+# is logged here and rethrown, so the request answers with a 500.
 function Get-VolumesJson {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
     if ($script:volumeJson.Version -eq $script:volumeVersion -and $null -ne $script:volumeJson.Body) { return $script:volumeJson.Body }
     $now  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $slot = [long][math]::Floor($now / $VolumeSlotSeconds)
@@ -253,6 +258,10 @@ function Get-VolumesJson {
         [void]$sb.Append(']}')
         $script:volumeJson = @{ Version = $script:volumeVersion; Body = $sb.ToString() }
         $script:volumeJson.Body
+    }
+    catch {
+        Write-DashboardLog -Level Warning -Message "Volume list failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))"
+        throw
     }
     finally {
         $thread.CurrentCulture = $culture

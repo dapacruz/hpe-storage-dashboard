@@ -124,6 +124,19 @@ function Get-QueryDays {
     1
 }
 
+# A ?hours= value from the query string: 168 (7 days) when asked for, otherwise 24.
+function Get-QueryHours {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Net.HttpListenerRequest]$Request
+    )
+
+    if ([string]$Request.QueryString['hours'] -eq '168') { return 168 }
+    24
+}
+
 # Events from the last -Days days, newest first, as the /api/events JSON.
 function Get-EventsJson {
     [CmdletBinding()]
@@ -204,7 +217,7 @@ function Invoke-DashboardRequest {
         switch ($path) {
             '/api/status' {
                 if ($request.QueryString['refresh'] -eq '1') { Start-ArrayCollection -IncludeDetails }
-                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-StatusPayload | ConvertTo-Json -Depth 8 -Compress)
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-StatusJson)
             }
             '/api/events' {
                 $days = Get-QueryDays -Request $request -Maximum $EventDays
@@ -220,19 +233,15 @@ function Invoke-DashboardRequest {
                     Send-HttpResponse -Context $Context -StatusCode 404 -Body "Unknown array: $seriesName"
                     break
                 }
-                $hours = if ([string]$request.QueryString['hours'] -eq '168') { 168 } else { 24 }
+                $hours = Get-QueryHours -Request $request
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-PerfSeries -Name $seriesName -Hours $hours)
             }
             '/api/volumes' {
-                $volumesBody = try { Get-VolumesJson } catch {
-                    Write-DashboardLog -Level Warning -Message "Volume list failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))"
-                    throw
-                }
-                Send-HttpResponse -Context $Context -ContentType $json -Body $volumesBody
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-VolumesJson)
             }
             '/api/volumeseries' {
                 $key    = '{0}|{1}' -f [string]$request.QueryString['array'], [string]$request.QueryString['name']
-                $hours  = if ([string]$request.QueryString['hours'] -eq '168') { 168 } else { 24 }
+                $hours  = Get-QueryHours -Request $request
                 $series = Get-VolumeSeriesJson -Key $key -Hours $hours
                 if ($null -eq $series) {
                     Send-HttpResponse -Context $Context -StatusCode 404 -Body "No history for volume $key"
@@ -243,7 +252,7 @@ function Invoke-DashboardRequest {
             '/api/perfmap' {
                 $metric = [string]$request.QueryString['metric']
                 if ($metric -notin 'latency', 'iops', 'throughput') { $metric = 'latency' }
-                $hours = if ([string]$request.QueryString['hours'] -eq '168') { 168 } else { 24 }
+                $hours = Get-QueryHours -Request $request
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-PerfMap -Metric $metric -Hours $hours)
             }
             '/api/detail' {

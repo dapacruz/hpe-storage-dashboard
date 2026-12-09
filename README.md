@@ -243,4 +243,4 @@ settings.
 
 Add a case to the `switch` in `Invoke-DashboardRequest` (`src\Http.ps1`). Keep the case short: put the work in a
 function that returns the JSON (like `Get-EventsJson` or `Get-ArrayDetailJson`) and send it with
-`Send-HttpResponse -ContentType $json`.
+`Send-HttpResponse -ContentType $json`. Read `?days=` and `?hours=` with `Get-QueryDays` and `Get-QueryHours`.

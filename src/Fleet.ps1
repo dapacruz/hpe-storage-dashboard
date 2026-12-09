@@ -170,11 +170,11 @@ function Get-FleetSummary {
     $fleet
 }
 
-# Latest snapshot merged onto the current inventory: arrays never collected yet show as Checking, and
-# cached rows for arrays no longer in scope are dropped.
-function Get-StatusPayload {
+# The /api/status JSON: the latest snapshot merged onto the current inventory (arrays never collected yet show
+# as Checking, cached rows for arrays no longer in scope are dropped) plus the fleet-wide settings and summaries.
+function Get-StatusJson {
     [CmdletBinding()]
-    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    [OutputType([string])]
     param()
 
     $byName = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -228,5 +228,5 @@ function Get-StatusPayload {
         }
         else { [ordered]@{ enabled = $false } })
         arrays         = @($rows)
-    }
+    } | ConvertTo-Json -Depth 8 -Compress
 }
