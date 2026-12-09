@@ -184,7 +184,8 @@ export const VIEWS = {
   // A browser with nothing saved shows the columns in the order they're defined (Default order goes back to
   // that), less defaultHidden. fields: details searchable by name besides the columns.
   arrays:  { columns: ARRAY_COLUMNS, fields: ARRAY_FIELDS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
-  volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   ls: 'Vol', file: 'HPEVolumes', defaultHidden: ['pool', 'folder', 'policy', 'conns'] }
+  volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   ls: 'Vol', file: 'HPEVolumes',
+             defaultHidden: ['pool', 'folder', 'policy', 'enc', 'serial', 'volcoll', 'partner', 'conns'] }
 };
 
 // Switches the column set the table, column menu and CSV export use.
@@ -277,6 +278,11 @@ export function moveColumn(key, delta) {
 // Columns added after the first release of the column chooser.
 const LATER_COLUMNS = new Set(['version']);
 
+// Columns that were first released shown and are now hidden by default. A browser that saved its choice while
+// they were shown hides them once (they were shown because they came that way, not by choice); the key records
+// that it's done, so showing them again afterwards sticks.
+const NOW_HIDDEN = { key: 'HiddenDefaults1', columns: { volumes: ['enc', 'serial', 'volcoll', 'partner'] } };
+
 export function loadHiddenColumns() {   // called from init(), once state exists
   try {
     const raw = localStorage.getItem(lsKey('HiddenColumns'));
@@ -291,7 +297,12 @@ export function loadHiddenColumns() {   // called from init(), once state exists
       const late = VIEWS[state.tview].defaultHidden.filter(k => COL[k] && !seen.has(k));
       for (const k of late) state.hiddenCols.add(k);
       if (late.length) localStorage.setItem(lsKey('HiddenColumns'), JSON.stringify([...state.hiddenCols]));
+      if (!localStorage.getItem(lsKey(NOW_HIDDEN.key))) {
+        for (const k of NOW_HIDDEN.columns[state.tview] || []) if (COL[k]) state.hiddenCols.add(k);
+        localStorage.setItem(lsKey('HiddenColumns'), JSON.stringify([...state.hiddenCols]));
+      }
     }
+    localStorage.setItem(lsKey(NOW_HIDDEN.key), '1');
     localStorage.setItem(lsKey('SeenColumns'), JSON.stringify(COLUMNS.map(c => c.key)));
   } catch { /* storage unavailable */ }
 }
