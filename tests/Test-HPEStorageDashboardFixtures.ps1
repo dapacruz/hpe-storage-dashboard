@@ -110,6 +110,18 @@ $mapFile  = Join-Path -Path $work -ChildPath 'map.psd1'
 Set-Content -LiteralPath $planFile -Value (ConvertTo-Json -InputObject $plan -Depth 5)
 Set-Content -LiteralPath $mapFile -Value $map.ToString()
 
+# The event timeline starts with the seeded events in tests\fixtures\dashboard-events.json, oldest first as the
+# dashboard keeps them, each on the first target that replays its fixture (events for a fixture with no target
+# here are left out).
+$now        = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$seedSource = Get-Content -LiteralPath (Join-Path -Path $FixturePath -ChildPath 'dashboard-events.json') -Raw | ConvertFrom-Json
+$seeded     = @(foreach ($seed in @($seedSource.events) | Sort-Object -Property ago -Descending) {
+        $target = @($scenarios | Where-Object -FilterScript { $_.Fixture -eq $seed.array } | Select-Object -First 1)
+        if (-not $target.Count) { continue }
+        [ordered]@{ t = $now - [long]$seed.ago; array = $target[0].Target; kind = $seed.kind; level = $seed.level; text = $seed.text }
+    })
+Set-Content -LiteralPath (Join-Path -Path $work -ChildPath 'events.json') -Value (ConvertTo-Json -InputObject ([ordered]@{ version = 1; events = $seeded }) -Depth 4)
+
 # The dashboard requires the HPEStorage module. Where the toolkit isn't installed, an empty stand-in satisfies
 # that; the commands themselves come from the fixture connect script either way.
 if (-not (Get-Module -Name HPEStorage -ListAvailable)) {
@@ -270,8 +282,16 @@ try {
         Assert-That -Condition (@($logs.arrays | Where-Object -FilterScript { $_.name -eq $scenario.Target }).Count -eq 1) -Message "/api/logs doesn't list $($scenario.Target)"
     }
 
-    $events = Get-Api -Path '/api/events?days=1'
-    Assert-That -Condition ($null -ne $events -and $null -ne $events.PSObject.Properties['events']) -Message '/api/events has no events list'
+    # The seeded events come back newest first, and ?days= limits them.
+    foreach ($days in 1, 7) {
+        $events   = Get-Api -Path "/api/events?days=$days"
+        $since    = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $days * 86400
+        $expected = @($seeded | Where-Object -FilterScript { $_.t -ge $since } | ForEach-Object -Process { $_.text })
+        $listed   = @($events.events | Where-Object -FilterScript { $_.text -in $expected })
+        Assert-That -Condition ($listed.Count -eq $expected.Count) -Message "/api/events?days=$days lists $($listed.Count) of the $($expected.Count) seeded events"
+        $times = @($events.events | ForEach-Object -Process { [long]$_.t })
+        Assert-That -Condition (($times -join ',') -eq (($times | Sort-Object -Descending) -join ',')) -Message "/api/events?days=$days isn't newest first"
+    }
     foreach ($metric in 'latency', 'iops', 'throughput') {
         $perfMap = Get-Api -Path "/api/perfmap?metric=$metric"
         Assert-That -Condition ($null -ne $perfMap -and $perfMap.metric -eq $metric) -Message "/api/perfmap?metric=$metric answered for '$($perfMap.metric)'"

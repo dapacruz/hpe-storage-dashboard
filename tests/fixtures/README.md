@@ -14,6 +14,10 @@ dashboard does, sends only GET requests, and scrubs everything before writing it
 | `manifest.json` | What was captured, how many rows were kept, and any call that failed. |
 | `review-kept-strings.txt` | Every distinct string the scrubber kept as it was. |
 
+`dashboard-events.json` (beside the folders) isn't array data: it is a made-up event timeline the test seeds
+into the dashboard's `-EventFile`, so the Events panel has entries. Each event names a fixture folder and how many
+seconds before the test it happened.
+
 Before committing a folder, read `review-kept-strings.txt` and skim the events files. Names, serial numbers,
 addresses, the arrays' internal ids and free text are replaced with stand-ins (the same real value always gets the same one, so rows still
 join), but a name that appears only inside a message, such as a user who logged in, can't be recognised. Pass

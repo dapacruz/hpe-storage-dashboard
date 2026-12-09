@@ -1,0 +1,15 @@
+{
+  "about": "The dashboard's own event timeline (not array data), seeded into the test server's -EventFile. 'ago' is seconds before the test starts; 'array' names a fixture folder, replaced by the test target that replays it.",
+  "events": [
+    { "ago": 300,    "array": "array3", "kind": "hardware",    "level": "crit", "text": "Disk A.0 slot 4: failed (ssd, SN-304)" },
+    { "ago": 900,    "array": "array3", "kind": "alarm",       "level": "warn", "text": "New warning alarm - Replication partner unreachable" },
+    { "ago": 1800,   "array": "array1", "kind": "performance", "level": "crit", "text": "Latency spike: 12.4 ms (6.2x normal, ~2.0 ms at this hour)" },
+    { "ago": 2700,   "array": "array1", "kind": "performance", "level": "ok",   "text": "Latency back to normal after about 15 min (peak 12.4 ms)" },
+    { "ago": 3600,   "array": "array2", "kind": "capacity",    "level": "warn", "text": "Reached warning level: 14.8% free (at or below 15%)" },
+    { "ago": 7200,   "array": "array4", "kind": "status",      "level": "crit", "text": "Up -> Down: no reply to ping" },
+    { "ago": 7500,   "array": "array4", "kind": "status",      "level": "ok",   "text": "Down -> Up" },
+    { "ago": 10800,  "array": "array4", "kind": "hardware",    "level": "warn", "text": "Controller failover: active controller A -> B" },
+    { "ago": 14400,  "array": "array2", "kind": "alarm",       "level": "info", "text": "New info alarm - Software update available" },
+    { "ago": 172800, "array": "array1", "kind": "capacity",    "level": "ok",   "text": "Back to ok level: 21.0% free" }
+  ]
+}
