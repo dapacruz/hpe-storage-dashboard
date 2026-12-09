@@ -6,9 +6,10 @@ import { compileFilter, passes, withClearButton } from './filters.js';
 import { closeDetails, renderRows, rowAnim, showVolumesFor } from './table.js';
 import { scrollToArrayRow, setOn } from './ui.js';
 
-// Opens an array's details (if they aren't open already) and scrolls its row into view.
-export function openArrayDetail(name) {
-  if (state.detail.name !== name) toggleDetail(name);
+// Opens an array's details (if they aren't open already) and scrolls its row into view. The scroll waits for the
+// details to open: the table is redrawn when they do, which would cut a smooth scroll short.
+export async function openArrayDetail(name) {
+  if (state.detail.name !== name) await toggleDetail(name);
   scrollToArrayRow(name);
 }
 

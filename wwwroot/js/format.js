@@ -195,6 +195,12 @@ export const arrows = s => s.replace(/ -> /g, ' → ');
 
 export const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// An array's name without its domain (array1.example.com -> array1), for tight spaces. IP addresses are kept whole.
+export const shortName = name => {
+  const s = String(name);
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(s) || s.includes(':') ? s : s.replace(/\..*$/, '');
+};
+
 // A filter that matches exactly this text (an array, volume or log summary), not names that contain it.
 export const exactFilterText = s => '^' + escapeRe(s) + '$';
 

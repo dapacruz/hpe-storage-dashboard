@@ -3,7 +3,7 @@
 // how far it is above that array's own normal (median of its last 7 days), so a spike stands out even on a
 // quiet array; values under a floor (1 ms, 200 IOPS, 20 MiB/s) never count as spikes, so a jump from 0.2 to
 // 0.6 ms on an idle array stays calm. "absolute" uses one scale for every array.
-import { $, el, iopsText, latText, rate, svgEl } from './format.js';
+import { $, el, iopsText, latText, rate, shortName, svgEl } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes } from './filters.js';
 import { spikesFor } from './tiles.js';
@@ -336,7 +336,7 @@ export function renderPerfLines() {
     item.type = 'button';
     item.setAttribute('aria-pressed', String(lit.has(a.name)));
     const sw = el('i'); sw.style.background = color[a.name];
-    item.append(sw, a.name.split('.')[0], el('span', 'v', v == null ? '—' : m.fmt(v)));
+    item.append(sw, shortName(a.name), el('span', 'v', v == null ? '—' : m.fmt(v)));
     if (spikesFor(a.name).some(x => x.metric === d.metric)) item.append(el('span', 'spk', '⚡'));
     item.title = `${a.name}\nClick to ${lit.has(a.name) ? 'stop highlighting' : 'highlight'} · double-click to open its details` +
       (a.normal != null ? `\nnormal ${m.fmt(a.normal)}` : '');
@@ -357,7 +357,7 @@ export function renderPerfLines() {
   }
   for (const a of empty) {
     const item = el('span', 'litem none');
-    item.append(a.name.split('.')[0], el('span', 'v', emptyReason(a, d.metric)));
+    item.append(shortName(a.name), el('span', 'v', emptyReason(a, d.metric)));
     item.title = `${a.name}: ${emptyReason(a, d.metric)}`;
     legend.append(item);
   }
@@ -368,7 +368,7 @@ export function renderPerfLines() {
     legend.append(clear);
   }
   const note = el('span', 'lnote',
-    (split ? 'Highlighted arrays: read solid, write dashed. ' : one ? `Dashed: ${one.name.split('.')[0]}'s normal for the hour. ` : 'Highlight one array to see its normal. ') +
+    (split ? 'Highlighted arrays: read solid, write dashed. ' : one ? `Dashed: ${shortName(one.name)}'s normal for the hour. ` : 'Highlight one array to see its normal. ') +
     (p.split && !lit.size ? 'Highlight an array to split it into read and write. ' : '') +
     `Red dots: spikes. ${p.log ? 'Log scale. ' : ''}${d.hours === 24 ? '15-minute' : '1-hour'} averages. Double-click a name to open its details.`);
   legend.append(note);

@@ -1,5 +1,5 @@
 // Status tiles, fleet capacity and performance tiles, the header line and the tab icon.
-import { $, FAILED, REACHABLE, addReason, countedAlarms, days, el, exactFilterText, freeReason, hwSev, iopsText, latCls, latReason, latText, onDate, qdText, rate, rowSev, signed, size, stamp, svgEl } from './format.js';
+import { $, FAILED, REACHABLE, addReason, countedAlarms, days, el, exactFilterText, freeReason, hwSev, iopsText, latCls, latReason, latText, onDate, qdText, rate, rowSev, shortName, signed, size, stamp, svgEl } from './format.js';
 import { state } from './state.js';
 import { TILE_FILTERS, setColumnFilter, setTileFilter, syncClearButtons, visibleRows } from './filters.js';
 import { VOL_PAGE, renderHead, renderRows, setTableView } from './table.js';
@@ -160,7 +160,7 @@ export const spikeReason = list => {
   const ratio = x => x.normal > 0 ? (x.value ?? x.peak) / x.normal : 0;
   const hot = x => x.severity === 'critical';
   const w = list.find(hot) || [...list].sort((a, b) => ratio(b) - ratio(a))[0];
-  const what = `${String(w.array).replace(/\..*$/, '')} ${SPIKE_LABEL[w.metric].toLowerCase()} at ${ratio(w).toFixed(1)}× normal`;
+  const what = `${shortName(w.array)} ${SPIKE_LABEL[w.metric].toLowerCase()} at ${ratio(w).toFixed(1)}× normal`;
   return hot(w) ? `Red: ${what}${ratio(w) < 5 ? `, ${spikeValue(w.metric, w.value ?? w.peak)} (10 ms or more)` : ''}.`
                : `Amber: ${what} (red at 5×, or latency of 10 ms or more).`;
 };
@@ -269,14 +269,13 @@ export function renderVolumePerf() {
     }
     return best;
   };
-  const shortArray = a => String(a).replace(/\..*$/, '');
   const leader = (label, v, key, fmt, series, cls, tip) => {
     const d = el('div', 'tile leader' + (cls ? ' ' + cls : ''));
     const pts = v ? (v.spark[series] || []).map((y, i) => [i, y]) : [];
     d.append(el('div', 'label', label), valueRow(v ? fmt(v.spark[key]) : '—',
              v ? fleetSpark(pts, fmt, `${v.Name} ${label.replace(/^Highest /, '')}`, 'last 24 hours') : null));
     const n = el('div', 'split-note');
-    if (v) n.append(el('span', '', v.Name), el('span', 'muted', shortArray(v.Array)));
+    if (v) n.append(el('span', '', v.Name), el('span', 'muted', shortName(v.Array)));
     else n.append(el('span', '', 'no volume I/O'));
     d.append(n);
     d.title = (tip ? tip + '\n\n' : '') + (v ? `${v.Name} on ${v.Array}` : '');

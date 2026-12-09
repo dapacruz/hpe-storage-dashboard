@@ -52,13 +52,13 @@ export const issueOf = e => e.m || e.x || '(no summary)';
 
 export const rangeText = days => days === 1 ? 'the last 24 hours' : `the last ${days} days`;
 
-export function openArrayLog(name, summary) {
+export async function openArrayLog(name, summary) {
   // Show the array's detail panel, with its log card on 30 days and filtered to this issue.
   state.logView.days = 30;
   state.logView.text = summary ? exactFilterText(summary) : '';
   state.logView.focus = null;
   state.logView.name = name;
-  if (state.detail.name !== name) toggleDetail(name); else renderRows();
+  if (state.detail.name !== name) await toggleDetail(name); else renderRows();
   scrollToArrayRow(name);
 }
 

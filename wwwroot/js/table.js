@@ -481,9 +481,9 @@ export function showVolumesFor(name) {
   scrollToTable();
 }
 
-export function showArray(name) {
+export async function showArray(name) {
   setTableView('arrays');
-  if (state.detail.name !== name) toggleDetail(name);
+  if (state.detail.name !== name) await toggleDetail(name);
   scrollToArrayRow(name, { block: 'center', orTable: true });
 }
 
