@@ -4,7 +4,7 @@ export const state = {
   rows: [], fleet: null, spikes: [], sparks: null, spikeFactor: 3, collecting: false, generatedAt: null, refreshMinutes: 0, lastPayload: null, forecastMinHours: 24,
   thresholds: { warning: 15, critical: 10 }, forecastDays: 30,
   sort: [{ key: 'name', dir: 1 }],     // ordered sort levels; default: Array ascending
-  search: null,                        // { text, re, error } across all columns
+  search: null,                        // table search { text, free, terms, error } (search.js)
   colFilters: {},                      // key -> { text, re, error }
   global: null,                        // global array filter { text, re, negate, error }: table, Events, Logs, Performance
   hiddenCols: new Set(),               // table columns turned off in the Columns menu (saved in localStorage)

@@ -5,6 +5,7 @@ import { COLUMNS } from './columns.js';
 import { compileFilter, passes, withClearButton } from './filters.js';
 import { closeDetails, renderRows, rowAnim, showVolumesFor, untilLoaded } from './table.js';
 import { scrollToArrayRow, setOn } from './ui.js';
+import { searchFields, searchFor } from './search.js';
 
 // Opens an array's details (if they aren't open already) and scrolls its row into view. The scroll waits for the
 // details to open: the table is redrawn when they do, which would cut a smooth scroll short.
@@ -292,10 +293,30 @@ export function dcard(title, cls) {
   return c;
 }
 
+// Label and value pairs; pairs without a value are left out. A pair's optional third item, [field key, value],
+// adds a button that searches the table for rows with that value (search.js).
 export function kv(pairs) {
   const dl = el('dl', 'kv');
-  for (const [k, v] of pairs) if (v !== null && v !== undefined && v !== '') dl.append(el('dt', '', k), el('dd', '', String(v)));
+  for (const [k, v, find] of pairs) {
+    if (v === null || v === undefined || v === '') continue;
+    const dd = el('dd', '', String(v));
+    if (find && find[1] != null && find[1] !== '') dd.append(searchButton(k, find[0], String(find[1])));
+    dl.append(el('dt', '', k), dd);
+  }
   return dl;
+}
+
+const SEARCH_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+function searchButton(label, key, value) {
+  const b = el('button', 'kvsearch');
+  b.type = 'button';
+  const what = state.tview === 'volumes' ? 'volumes' : 'arrays';
+  b.title = `Find ${what} with this ${label.toLowerCase()} (adds ${searchFields().find(f => f.key === key)?.names[0] ?? key}: to the search)`;
+  b.setAttribute('aria-label', b.title);
+  b.innerHTML = SEARCH_ICON;
+  b.addEventListener('click', ev => { ev.stopPropagation(); searchFor(key, value); });
+  return b;
 }
 
 // Larger used-space chart. The SVG stretches to the card width, so labels are HTML around it (SVG text

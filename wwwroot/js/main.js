@@ -3,7 +3,7 @@ import { $, addQd } from './format.js';
 import { state } from './state.js';
 import { applyColumnVisibility, defaultOrder, exportCsv, loadColumnOrder, loadHiddenColumns, lsKey, renderColumnMenu, setColumnOrder, toggleColumnMenu } from './columns.js';
 import { closeFilterPopover, compileFilter, openAtPress, renderScopebar, setColumnFilter, setGlobalFilter, wirePopovers, withClearButton } from './filters.js';
-import { VOL_PAGE, fitColumns, loadVolumes, renderHead, renderRows, setTableView, updateFitNote } from './table.js';
+import { fitColumns, loadVolumes, renderHead, renderRows, setTableView, updateFitNote } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles, renderVolumePerf, updateIcon } from './tiles.js';
 import { renderAlarmsHead, renderAlarmsList } from './alarms.js';
 import { loadEvents, renderEventsHead, renderEventsList } from './events.js';
@@ -11,6 +11,7 @@ import { loadLogs, renderLogsHead, renderLogsList } from './logs.js';
 import { loadPerfMap, renderPerfHead, renderPerfMap, savePerfPrefs } from './perf.js';
 import { loadDetail, loadPerfSeries } from './detail.js';
 import { scrollBehavior, showError } from './ui.js';
+import { syncSearch, wireSearchBox } from './search.js';
 
 export function render() { renderScopebar(); renderHead(); renderTiles(); renderFleet(); renderFleetPerf(); renderVolumePerf(); renderRows(); renderMeta(); updateIcon(); renderAlarmsHead(); renderEventsHead(); renderLogsHead(); renderPerfHead(); }
 
@@ -175,16 +176,7 @@ export function wireEvents() {
   try { const saved = localStorage.getItem('hpeDashGlobalFilter'); if (saved) setGlobalFilter(saved); } catch { /* ignore */ }
 
   const search = $('filter');
-  const applySearch = () => {
-    state.search = compileFilter(search.value);
-    search.classList.toggle('invalid', !!state.search?.error);
-    search.title = state.search?.error ? 'Invalid regex, matching literally: ' + state.search.error
-                                       : 'Case-insensitive regular expression across all columns. Prefix with ! to exclude matches.';
-    state.volLimit = VOL_PAGE;
-    renderRows(); renderMeta();
-  };
-  search.addEventListener('input', applySearch);
-  search.addEventListener('keydown', e => { if (e.key === 'Escape') { search.value = ''; applySearch(); } });
+  wireSearchBox();
 
   const input = $('fpopInput');
   input.addEventListener('input', () => setColumnFilter(state.openFilter, input.value));
@@ -198,7 +190,7 @@ export function wireEvents() {
   $('clearFilters').addEventListener('click', () => {
     state.colFilters = {};
     state.tileFilter = null;
-    search.value = ''; state.search = null; search.classList.remove('invalid');
+    search.value = ''; syncSearch();
     closeFilterPopover();
     render();
   });

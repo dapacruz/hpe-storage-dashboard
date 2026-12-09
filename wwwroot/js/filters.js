@@ -1,7 +1,8 @@
-// Global filter, table search and column filters, tile filters, and the rows they leave visible.
+// Global filter, column filters, tile filters, and the rows they leave visible (with the table search, search.js).
 import { $, FAILED, REACHABLE, el, hwSev } from './format.js';
 import { state } from './state.js';
-import { COL, COLUMNS } from './columns.js';
+import { COL } from './columns.js';
+import { searchPasses } from './search.js';
 import { VOL_PAGE, compareRows, renderHead, renderRows, setTableView } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles } from './tiles.js';
 import { renderAlarmsList } from './alarms.js';
@@ -206,6 +207,6 @@ export function visibleRows() {
     .filter(r => !tile || tile.test(r))
     .filter(r => inScope(vols ? r.Array : r.Name))
     .filter(r => active.every(([key, f]) => passes(f, COL[key].text(r))))
-    .filter(r => !state.search || passes(state.search, COLUMNS.flatMap(c => c.text(r))))
+    .filter(r => !state.search || searchPasses(state.search, r))
     .sort(compareRows);
 }

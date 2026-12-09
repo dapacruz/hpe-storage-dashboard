@@ -204,6 +204,8 @@ export const shortName = name => {
 // A filter that matches exactly this text (an array, volume or log summary), not names that contain it.
 export const exactFilterText = s => '^' + escapeRe(s) + '$';
 
+export const onOff = b => b == null ? null : b ? 'On' : 'Off';
+
 // Latency colour: amber at 3 ms, red at 10 ms (microseconds in).
 export const latCls = us => us == null ? '' : us >= 10000 ? 'crit' : us >= 3000 ? 'warn' : '';
 

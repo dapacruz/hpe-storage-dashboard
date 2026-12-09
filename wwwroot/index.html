@@ -168,8 +168,8 @@
       <button id="clearFilters" class="ghost" type="button" hidden>Clear filters</button>
       <button type="button" class="fitnote" id="fitNote" hidden></button>
       <search aria-label="Table search">
-      <input type="search" id="filter" placeholder="Search all columns (regex, ! = not)…" aria-label="Search all columns by regular expression"
-             spellcheck="false" autocomplete="off">
+      <input type="search" id="filter" placeholder="Search, or field:text…" aria-label="Search the table: text, or field:text for one field"
+             spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="searchSuggest" aria-expanded="false">
       </search>
       <button id="exportCsv" class="ghost" type="button" title="Download the table as a CSV file: the rows as currently filtered and sorted, and the columns currently shown">Export CSV</button>
       <button id="columnsBtn" class="ghost" type="button" aria-haspopup="dialog" aria-expanded="false" title="Choose which table columns to show">Columns</button>
@@ -200,6 +200,7 @@
   </div>
   <div class="fpop-hint">Drag a row or use the arrows to reorder · saved in this browser</div>
 </div>
+<div id="searchSuggest" class="fpop suggest" popover="manual" role="listbox" aria-label="Search suggestions"></div>
 <div class="fpop" id="fpop" popover role="dialog" aria-labelledby="fpopTitle">
   <div class="fpop-title" id="fpopTitle"></div>
   <div class="fpop-row">

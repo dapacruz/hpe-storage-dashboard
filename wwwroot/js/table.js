@@ -3,11 +3,12 @@ import { cancelPrefetch, prefetchVolumeSeries, refreshVolumeSeries, toggleVolume
 import { $, addQd, alarmTip, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
 import { state } from './state.js';
 import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volEncryption, volFree, volFreePct, volReplication, volUsed, volFreeSev, volStale, volUsedPct } from './columns.js';
-import { closeFilterPopover, compileFilter, describe, openAtPress, setColumnFilter, toggleFilterPopover, visibleRows } from './filters.js';
+import { closeFilterPopover, describe, openAtPress, setColumnFilter, toggleFilterPopover, visibleRows } from './filters.js';
 import { SPIKE_LABEL, renderMeta, renderVolumePerf, spikeTip, spikesFor } from './tiles.js';
 import { detailRow, toggleDetail } from './detail.js';
 import { render } from './main.js';
 import { scrollToArrayRow, scrollToTable, setOn } from './ui.js';
+import { syncSearch } from './search.js';
 
 // ----- Sorting -----
 
@@ -471,10 +472,8 @@ export function setTableView(v) {
     state.sort = [{ key: 'name', dir: 1 }]; state.colFilters = {}; state.hiddenCols = new Set();
     loadHiddenColumns(); loadColumnOrder();
   }
-  const search = $('filter');
-  search.value = saved?.searchText || '';
-  state.search = compileFilter(search.value);
-  search.classList.toggle('invalid', !!state.search?.error);
+  $('filter').value = saved?.searchText || '';
+  syncSearch();
   state.volLimit = VOL_PAGE;
   try { localStorage.setItem('hpeDashTableView', v); } catch { /* ignore */ }
   for (const b of document.querySelectorAll('.viewswitch button')) setOn(b, b.dataset.tview === v);

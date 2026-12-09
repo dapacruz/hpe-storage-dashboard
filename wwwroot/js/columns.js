@@ -1,5 +1,5 @@
 // Table columns for both views (Arrays, Volumes), CSV export, column order and visibility.
-import { $, SEV_RANK, STATUS_LABEL, TIB, el, forecastInfo, hwSev, iopsText, latText, pctText, qdText, rate, rowSev, size, tib, trendInfo } from './format.js';
+import { $, SEV_RANK, STATUS_LABEL, TIB, countedAlarms, el, forecastInfo, hwSev, iopsText, latText, onOff, pctText, qdText, rate, rowSev, size, tib, trendInfo } from './format.js';
 import { state } from './state.js';
 import { visibleRows } from './filters.js';
 import { render } from './main.js';
@@ -117,6 +117,22 @@ export const VOL_COLUMNS = [
     csv: v => [['Queue depth', v.spark.qdNow != null ? v.spark.qdNow.toFixed(2) : '']] }
 ];
 
+// Details that aren't columns but can be searched by name (desc:exchange; see search.js). aliases: extra names
+// for the field. free: plain search text matches it too, as it does every column.
+const ARRAY_FIELDS = [
+  { key: 'message',  label: 'Message', text: r => [r.Message], free: true },
+  { key: 'alarm',    label: 'Alarms', text: r => countedAlarms(r).map(a => `${a.Object ? a.Object + ': ' : ''}${a.Description || ''}`) },
+  { key: 'hardware', label: 'Hardware problems', aliases: ['hw'],
+    text: r => (r.Hardware?.Problems || []).map(p => `${p.Component}: ${p.Text}`) }
+];
+const VOL_FIELDS = [
+  { key: 'description', label: 'Description', aliases: ['desc'], text: v => [v.Description], free: true },
+  { key: 'target',      label: 'Target IQN', aliases: ['iqn'], text: v => [v.Target] },
+  { key: 'compression', label: 'Compression', aliases: ['cmp'], text: v => [onOff(v.Compression)] },
+  { key: 'dedupe',      label: 'Deduplication', aliases: ['dedup'], text: v => [onOff(v.Dedupe)] },
+  { key: 'limit',       label: 'Volume limit', text: v => [v.LimitPercent != null ? v.LimitPercent + '%' : null] }
+];
+
 export const sizeOrDash = b => b == null ? '—' : size(b);
 
 // A volume's encryption as the array UI words it: 'aes_256_xts' is AES-256-XTS.
@@ -166,9 +182,9 @@ export let COL = Object.fromEntries(COLUMNS.map(c => [c.key, c]));
 
 export const VIEWS = {
   // A browser with nothing saved shows the columns in the order they're defined (Default order goes back to
-  // that), less defaultHidden.
-  arrays:  { columns: ARRAY_COLUMNS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
-  volumes: { columns: VOL_COLUMNS,   ls: 'Vol', file: 'HPEVolumes', defaultHidden: ['pool', 'folder', 'policy', 'conns'] }
+  // that), less defaultHidden. fields: details searchable by name besides the columns.
+  arrays:  { columns: ARRAY_COLUMNS, fields: ARRAY_FIELDS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
+  volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   ls: 'Vol', file: 'HPEVolumes', defaultHidden: ['pool', 'folder', 'policy', 'conns'] }
 };
 
 // Switches the column set the table, column menu and CSV export use.

@@ -35,6 +35,12 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * **Table**, with an **Arrays** and a **Volumes** view:
   * Sort by any column (Ctrl+click for more levels), filter any column, and search all columns. Filters are
     case-insensitive regular expressions; a leading `!` means "not".
+  * **Field search**: `field:text` in the search box searches one field, including details that aren't columns,
+    e.g. `desc:exchange`, `!compression:on`, `volcoll:gold`, `desc:"two words"`. Field names are the column names
+    (any unambiguous start works); press ↓ in the box for the list. Suggestions offer field names as you type,
+    then the values present. Several terms must all match. Plain text still searches every column (plus a
+    volume's description or an array's message). In a volume's details, the search button beside a value finds
+    the volumes with the same value.
   * Show, hide and reorder columns with **Columns**; each view keeps its own choice. **Export CSV** saves what's
     shown.
   * Rows show sparklines for used space and performance, badges for alarms (`!`), hardware problems (`HW`) and
@@ -167,7 +173,8 @@ hour over the last 7 days.
 | `wwwroot\js\ui.js` | Error banner, toggle buttons, scrolling to the table or an array's row. |
 | `wwwroot\js\format.js` | Number/size/time formatting, severity helpers, sparklines, `$` and `el`. |
 | `wwwroot\js\columns.js` | Column definitions for both views, CSV export, column order and visibility. |
-| `wwwroot\js\filters.js` | Global filter, search, column and tile filters. |
+| `wwwroot\js\filters.js` | Global filter, column and tile filters, the visible rows. |
+| `wwwroot\js\search.js` | Table search: plain text and `field:text` terms, the suggestion list. |
 | `wwwroot\js\table.js` | The Arrays/Volumes table, its header and sorting, and the view switch. |
 | `wwwroot\js\tiles.js` | Status and fleet tiles, header line, tab icon. |
 | `wwwroot\js\alarms.js`, `events.js`, `logs.js` | The Alarms, Events and Logs panels. |

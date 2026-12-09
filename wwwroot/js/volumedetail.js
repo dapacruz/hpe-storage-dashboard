@@ -1,7 +1,7 @@
 // A volume's expanded details in the Volumes view: performance history (the same stacked charts as an array's:
 // IOPS, throughput, latency and queue depth, read and write, 24 hours or 7 days, from /api/volumeseries),
 // capacity, and where it lives.
-import { el, size, stamp } from './format.js';
+import { el, onOff, size, stamp } from './format.js';
 import { state } from './state.js';
 import { COLUMNS, volFree, volFreePct, volFreeSev, volUsed } from './columns.js';
 import { closeDetails, renderRows, rowAnim, showArray, untilLoaded } from './table.js';
@@ -117,18 +117,18 @@ export function volumeDetailRow(v) {
   }
   const free = volFree(v);
   const used = volUsed(v);
-  const onOff = b => b == null ? null : b ? 'On' : 'Off';
   cap.append(kv([
     ['Size', v.SizeBytes != null ? size(v.SizeBytes) : '—'],
     ['Volume limit', v.LimitPercent != null ? `${v.LimitPercent}% of size` +
-      (v.LimitPercent < 100 && v.SizeBytes > 0 ? ` (${size(v.SizeBytes * v.LimitPercent / 100)})` : '') : null],
+      (v.LimitPercent < 100 && v.SizeBytes > 0 ? ` (${size(v.SizeBytes * v.LimitPercent / 100)})` : '') : null,
+     ['limit', v.LimitPercent != null ? v.LimitPercent + '%' : null]],
     ['Volume usage', used != null ? `${size(used)}${v.SizeBytes > 0 ? ` (${(used / v.SizeBytes * 100).toFixed(0)}% used)` : ''}` : '—'],
     ['Free', free != null ? `${size(free)} (${fp.toFixed(1)}%)` : '—'],
     ['Snapshot usage', v.SnapBytes != null ? size(v.SnapBytes) : null],
     ['Snapshots', v.Snaps ?? null],
     ['Total usage', v.UsedBytes != null ? size(v.UsedBytes) : '—'],
-    ['Compression', onOff(v.Compression)],
-    ['Deduplication', onOff(v.Dedupe)]
+    ['Compression', onOff(v.Compression), ['compression', onOff(v.Compression)]],
+    ['Deduplication', onOff(v.Dedupe), ['dedupe', onOff(v.Dedupe)]]
   ]));
   cap.append(el('div', 'sub', 'As the array shows them: volume and snapshot usage before compression; total usage ' +
     'is what the volume and its snapshots take up on the array, after compression.'));
@@ -141,10 +141,11 @@ export function volumeDetailRow(v) {
   arrayLink.addEventListener('click', () => showArray(v.Array));
   const dl = kv([
     ['State', v.Online === false ? 'Offline' : v.Online === true ? 'Online' : 'Unknown'],
-    ['Description', v.Description],
-    ['Pool', v.Pool], ['Folder', v.Folder], ['Performance policy', v.Policy],
+    ['Description', v.Description, ['description', v.Description]],
+    ['Pool', v.Pool, ['pool', v.Pool]], ['Folder', v.Folder, ['folder', v.Folder]],
+    ['Performance policy', v.Policy, ['policy', v.Policy]],
     ['Connections', v.Connections ?? null],
-    [v.Target?.startsWith('iqn.') ? 'Target IQN' : 'Target', v.Target],
+    [v.Target?.startsWith('iqn.') ? 'Target IQN' : 'Target', v.Target, ['target', v.Target]],
     ['Read', at ? stamp(at) : null]
   ]);
   const arrayRow = [el('dt', '', 'Array'), el('dd')];
