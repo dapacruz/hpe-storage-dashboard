@@ -116,8 +116,15 @@ export function perfSeriesCard({ hours, setHours, cached, empty }) {
   const d = cached.data, pts = d.points || [];
   if (pts.length < 2) { card.append(el('div', 'none', empty)); return card; }
 
-  const W = 1000, H = 96, span = d.end - d.start;
-  const x = t => (t - d.start) / span * W;
+  // The time range drawn is the window asked for, except that an edge within normal sampling distance of the
+  // first or last point moves to that point, so the lines reach both sides: points sit a few minutes inside the
+  // window (an array's last read, a volume's mid-slot averages). A longer gap (no data then) still shows empty.
+  const steps = pts.slice(1).map((p, i) => p[0] - pts[i][0]).sort((a, b) => a - b);
+  const near = 2.5 * Math.max(d.interval, steps[steps.length >> 1] || 0);
+  const t0 = Math.abs(pts[0][0] - d.start) <= near ? pts[0][0] : d.start;
+  const t1 = Math.abs(d.end - pts[pts.length - 1][0]) <= near ? pts[pts.length - 1][0] : d.end;
+  const W = 1000, H = 96, span = t1 - t0;
+  const x = t => (t - t0) / span * W;
   const gap = d.interval * 2.5;       // a longer gap between points (array not read) breaks the lines
   const box = el('div', 'pcharts');
 
@@ -193,7 +200,7 @@ export function perfSeriesCard({ hours, setHours, cached, empty }) {
   const axis = el('div', 'axis');
   const fmtT = t => d.hours === 24 ? new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                                    : new Date(t * 1000).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-  for (let i = 0; i <= 4; i++) axis.append(el('span', '', fmtT(d.start + span * i / 4)));
+  for (let i = 0; i <= 4; i++) axis.append(el('span', '', fmtT(t0 + span * i / 4)));
   box.append(axis);
 
   // Shared crosshair and tooltip
@@ -204,12 +211,12 @@ export function perfSeriesCard({ hours, setHours, cached, empty }) {
     const svg = box.querySelector('svg'); const rect = svg.getBoundingClientRect();
     const fx = (ev.clientX - rect.left) / rect.width;
     if (fx < 0 || fx > 1) { cross.hidden = tip.hidden = true; return; }
-    const t = d.start + fx * span;
+    const t = t0 + fx * span;
     let best = 0;
     for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i][0] - t) <= Math.abs(pts[best][0] - t)) best = i;   // ties: the later point
     const p = pts[best];
     if (Math.abs(p[0] - t) > gap) { cross.hidden = tip.hidden = true; return; }
-    const px = (p[0] - d.start) / span * rect.width + (rect.left - box.getBoundingClientRect().left);
+    const px = (p[0] - t0) / span * rect.width + (rect.left - box.getBoundingClientRect().left);
     cross.style.left = px + 'px'; cross.hidden = false;
     tip.replaceChildren();
     const latest = d.latest && best === pts.length - 1;     // a volume's latest reading, as in the table (volumedetail.js)
