@@ -74,8 +74,9 @@ function New-DocxCell {
 }
 
 # A table: column widths (dxa), rows (each the joined cells), and its border style: Tiles (white gaps between
-# shaded tiles), Rules (horizontal rules between rows) or Open (no top rule; hairlines between rows and thin white
-# gaps between cells, for a table whose cells draw their own header rules). -HeaderRows repeat on each page.
+# shaded tiles), Rules (horizontal rules between rows) or Open (only a bottom rule and thin white gaps between
+# cells; the cells draw their own rules on their top edges, since Word draws a rule between rows a little inside the
+# bottom of a shaded cell, leaving a stripe of the shade under it). -HeaderRows repeat on each page.
 function New-DocxTable {
     param([int[]]$Widths, [object[]]$Rows, [ValidateSet('Tiles', 'Rules', 'Open')] [string]$Borders = 'Rules', [int]$HeaderRows = 0)
     $total = ($Widths | Measure-Object -Sum).Sum
@@ -84,7 +85,7 @@ function New-DocxTable {
         '<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="single" w:sz="36" w:space="0" w:color="FFFFFF"/>'
     }
     elseif ($Borders -eq 'Open') {
-        "<w:top w:val=""nil""/><w:left w:val=""nil""/><w:bottom w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:right w:val=""nil""/><w:insideH w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:insideV w:val=""single"" w:sz=""12"" w:space=""0"" w:color=""FFFFFF""/>"
+        "<w:top w:val=""nil""/><w:left w:val=""nil""/><w:bottom w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:right w:val=""nil""/><w:insideH w:val=""nil""/><w:insideV w:val=""single"" w:sz=""12"" w:space=""0"" w:color=""FFFFFF""/>"
     }
     else {
         "<w:top w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:left w:val=""nil""/><w:bottom w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:right w:val=""nil""/><w:insideH w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:insideV w:val=""nil""/>"
@@ -317,17 +318,20 @@ function New-DocxProtectionTable {
 
     $rule  = "$($c.Head):8"     # under group labels, above All data
     $heavy = "$($c.Head):12"    # under the column labels
+    $hair  = "$($c.Rule):4"     # between rows
     $text  = { param($t, [string]$Color, [double]$Size, [switch]$Bold, [string]$Align = 'center')
         New-DocxParagraph -Runs (New-DocxRun -Text $t -Bold:$Bold -Color $Color -Size $Size -NoProof) -Align $Align -After 0 -Tight }
     $gap   = { New-DocxCell -Width $gutter -TopBorder nil -BottomBorder nil -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight) }
     $share = {
-        param($Pct, [int]$Width, [bool]$Warm, [bool]$Total)
+        param($Pct, [int]$Width, [bool]$Warm, [bool]$Total, [bool]$First)
         $p = [double]$Pct
         $fill = $null
         $ramp = if ($Warm) { $script:DocxHeatWarm } else { $script:DocxHeat }
         if ($p -gt 0) { foreach ($step in $ramp) { if ($p -lt $step[0]) { $fill = $step[1]; break } } }
         $color = if ($p -ge 75) { 'FFFFFF' } elseif ($p -le 0) { $c.Muted } else { $c.Text }
-        New-DocxCell -Width $Width -Fill $fill -TopBorder $(if ($Total) { $rule } else { '' }) -Paragraphs (& $text (Format-SummaryShare $p) $color $size -Bold:($Total -or $p -ge 75))
+        # The row rule on the cell's top edge: gray over a plain cell, a white gap over a shaded one.
+        $top = if ($Total) { $rule } elseif ($First) { '' } elseif ($fill) { 'FFFFFF:8' } else { $hair }
+        New-DocxCell -Width $Width -Fill $fill -TopBorder $top -Paragraphs (& $text (Format-SummaryShare $p) $color $size -Bold:($Total -or $p -ge 75))
     }
 
     $rows = [System.Collections.Generic.List[string]]::new()
@@ -343,17 +347,19 @@ function New-DocxProtectionTable {
     }
     $rows.Add($top)
     $rows.Add($sub)
+    $first = $true
     foreach ($a in @($Protection.apps) + @($Protection.all)) {
         $isAll = $a.name -eq 'All data'
-        $edge  = if ($isAll) { $rule } else { '' }
+        $edge  = if ($isAll) { $rule } elseif ($first) { '' } else { $hair }
         $cells = (New-DocxCell -Width $appWidth -TopBorder $edge -Paragraphs (& $text $a.name $c.Text $size -Bold -Align left)) +
                  (New-DocxCell -Width $volWidth -TopBorder $edge -Paragraphs (& $text ([string]$a.volumes) $c.Muted $size -Bold:$isAll -Align right))
         foreach ($g in $groups) {
             $cells += & $gap
             $values = @(& $g.Values $a)
-            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $isAll }
+            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $isAll $first }
         }
         $rows.Add($cells)
+        $first = $false
     }
     New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 2 -Borders Open
 }
