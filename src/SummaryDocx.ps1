@@ -36,14 +36,15 @@ function New-DocxRun {
 
 # One paragraph of runs. Spacing is in points.
 function New-DocxParagraph {
-    param([string[]]$Runs, [string]$Style, [string]$Align, $Before, $After, [switch]$KeepNext, [switch]$Tight)
+    param([string[]]$Runs, [string]$Style, [string]$Align, $Before, $After, [switch]$KeepNext, [switch]$Tight, [double]$LineExact)
     $props = ''
     if ($Style) { $props += "<w:pStyle w:val=""$Style""/>" }
     if ($KeepNext) { $props += '<w:keepNext/>' }
     $spacing = ''
     if ($null -ne $Before) { $spacing += ' w:before="{0}"' -f [math]::Round($Before * 20) }
     if ($null -ne $After) { $spacing += ' w:after="{0}"' -f [math]::Round($After * 20) }
-    if ($Tight) { $spacing += ' w:line="240" w:lineRule="auto"' }
+    if ($LineExact) { $spacing += ' w:line="{0}" w:lineRule="exact"' -f [math]::Round($LineExact * 20) }    # points
+    elseif ($Tight) { $spacing += ' w:line="240" w:lineRule="auto"' }
     if ($spacing) { $props += "<w:spacing$spacing/>" }
     if ($Align) { $props += "<w:jc w:val=""$Align""/>" }
     if ($props) { $props = "<w:pPr>$props</w:pPr>" }
@@ -73,34 +74,36 @@ function New-DocxCell {
     '<w:tc><w:tcPr>{0}</w:tcPr>{1}</w:tc>' -f $props, ($Paragraphs -join '')
 }
 
-# A table: column widths (dxa), rows (each the joined cells), and its border style: Tiles (white gaps between
-# shaded tiles), Rules (horizontal rules between rows) or Open (only a bottom rule and thin white gaps between
-# cells; the cells draw their own rules on their top edges, since Word draws a rule between rows a little inside the
-# bottom of a shaded cell, leaving a stripe of the shade under it). -HeaderRows repeat on each page.
+# A table: column widths (dxa), rows (each the joined cells, or @{ Cells; Height } for a row of an exact height in
+# dxa), and its border style: Tiles (white gaps between shaded tiles), Rules (horizontal rules between rows) or
+# Spaced (no table borders; real gaps between cells, so no rule ever touches a shaded cell: Word draws such rules
+# slightly off at some zoom levels, leaving a stripe of the shade beside them). -HeaderRows repeat on each page.
 function New-DocxTable {
-    param([int[]]$Widths, [object[]]$Rows, [ValidateSet('Tiles', 'Rules', 'Open')] [string]$Borders = 'Rules', [int]$HeaderRows = 0)
+    param([int[]]$Widths, [object[]]$Rows, [ValidateSet('Tiles', 'Rules', 'Spaced')] [string]$Borders = 'Rules', [int]$HeaderRows = 0)
     $total = ($Widths | Measure-Object -Sum).Sum
     $rule  = $script:DocxColor.Rule
     $border = if ($Borders -eq 'Tiles') {
         '<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="single" w:sz="36" w:space="0" w:color="FFFFFF"/>'
     }
-    elseif ($Borders -eq 'Open') {
-        "<w:top w:val=""nil""/><w:left w:val=""nil""/><w:bottom w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:right w:val=""nil""/><w:insideH w:val=""nil""/><w:insideV w:val=""single"" w:sz=""12"" w:space=""0"" w:color=""FFFFFF""/>"
+    elseif ($Borders -eq 'Spaced') {
+        '<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/>'
     }
     else {
         "<w:top w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:left w:val=""nil""/><w:bottom w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:right w:val=""nil""/><w:insideH w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:insideV w:val=""nil""/>"
     }
     $margins = if ($Borders -eq 'Tiles') { '<w:top w:w="40" w:type="dxa"/><w:left w:w="140" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="100" w:type="dxa"/>' }
-               elseif ($Borders -eq 'Open') { '<w:top w:w="60" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="70" w:type="dxa"/>' }
+               elseif ($Borders -eq 'Spaced') { '<w:top w:w="0" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="70" w:type="dxa"/>' }
                else { '<w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/>' }
     $sb = [System.Text.StringBuilder]::new()
-    [void]$sb.Append("<w:tbl><w:tblPr><w:tblW w:w=""$total"" w:type=""dxa""/><w:tblBorders>$border</w:tblBorders><w:tblLayout w:type=""fixed""/><w:tblCellMar>$margins</w:tblCellMar>")
+    [void]$sb.Append("<w:tbl><w:tblPr><w:tblW w:w=""$total"" w:type=""dxa""/>$(if ($Borders -eq 'Spaced') { '<w:tblCellSpacing w:w="15" w:type="dxa"/>' })<w:tblBorders>$border</w:tblBorders><w:tblLayout w:type=""fixed""/><w:tblCellMar>$margins</w:tblCellMar>")
     [void]$sb.Append('<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr><w:tblGrid>')
     foreach ($w in $Widths) { [void]$sb.Append("<w:gridCol w:w=""$w""/>") }
     [void]$sb.Append('</w:tblGrid>')
     for ($i = 0; $i -lt $Rows.Count; $i++) {
-        $rowProps = if ($i -lt $HeaderRows) { '<w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' } else { '<w:trPr><w:cantSplit/></w:trPr>' }
-        [void]$sb.Append("<w:tr>$rowProps$($Rows[$i])</w:tr>")
+        $row = $Rows[$i]; $height = ''
+        if ($row -is [System.Collections.IDictionary]) { $height = "<w:trHeight w:val=""$($row.Height)"" w:hRule=""exact""/>"; $row = $row.Cells }
+        $rowProps = if ($i -lt $HeaderRows) { "<w:trPr><w:cantSplit/>$height<w:tblHeader/></w:trPr>" } else { "<w:trPr><w:cantSplit/>$height</w:trPr>" }
+        [void]$sb.Append("<w:tr>$rowProps$row</w:tr>")
     }
     [void]$sb.Append('</w:tbl>')
     $sb.ToString()
@@ -316,25 +319,31 @@ function New-DocxProtectionTable {
     $size = if ($need -gt $room) { 8 } else { 9 }
     $widths = @($appWidth, $volWidth) + @(foreach ($g in $groups) { $gutter; foreach ($col in $g.Columns) { $g.Width } })
 
-    $rule  = "$($c.Head):8"     # under group labels, above All data
+    # Rules only on unshaded cells (the header, Application and Volumes); the shares are tiles with white gaps
+    # between them, and the rule above All data is a thin dark row.
+    $rule  = "$($c.Head):8"     # under group labels
     $heavy = "$($c.Head):12"    # under the column labels
-    $hair  = "$($c.Rule):4"     # between rows
-    $text  = { param($t, [string]$Color, [double]$Size, [switch]$Bold, [string]$Align = 'center')
-        New-DocxParagraph -Runs (New-DocxRun -Text $t -Bold:$Bold -Color $Color -Size $Size -NoProof) -Align $Align -After 0 -Tight }
+    $hair  = "$($c.Rule):4"     # between rows, under Application and Volumes
+    $blank = 'F3F5F7'           # a share of none
+    # The cells have no top or bottom margin: Word paints a shaded cell's margins apart from its text, and at some
+    # zoom levels a hairline seam shows between them. A body row's height comes from an exact line height instead,
+    # and a header cell's from paragraph spacing.
+    $text  = { param($t, [string]$Color, [double]$Size, [switch]$Bold, [string]$Align = 'center', [switch]$Body)
+        $run = New-DocxRun -Text $t -Bold:$Bold -Color $Color -Size $Size -NoProof
+        if ($Body) { New-DocxParagraph -Runs $run -Align $Align -Before 0 -After 0 -LineExact 17 }
+        else { New-DocxParagraph -Runs $run -Align $Align -Before 3 -After 3 -Tight } }
     $gap   = { New-DocxCell -Width $gutter -TopBorder nil -BottomBorder nil -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight) }
     $share = {
-        param($Pct, [int]$Width, [bool]$Warm, [bool]$Total, [bool]$First)
+        param($Pct, [int]$Width, [bool]$Warm, [bool]$Total)
         $p = [double]$Pct
-        $fill = $null
+        $fill = $blank
         $ramp = if ($Warm) { $script:DocxHeatWarm } else { $script:DocxHeat }
         if ($p -gt 0) { foreach ($step in $ramp) { if ($p -lt $step[0]) { $fill = $step[1]; break } } }
         $color = if ($p -ge 75) { 'FFFFFF' } elseif ($p -le 0) { $c.Muted } else { $c.Text }
-        # The row rule on the cell's top edge: gray over a plain cell, a white gap over a shaded one.
-        $top = if ($Total) { $rule } elseif ($First) { '' } elseif ($fill) { 'FFFFFF:8' } else { $hair }
-        New-DocxCell -Width $Width -Fill $fill -TopBorder $top -Paragraphs (& $text (Format-SummaryShare $p) $color $size -Bold:($Total -or $p -ge 75))
+        New-DocxCell -Width $Width -Fill $fill -Paragraphs (& $text (Format-SummaryShare $p) $color $size -Bold:($Total -or $p -ge 75) -Body)
     }
 
-    $rows = [System.Collections.Generic.List[string]]::new()
+    $rows = [System.Collections.Generic.List[object]]::new()
     $top = (New-DocxCell -Width $appWidth -VMerge restart -VAlign bottom -Paragraphs (& $text 'Application' $c.Text 8 -Bold -Align left)) +
            (New-DocxCell -Width $volWidth -VMerge restart -VAlign bottom -Paragraphs (& $text 'Volumes' $c.Text 8 -Bold -Align right))
     $sub = (New-DocxCell -Width $appWidth -VMerge continue -BottomBorder $heavy -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight)) +
@@ -347,21 +356,37 @@ function New-DocxProtectionTable {
     }
     $rows.Add($top)
     $rows.Add($sub)
-    $first = $true
-    foreach ($a in @($Protection.apps) + @($Protection.all)) {
-        $isAll = $a.name -eq 'All data'
-        $edge  = if ($isAll) { $rule } elseif ($first) { '' } else { $hair }
-        $cells = (New-DocxCell -Width $appWidth -TopBorder $edge -Paragraphs (& $text $a.name $c.Text $size -Bold -Align left)) +
-                 (New-DocxCell -Width $volWidth -TopBorder $edge -Paragraphs (& $text ([string]$a.volumes) $c.Muted $size -Bold:$isAll -Align right))
+    $apps = @($Protection.apps)
+    for ($r = 0; $r -lt $apps.Count; $r++) {
+        $a = $apps[$r]
+        $under = if ($r -lt $apps.Count - 1) { $hair } else { '' }
+        $cells = (New-DocxCell -Width $appWidth -BottomBorder $under -Paragraphs (& $text $a.name $c.Text $size -Bold -Align left -Body)) +
+                 (New-DocxCell -Width $volWidth -BottomBorder $under -Paragraphs (& $text ([string]$a.volumes) $c.Muted $size -Align right -Body))
         foreach ($g in $groups) {
             $cells += & $gap
             $values = @(& $g.Values $a)
-            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $isAll $first }
+            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $false }
         }
         $rows.Add($cells)
-        $first = $false
     }
-    New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 2 -Borders Open
+    # The rule above All data: a thin row of dark cells (gutters stay white).
+    $thin  = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>'
+    $ruled = (New-DocxCell -Width $appWidth -Fill $c.Head -Paragraphs $thin) + (New-DocxCell -Width $volWidth -Fill $c.Head -Paragraphs $thin)
+    foreach ($g in $groups) {
+        $ruled += New-DocxCell -Width $gutter -Paragraphs $thin
+        foreach ($col in $g.Columns) { $ruled += New-DocxCell -Width $g.Width -Fill $c.Head -Paragraphs $thin }
+    }
+    $rows.Add(@{ Cells = $ruled; Height = 30 })
+    $a = $Protection.all
+    $cells = (New-DocxCell -Width $appWidth -Paragraphs (& $text $a.name $c.Text $size -Bold -Align left -Body)) +
+             (New-DocxCell -Width $volWidth -Paragraphs (& $text ([string]$a.volumes) $c.Muted $size -Bold -Align right -Body))
+    foreach ($g in $groups) {
+        $cells += & $gap
+        $values = @(& $g.Values $a)
+        for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $true }
+    }
+    $rows.Add($cells)
+    New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 2 -Borders Spaced
 }
 
 # The whole document as bytes.
