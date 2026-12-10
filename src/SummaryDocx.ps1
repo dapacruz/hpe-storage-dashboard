@@ -281,6 +281,26 @@ function New-DocxFooter {
      '<w:r><w:t xml:space="preserve">{0}  ·  Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>') -f (ConvertTo-DocxText $Text)
 }
 
+# The width of text in Arial Bold at a size in points, in dxa, with 15% to spare (Word sets it a little wider, and cell spacing takes some).
+$DocxBoldWidths = [System.Collections.Generic.Dictionary[char, int]]::new()
+foreach ($pair in @(
+        ' 278', '( 333', ') 333', '% 889', '- 333', '– 556', '< 584', '. 278', ', 278', '/ 278', ': 333', '& 722',
+        'A 722', 'B 722', 'C 722', 'D 722', 'E 667', 'F 611', 'G 778', 'H 722', 'I 278', 'J 556', 'K 722', 'L 611', 'M 833',
+        'N 722', 'O 778', 'P 667', 'Q 778', 'R 722', 'S 667', 'T 611', 'U 722', 'V 667', 'W 944', 'X 667', 'Y 667', 'Z 611',
+        'a 556', 'b 611', 'c 556', 'd 611', 'e 556', 'f 333', 'g 611', 'h 611', 'i 278', 'j 278', 'k 556', 'l 278', 'm 889',
+        'n 611', 'o 611', 'p 611', 'q 611', 'r 389', 's 556', 't 333', 'u 611', 'v 556', 'w 778', 'x 556', 'y 556', 'z 500')) {
+    $DocxBoldWidths[$pair[0]] = [int]$pair.Substring(2)
+}
+function Measure-DocxText {
+    param([string]$Text, [double]$Size)
+    $em = 0
+    foreach ($ch in $Text.ToCharArray()) {
+        $w = 0
+        $em += if ([char]::IsDigit($ch)) { 556 } elseif ($script:DocxBoldWidths.TryGetValue($ch, [ref]$w)) { $w } else { 667 }
+    }
+    [int][math]::Ceiling($em / 1000 * $Size * 20 * 1.15)
+}
+
 # The protection table: Application, Volumes, then the snapshot frequency, retention and disaster recovery columns.
 # Each group is labeled over a thin dark rule, with a white gutter between groups; shares are shaded blue by size,
 # and unprotected shares orange, since they are a risk rather than coverage.
@@ -293,30 +313,54 @@ function New-DocxProtectionTable {
         @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local only', 'Unprotected'); Values = { param($a) $a.replicated, $a.local, $a.unprotected }; Warm = 2; Unit = 1.1 }
     ) | Where-Object -FilterScript { $_.Columns.Count })
     $nData   = 0; foreach ($g in $groups) { $nData += $g.Columns.Count }
-    $appWidth = 1600; $volWidth = 900; $gutter = 120
-    # Widths from the labels, so no word breaks: a column fits its label (bold 8 pt, about 90 dxa a character,
-    # plus the cell margins) and a group fits its label (bold 8.5 pt, about 95 dxa a character) on two lines.
-    # What's left is shared out evenly; with too many columns all of them shrink (and the text with them).
+    # Widths from the labels, measured in Arial Bold, so a column label never wraps: each column fits its label
+    # (8 pt), each group its label (8.5 pt) on two lines, and Application its longest name (9 pt). Short of room,
+    # group labels may take more lines, then Application gives up width; with far too many columns everything
+    # shrinks (and the shares go to 8 pt).
+    $pad    = 180    # cell margins, cell spacing and a little slack
+    $gutter = 100
+    $widest = { param([string[]]$Texts, [double]$Size) ($Texts | ForEach-Object -Process { Measure-DocxText -Text $_ -Size $Size } | Measure-Object -Maximum).Maximum + $pad }
     $twoLines = {
-        param([string]$Label)
+        param([string]$Label, [double]$Size)
         $words = $Label -split ' '
-        $best = $Label.Length
+        $best = Measure-DocxText -Text $Label -Size $Size
         for ($i = 1; $i -lt $words.Count; $i++) {
-            $best = [math]::Min($best, [math]::Max(($words[0..($i - 1)] -join ' ').Length, ($words[$i..($words.Count - 1)] -join ' ').Length))
+            $best = [math]::Min($best, [math]::Max((Measure-DocxText -Text ($words[0..($i - 1)] -join ' ') -Size $Size), (Measure-DocxText -Text ($words[$i..($words.Count - 1)] -join ' ') -Size $Size)))
         }
-        $best
+        $best + $pad
     }
-    $need = 0
+    $appMin   = 1100
+    $appWidth = [math]::Max($appMin, [math]::Min(2000, (& $widest (@(@($Protection.apps).name) + 'Application') 9)))
+    $volWidth = & $widest @('Volumes', '000') 8
+    $need = 0; $want = 0
     foreach ($g in $groups) {
         if (-not $g.ContainsKey('Warm')) { $g.Warm = -1 }
-        $g.Width = [math]::Max(760, ($g.Columns | ForEach-Object -Process { "$_".Length * 90 + 140 } | Measure-Object -Maximum).Maximum)
-        $g.Width = [math]::Max($g.Width, [math]::Ceiling(((& $twoLines $g.Label) * 95 + 140) / $g.Columns.Count))
-        $need += $g.Width * $g.Columns.Count
+        $n = $g.Columns.Count
+        $g.Width = [math]::Max(700, (& $widest $g.Columns 8))                                                 # columns
+        $g.Width = [math]::Max($g.Width, [math]::Ceiling((& $widest ($g.Label -split ' ') 8.5) / $n))         # longest word
+        $g.Want  = [math]::Max($g.Width, [math]::Ceiling((& $twoLines $g.Label 8.5) / $n))                    # two lines
+        $need += $g.Width * $n; $want += $g.Want * $n
     }
     $room = 9648 - $appWidth - $volWidth - $gutter * $groups.Count
-    if ($need -le $room) { $extra = [math]::Floor(($room - $need) / [math]::Max(1, $nData)); foreach ($g in $groups) { $g.Width += $extra } }
-    else { foreach ($g in $groups) { $g.Width = [int][math]::Floor($g.Width * $room / $need) } }
-    $size = if ($need -gt $room) { 8 } else { 9 }
+    if ($need -gt $room -and $appWidth -gt $appMin) {
+        $give = [math]::Min($appWidth - $appMin, $need - $room)
+        $appWidth -= $give; $room += $give
+    }
+    $size = 9
+    if ($want -le $room) {
+        foreach ($g in $groups) { $g.Width = $g.Want }
+        $extra = [math]::Floor(($room - $want) / [math]::Max(1, $nData))
+        foreach ($g in $groups) { $g.Width += $extra }
+    }
+    elseif ($need -le $room) {
+        # Part of the way to two-line group labels, in proportion.
+        $f = ($room - $need) / ($want - $need)
+        foreach ($g in $groups) { $g.Width = [int][math]::Floor($g.Width + ($g.Want - $g.Width) * $f) }
+    }
+    else {
+        foreach ($g in $groups) { $g.Width = [int][math]::Floor($g.Width * $room / $need) }
+        $size = 8
+    }
     $widths = @($appWidth, $volWidth) + @(foreach ($g in $groups) { $gutter; foreach ($col in $g.Columns) { $g.Width } })
 
     # Rules only on unshaded cells (the header, Application and Volumes); the shares are tiles with white gaps
