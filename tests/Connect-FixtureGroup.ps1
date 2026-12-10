@@ -7,7 +7,7 @@ Stands in for Connect-HPEGroup.ps1 in tests: "logs in" to a folder of recorded r
 .DESCRIPTION
 Takes the same parameters as Connect-HPEGroup.ps1, so the dashboard runs it unchanged
 (Start-HPEStorageDashboard.ps1 -ConnectScript). It loads a small module with the toolkit commands the
-dashboard uses (Get-NSGroup, Get-NSArray, Get-NSAlarm, Get-NSVolume, Get-NSEvent, Disconnect-NSGroup, and the
+dashboard uses (Get-NSGroup, Get-NSArray, Get-NSAlarm, Get-NSVolume, Get-NSEvent, Get-NSSoftwareVersion, Disconnect-NSGroup, and the
 unexported REST helper Invoke-NimbleStorageRestAPI), each answering from a folder under tests\fixtures.
 
 Which folder an array name gets, and anything that should go wrong with it, comes from the JSON file named in
@@ -188,6 +188,16 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             Where-Object -FilterScript { (-not $id -or $_.id -eq $id) -and (-not $severity -or $_.severity -eq $severity) }
     }
 
+    function Get-NSSoftwareVersion {
+        <#
+        .SYNOPSIS
+        The recorded software versions (installed, downloaded, available); nothing when none were recorded.
+        #>
+        [CmdletBinding()]
+        param()
+        Read-Fixture -File 'software_versions.json' | Write-Output
+    }
+
     function Disconnect-NSGroup {
         <#
         .SYNOPSIS
@@ -197,5 +207,5 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
         param()
     }
 
-    Export-ModuleMember -Function Get-NSGroup, Get-NSArray, Get-NSAlarm, Get-NSVolume, Get-NSEvent, Disconnect-NSGroup
+    Export-ModuleMember -Function Get-NSGroup, Get-NSArray, Get-NSAlarm, Get-NSVolume, Get-NSEvent, Get-NSSoftwareVersion, Disconnect-NSGroup
 } | Import-Module -Global -Force

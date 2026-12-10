@@ -662,12 +662,32 @@ $collector = {
                         }
                         if ($members.Count -eq 0) { $detailErrors.Add('Member arrays: not available (see the model lookup).') }
 
+                        # NimbleOS versions as the array's software update page lists them: the installed one and
+                        # any downloaded or available (as of the array's last check with HPE).
+                        $softwareInfo = $null
+                        if (Get-Command -Name Get-NSSoftwareVersion -ErrorAction SilentlyContinue) {
+                            try {
+                                $softwareInfo = @(foreach ($sv in @(Get-NSSoftwareVersion -ErrorAction Stop)) {
+                                    if ($null -eq $sv) { continue }
+                                    [ordered]@{
+                                        Name      = [string](& $readProp $sv 'name')       # installed, downloaded, available
+                                        Version   = [string](& $readProp $sv 'version')
+                                        Blacklist = & $readProp $sv 'blacklist_reason'      # set when HPE withdrew the release
+                                    }
+                                })
+                            }
+                            catch {
+                                $detailErrors.Add("Software versions: $($_.Exception.Message)")
+                            }
+                        }
+
                         $dashRow.DetailsAt = (Get-Date).ToString('o')
                         $dashRow.Details   = [ordered]@{
                             CollectedAt = $dashRow.DetailsAt
                             Group       = $groupInfo
                             Members     = $memberInfo
                             Volumes     = $volumeInfo
+                            Software    = $softwareInfo
                             Errors      = $detailErrors.ToArray()
                         }
                     }

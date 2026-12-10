@@ -113,8 +113,12 @@ saved, open support cases, recommendation), key findings, then numbered sections
   (default 0) and the section 2 text (blank = *No open support cases.*), InfoSight's recommendation and its detail
   (e.g. *Add capacity* / *Populate drive Bank B*), controller CPU %, and extra findings (one per line; the first
   sentence is bold). They are kept in `summary-notes.json` (`-SummaryNotesFile`) and used in the page, the Word
-  document and the email. Without a recommendation, one is worked out from capacity: *Add capacity* at the warning
-  level or when the forecast fills the array within 180 days, otherwise *None*.
+  document and the email. Without a recommendation, one is worked out: *Add capacity* at the warning level or when
+  the forecast fills the array within 180 days, *Update NimbleOS* when the array's software update list (what the
+  web UI's upgrade page shows) offers a newer release, or its members differ, otherwise *None needed*. If that list
+  can't be read, an older NimbleOS than another monitored array counts instead. The tile's label says which kind it is:
+  hardware, software or both (under *None needed*, "Hardware or software upgrade"). A typed-in recommendation is classified by its wording
+  (NimbleOS, firmware, software or release is software; capacity, drives, shelves or controllers are hardware).
 
 Where the figures come from:
 
@@ -127,7 +131,7 @@ Where the figures come from:
 | Key findings: snapshot overhead | The group's snapshot and volume usage (after compression, before deduplication); the application with the most snapshot data and its usual retention. |
 | Key findings: unconnected volumes | Online volumes with no host connections, and offline volumes, leaving out replicas on a replication destination. |
 | Key findings: drives | The hardware scan: drives in use and spare, RAID rebuilds, drive problems and the most-worn SSD (SMART 177, 100 = new). |
-| Key findings: NimbleOS | The version against the newest one on any monitored array (the arrays don't report HPE's newest release), and group members on different versions. |
+| Key findings: NimbleOS | The array's software update list (`Get-NSSoftwareVersion`: installed, downloaded, available; withdrawn releases ignored), as of the array's last check with HPE. If it can't be read, the version against the newest one on any monitored array. Also group members on different versions. |
 | Support cases, CPU, InfoSight recommendation | Typed-in notes. |
 
 ## Email alerts

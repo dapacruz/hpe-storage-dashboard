@@ -330,145 +330,163 @@ function Get-SummaryPerformance {
     }
 }
 
-# A NimbleOS version string ("6.1.2.502-1057650-opt") as a comparable [version], or $null.
-function ConvertTo-SummaryVersion {
-    param([string]$Text)
-    $m = [regex]::Match("$Text", '^\d+(\.\d+){1,3}')
-    if ($m.Success) { [version]$m.Value } else { $null }
-}
-
-# What the extra key findings need, from data already collected: thin provisioning (volume sizes against
-# capacity), snapshot overhead, volumes no host is connected to, drive health, and the NimbleOS version against
-# the other monitored arrays (the arrays don't report the newest release HPE offers, so "behind" means behind the
-# newest version in this fleet).
-function Get-SummaryEstate {
-    param([string]$Name, $Row, $GroupDetails, $Savings, $Protection)
-
-    $field = { param($o, $n) if ($null -ne $o) { Get-FieldValue -Object $o -Name $n } else { $null } }
-    $volumes = @()
-    $latest = $null
-    if ($script:volumeLatest.TryGetValue($Name, [ref]$latest)) { $volumes = @($latest.Volumes) }
-    $capacityBytes = [double](& $field $Row 'CapacityBytes')
-
-    # Thin provisioning: what the volumes promise against the space the array has. At the current data reduction,
-    # filling them would need provisioned / reduction ratio of physical space.
-    $provisioning = [ordered]@{ available = $false }
-    if ($volumes.Count -and $capacityBytes -gt 0) {
-        $provisioned = 0.0; $written = 0.0
-        foreach ($v in $volumes) { $provisioned += [double](& $field $v 'SizeBytes'); $written += [double](& $field $v 'UsedBytes') }
-        if ($provisioned -gt 0) {
-            $ratio = if ($Savings.available -and $Savings.ratio -gt 0) { [double]$Savings.ratio } else { $null }
-            $provisioning = [ordered]@{
-                available        = $true
-                provisionedBytes = $provisioned
-                capacityBytes    = $capacityBytes
-                overcommit       = $provisioned / $capacityBytes
-                reductionRatio   = $ratio
-                effective        = if ($ratio) { $provisioned / $ratio / $capacityBytes } else { $null }
-            }
-        }
-    }
-
-    # Snapshot overhead: the group's snapshot usage against volume usage (both after data reduction), and the
-    # application holding the most snapshot data (by the volumes' snapshot usage).
-    $snapshots = [ordered]@{ available = $false }
-    $snap = & $field $GroupDetails 'SnapshotUsageBytes'; $vol = & $field $GroupDetails 'VolumeUsageBytes'
-    if ($null -ne $snap -and $null -ne $vol -and ([double]$snap + [double]$vol) -gt 0) {
-        $byApp = @{}; $totalSnap = 0.0
-        foreach ($v in $volumes) {
-            $b = [double](& $field $v 'SnapBytes')
-            if ($b -le 0) { continue }
-            $app = Get-SummaryAppName -Volume $v
-            $byApp[$app] = [double]$byApp[$app] + $b; $totalSnap += $b
-        }
-        $topApp = $null; $topPct = $null; $topRetain = $null
-        if ($totalSnap -gt 0) {
-            $topApp = @($byApp.Keys | Sort-Object -Property { $byApp[$_] } -Descending)[0]
-            $topPct = $byApp[$topApp] / $totalSnap * 100
-            if ($Protection.available) {
-                $a = @($Protection.apps | Where-Object -FilterScript { $_.name -eq $topApp }) | Select-Object -First 1
-                if ($a) {
-                    $ri = Get-SummaryTopColumn -Shares $a.retain
-                    if ($ri -ge 0) { $topRetain = $Protection.retainColumns[$ri].label }
-                }
-            }
-        }
-        $snapshots = [ordered]@{
-            available   = $true
-            snapBytes   = [double]$snap
-            volumeBytes = [double]$vol
-            pct         = [double]$snap / ([double]$snap + [double]$vol) * 100
-            topApp      = $topApp
-            topAppPct   = $topPct
-            topRetain   = $topRetain
-        }
-    }
-
-    # Volumes no host is connected to (online, not a replication destination), and offline volumes.
-    $idle = [ordered]@{ available = $false }
-    if ($volumes.Count -and @($volumes | Where-Object -FilterScript { $null -ne (& $field $_ 'Connections') }).Count) {
-        $unconnected = @($volumes | Where-Object -FilterScript {
-                (& $field $_ 'Online') -ne $false -and $null -ne (& $field $_ 'Connections') -and [int](& $field $_ 'Connections') -eq 0 -and
-                "$(& $field $_ 'ReplicationRole')" -notmatch 'downstream'
-            } | Sort-Object -Property { [double](& $field $_ 'UsedBytes') } -Descending)
-        $used = 0.0; foreach ($v in $unconnected) { $used += [double](& $field $v 'UsedBytes') }
-        $idle = [ordered]@{
-            available = $true
-            volumes   = $volumes.Count
-            count     = $unconnected.Count
-            usedBytes = $used
-            top       = @($unconnected | Select-Object -First 3 | ForEach-Object -Process { [ordered]@{ name = [string](& $field $_ 'Name'); usedBytes = [double](& $field $_ 'UsedBytes') } })
+# A NimbleOS version string ("6.1.2.502-1057650-opt") as a comparable [version], or $null.
+function ConvertTo-SummaryVersion {
+    param([string]$Text)
+    $m = [regex]::Match("$Text", '^\d+(\.\d+){1,3}')
+    if ($m.Success) { [version]$m.Value } else { $null }
+}
+
+# What the extra key findings need, from data already collected: thin provisioning (volume sizes against
+# capacity), snapshot overhead, volumes no host is connected to, drive health, and whether a newer NimbleOS is
+# offered: from the array's own software update list (Get-NSSoftwareVersion: installed, downloaded, available),
+# or, when that couldn't be read, from the newest version on the other monitored arrays.
+function Get-SummaryEstate {
+    param([string]$Name, $Row, $GroupDetails, $Savings, $Protection)
+
+    $field = { param($o, $n) if ($null -ne $o) { Get-FieldValue -Object $o -Name $n } else { $null } }
+    $volumes = @()
+    $latest = $null
+    if ($script:volumeLatest.TryGetValue($Name, [ref]$latest)) { $volumes = @($latest.Volumes) }
+    $capacityBytes = [double](& $field $Row 'CapacityBytes')
+
+    # Thin provisioning: what the volumes promise against the space the array has. At the current data reduction,
+    # filling them would need provisioned / reduction ratio of physical space.
+    $provisioning = [ordered]@{ available = $false }
+    if ($volumes.Count -and $capacityBytes -gt 0) {
+        $provisioned = 0.0; $written = 0.0
+        foreach ($v in $volumes) { $provisioned += [double](& $field $v 'SizeBytes'); $written += [double](& $field $v 'UsedBytes') }
+        if ($provisioned -gt 0) {
+            $ratio = if ($Savings.available -and $Savings.ratio -gt 0) { [double]$Savings.ratio } else { $null }
+            $provisioning = [ordered]@{
+                available        = $true
+                provisionedBytes = $provisioned
+                capacityBytes    = $capacityBytes
+                overcommit       = $provisioned / $capacityBytes
+                reductionRatio   = $ratio
+                effective        = if ($ratio) { $provisioned / $ratio / $capacityBytes } else { $null }
+            }
+        }
+    }
+
+    # Snapshot overhead: the group's snapshot usage against volume usage (both after data reduction), and the
+    # application holding the most snapshot data (by the volumes' snapshot usage).
+    $snapshots = [ordered]@{ available = $false }
+    $snap = & $field $GroupDetails 'SnapshotUsageBytes'; $vol = & $field $GroupDetails 'VolumeUsageBytes'
+    if ($null -ne $snap -and $null -ne $vol -and ([double]$snap + [double]$vol) -gt 0) {
+        $byApp = @{}; $totalSnap = 0.0
+        foreach ($v in $volumes) {
+            $b = [double](& $field $v 'SnapBytes')
+            if ($b -le 0) { continue }
+            $app = Get-SummaryAppName -Volume $v
+            $byApp[$app] = [double]$byApp[$app] + $b; $totalSnap += $b
+        }
+        $topApp = $null; $topPct = $null; $topRetain = $null
+        if ($totalSnap -gt 0) {
+            $topApp = @($byApp.Keys | Sort-Object -Property { $byApp[$_] } -Descending)[0]
+            $topPct = $byApp[$topApp] / $totalSnap * 100
+            if ($Protection.available) {
+                $a = @($Protection.apps | Where-Object -FilterScript { $_.name -eq $topApp }) | Select-Object -First 1
+                if ($a) {
+                    $ri = Get-SummaryTopColumn -Shares $a.retain
+                    if ($ri -ge 0) { $topRetain = $Protection.retainColumns[$ri].label }
+                }
+            }
+        }
+        $snapshots = [ordered]@{
+            available   = $true
+            snapBytes   = [double]$snap
+            volumeBytes = [double]$vol
+            pct         = [double]$snap / ([double]$snap + [double]$vol) * 100
+            topApp      = $topApp
+            topAppPct   = $topPct
+            topRetain   = $topRetain
+        }
+    }
+
+    # Volumes no host is connected to (online, not a replication destination), and offline volumes.
+    $idle = [ordered]@{ available = $false }
+    if ($volumes.Count -and @($volumes | Where-Object -FilterScript { $null -ne (& $field $_ 'Connections') }).Count) {
+        $unconnected = @($volumes | Where-Object -FilterScript {
+                (& $field $_ 'Online') -ne $false -and $null -ne (& $field $_ 'Connections') -and [int](& $field $_ 'Connections') -eq 0 -and
+                "$(& $field $_ 'ReplicationRole')" -notmatch 'downstream'
+            } | Sort-Object -Property { [double](& $field $_ 'UsedBytes') } -Descending)
+        $used = 0.0; foreach ($v in $unconnected) { $used += [double](& $field $v 'UsedBytes') }
+        $idle = [ordered]@{
+            available = $true
+            volumes   = $volumes.Count
+            count     = $unconnected.Count
+            usedBytes = $used
+            top       = @($unconnected | Select-Object -First 3 | ForEach-Object -Process { [ordered]@{ name = [string](& $field $_ 'Name'); usedBytes = [double](& $field $_ 'UsedBytes') } })
             # (a replication destination's replicas are offline by design)
-            offline   = @($volumes | Where-Object -FilterScript { (& $field $_ 'Online') -eq $false -and "$(& $field $_ 'ReplicationRole')" -notmatch 'downstream' }).Count
-        }
-    }
-
-    # Drives, from the hardware scan: counts, rebuilds, the most-worn SSD (SMART 177, 100 = new) and drive problems.
-    $drives = [ordered]@{ available = $false }
-    $hw = & $field $Row 'Hardware'
-    $disks = & $field $hw 'Disks'
-    if ($null -ne $disks -and [int](& $field $disks 'Total') -gt 0) {
-        $problems = @(@(& $field $hw 'Problems') | Where-Object -FilterScript { $null -ne $_ -and "$(& $field $_ 'Component')" -like 'Disk *' } |
-            ForEach-Object -Process { '{0}: {1}' -f (& $field $_ 'Component'), (& $field $_ 'Text') })
-        $drives = [ordered]@{
-            available  = $true
-            total      = [int](& $field $disks 'Total')
-            inUse      = [int](& $field $disks 'InUse')
-            spare      = [int](& $field $disks 'Spare')
-            ssd        = [int](& $field $disks 'Ssd')
-            rebuilding = [int](& $field $disks 'Rebuilding')
-            minSsdLife = & $field $disks 'MinSsdLife'
-            problems   = $problems
-        }
-    }
-
-    # NimbleOS: against the newest version on any monitored array, and whether the group's members differ.
-    $firmware = [ordered]@{ available = $false }
-    $mine = ConvertTo-SummaryVersion (& $field $Row 'Version')
-    if ($null -ne $mine) {
-        $others = @(foreach ($r in $script:snapshot.Rows) {
-                if ($r.Name -eq $Name) { continue }
-                $v = ConvertTo-SummaryVersion (Get-FieldValue -Object $r -Name 'Version')
-                if ($null -ne $v) { $v }
-            })
-        $newest = @(@($others) + $mine | Sort-Object -Descending)[0]
-        $members = @(@(& $field (& $field $Row 'Details') 'Members') | Where-Object -FilterScript { $null -ne $_ } |
-            ForEach-Object -Process { "$(& $field $_ 'Version')" } | Where-Object -FilterScript { $_ } | Sort-Object -Unique)
-        $firmware = [ordered]@{
-            available    = $true
-            version      = [string](& $field $Row 'Version')
-            fleet        = $others.Count + 1
-            newest       = $newest.ToString()
-            behind       = $mine -lt $newest
-            onNewest     = @($others | Where-Object -FilterScript { $_ -eq $newest }).Count
-            sameAsMine   = @($others | Where-Object -FilterScript { $_ -eq $mine }).Count
-            mixedMembers = @(if ($members.Count -gt 1) { $members })
-        }
-    }
-
-    [ordered]@{ provisioning = $provisioning; snapshots = $snapshots; idle = $idle; drives = $drives; firmware = $firmware }
-}
-
+            offline   = @($volumes | Where-Object -FilterScript { (& $field $_ 'Online') -eq $false -and "$(& $field $_ 'ReplicationRole')" -notmatch 'downstream' }).Count
+        }
+    }
+
+    # Drives, from the hardware scan: counts, rebuilds, the most-worn SSD (SMART 177, 100 = new) and drive problems.
+    $drives = [ordered]@{ available = $false }
+    $hw = & $field $Row 'Hardware'
+    $disks = & $field $hw 'Disks'
+    if ($null -ne $disks -and [int](& $field $disks 'Total') -gt 0) {
+        $problems = @(@(& $field $hw 'Problems') | Where-Object -FilterScript { $null -ne $_ -and "$(& $field $_ 'Component')" -like 'Disk *' } |
+            ForEach-Object -Process { '{0}: {1}' -f (& $field $_ 'Component'), (& $field $_ 'Text') })
+        $drives = [ordered]@{
+            available  = $true
+            total      = [int](& $field $disks 'Total')
+            inUse      = [int](& $field $disks 'InUse')
+            spare      = [int](& $field $disks 'Spare')
+            ssd        = [int](& $field $disks 'Ssd')
+            rebuilding = [int](& $field $disks 'Rebuilding')
+            minSsdLife = & $field $disks 'MinSsdLife'
+            problems   = $problems
+        }
+    }
+
+    # NimbleOS: a newer release the array offers (the newest; downloaded before available; withdrawn ones left
+    # out), else the newest version on any monitored array; and whether the group's members differ.
+    $firmware = [ordered]@{ available = $false }
+    $mine = ConvertTo-SummaryVersion (& $field $Row 'Version')
+    $software = @(@(& $field (& $field $Row 'Details') 'Software') | Where-Object -FilterScript { $null -ne $_ })
+    $installed = @($software | Where-Object -FilterScript { (& $field $_ 'Name') -eq 'installed' }) | Select-Object -First 1
+    if ($installed) {
+        $iv = ConvertTo-SummaryVersion (& $field $installed 'Version')
+        if ($null -ne $iv) { $mine = $iv } else { $installed = $null }
+    }
+    $offer = $null
+    if ($installed) {
+        $offer = @($software | Where-Object -FilterScript {
+                (& $field $_ 'Name') -in 'downloaded', 'available' -and -not (& $field $_ 'Blacklist') -and
+                $null -ne ($v = ConvertTo-SummaryVersion (& $field $_ 'Version')) -and $v -gt $mine
+            } | Sort-Object -Property @{ Expression = { ConvertTo-SummaryVersion (& $field $_ 'Version') }; Descending = $true },
+                @{ Expression = { (& $field $_ 'Name') -eq 'downloaded' }; Descending = $true }) | Select-Object -First 1
+    }
+    if ($null -ne $mine) {
+        $others = @(foreach ($r in $script:snapshot.Rows) {
+                if ($r.Name -eq $Name) { continue }
+                $v = ConvertTo-SummaryVersion (Get-FieldValue -Object $r -Name 'Version')
+                if ($null -ne $v) { $v }
+            })
+        $newest = @(@($others) + $mine | Sort-Object -Descending)[0]
+        $members = @(@(& $field (& $field $Row 'Details') 'Members') | Where-Object -FilterScript { $null -ne $_ } |
+            ForEach-Object -Process { "$(& $field $_ 'Version')" } | Where-Object -FilterScript { $_ } | Sort-Object -Unique)
+        $firmware = [ordered]@{
+            available    = $true
+            version      = $(if ($installed) { [string](& $field $installed 'Version') } else { [string](& $field $Row 'Version') })
+            source       = $(if ($installed) { 'array' } else { 'fleet' })    # where "newer" comes from
+            offered      = $(if ($offer) { (ConvertTo-SummaryVersion (& $field $offer 'Version')).ToString() } else { $null })
+            offeredState = $(if ($offer) { [string](& $field $offer 'Name') } else { $null })    # downloaded or available
+            fleet        = $others.Count + 1
+            newest       = $newest.ToString()
+            behind       = $(if ($installed) { $null -ne $offer } else { $mine -lt $newest })
+            onNewest     = @($others | Where-Object -FilterScript { $_ -eq $newest }).Count
+            sameAsMine   = @($others | Where-Object -FilterScript { $_ -eq $mine }).Count
+            mixedMembers = @(if ($members.Count -gt 1) { $members })
+        }
+    }
+
+    [ordered]@{ provisioning = $provisioning; snapshots = $snapshots; idle = $idle; drives = $drives; firmware = $firmware }
+}
+
 # Everything an array's executive summary shows, as one ordered dictionary (the /api/summary JSON, and the input to
 # the Word document and the email). $null when the array isn't in the inventory.
 function Get-ExecutiveSummary {
@@ -556,16 +574,49 @@ function Get-ExecutiveSummary {
         if ($advice -match 'capacity|drive|disk|shelf|expan|bank') { $capacityConcern = $true }
         if ($advice -match 'controller|cpu|performance|cache') { $perfConcern = $true }
     }
-    $recommendation = if ($notes.recommendation) {
-        [ordered]@{ headline = $notes.recommendation; label = 'Upgrade recommended'; detail = $notes.recommendationDetail; derived = $false }
+    # The upgrade tile: what to do (headline), whether it's a hardware or software upgrade (label) and why (detail).
+    # A recommendation typed in from InfoSight is classified by its wording; without one, adding capacity is worked
+    # out from capacity, and updating NimbleOS from the version being behind the newest one in the fleet.
+    $fw = $estate.firmware
+    $softwareDue = $fw.available -and ($fw.behind -or $fw.mixedMembers.Count)
+    $labelOf = {
+        param([bool]$Hardware, [bool]$Software)
+        if ($Hardware -and $Software) { 'Hardware and software upgrades recommended' }
+        elseif ($Software) { 'Software upgrade recommended' }
+        elseif ($Hardware) { 'Hardware upgrade recommended' }
+        else { 'Hardware or software upgrade' }    # under "None needed"
     }
-    elseif ($capacityConcern) {
-        $why = if ($null -ne $capacity.daysToFull -and $capacity.daysToFull -gt 0) { 'Full in about {0} days at the current rate' -f [math]::Round($capacity.daysToFull) }
-               else { '{0}% free' -f [math]::Round([double]$capacity.freePct, 1) }
-        [ordered]@{ headline = 'Add capacity'; label = 'Upgrade recommended'; detail = $(if ($notes.recommendationDetail) { $notes.recommendationDetail } else { $why }); derived = $true }
+    $recommendation = if ($notes.recommendation) {
+        $none = $notes.recommendation -match '^\s*(none|no\b|n/a)'
+        $isSoftware = -not $none -and $advice -match 'nimbleos|firmware|software|release|\bos\b|patch'
+        $isHardware = -not $none -and $advice -match 'capacity|drive|disk|shelf|expan|bank|controller|cpu|cache|hardware|memory|ssd|flash'
+        if (-not $none -and -not $isSoftware -and -not $isHardware) { $isHardware = $true }    # unclear wording: an upgrade of the array
+        [ordered]@{ headline = $notes.recommendation; label = & $labelOf $isHardware $isSoftware; detail = $notes.recommendationDetail; derived = $false
+            kind = if ($isHardware -and $isSoftware) { 'both' } elseif ($isSoftware) { 'software' } elseif ($isHardware) { 'hardware' } else { 'none' } }
+    }
+    elseif ($capacityConcern -or $softwareDue) {
+        $why = @()
+        if ($capacityConcern) {
+            $why += if ($null -ne $capacity.daysToFull -and $capacity.daysToFull -gt 0) { 'full in about {0} days at the current rate' -f [math]::Round($capacity.daysToFull) }
+                    else { '{0}% free' -f [math]::Round([double]$capacity.freePct, 1) }
+        }
+        if ($softwareDue) {
+            $why += if ($fw.mixedMembers.Count) { 'group members run different NimbleOS versions' }
+                    elseif ($fw.source -eq 'array') { 'NimbleOS {0} → {1} ({2})' -f (ConvertTo-SummaryVersion $fw.version), $fw.offered, $fw.offeredState }
+                    else { 'NimbleOS {0} → {1} (newest in the fleet)' -f (ConvertTo-SummaryVersion $fw.version), $fw.newest }
+        }
+        $detail = if ($notes.recommendationDetail) { $notes.recommendationDetail } else { $t = $why -join '; '; $t.Substring(0, 1).ToUpper() + $t.Substring(1) }
+        [ordered]@{
+            headline = if ($capacityConcern -and $softwareDue) { 'Add capacity, update NimbleOS' } elseif ($capacityConcern) { 'Add capacity' } else { 'Update NimbleOS' }
+            label    = & $labelOf $capacityConcern $softwareDue
+            detail   = $detail
+            derived  = $true
+            kind     = if ($capacityConcern -and $softwareDue) { 'both' } elseif ($capacityConcern) { 'hardware' } else { 'software' }
+        }
     }
     else {
-        [ordered]@{ headline = 'None'; label = 'Upgrade recommended'; detail = $(if ($notes.recommendationDetail) { $notes.recommendationDetail } else { 'Capacity and performance are within limits' }); derived = $true }
+        $ok = if ($fw.available -and ($fw.source -eq 'array' -or $fw.fleet -gt 1)) { 'Capacity, performance and NimbleOS are fine' } else { 'Capacity and performance are fine' }
+        [ordered]@{ headline = 'None needed'; label = & $labelOf $false $false; detail = $(if ($notes.recommendationDetail) { $notes.recommendationDetail } else { $ok }); derived = $true; kind = 'none' }
     }
 
     # Open support cases: the count (0 unless entered) and the section's text, typed in or the default for the count.
@@ -850,10 +901,20 @@ function Get-SummaryFinding {
 
     # NimbleOS version
     $fw = $est.firmware
-    if ($fw.available -and ($fw.fleet -gt 1 -or $fw.mixedMembers.Count)) {
+    if ($fw.available -and ($fw.source -eq 'array' -or $fw.fleet -gt 1 -or $fw.mixedMembers.Count)) {
         $mine = (ConvertTo-SummaryVersion $fw.version).ToString()
         if ($fw.mixedMembers.Count) {
             [ordered]@{ lead = 'Group members run different NimbleOS versions.'; text = '{0}. Finish the upgrade so every member runs the same release.' -f (Join-SummaryList $fw.mixedMembers) }
+        }
+        elseif ($fw.source -eq 'array' -and $fw.behind) {
+            [ordered]@{
+                lead = 'A newer NimbleOS release is available.'
+                text = 'This array runs {0}; {1} is {2}. Review the release notes on HPE InfoSight before upgrading.' -f $mine, $fw.offered,
+                    $(if ($fw.offeredState -eq 'downloaded') { 'downloaded to the array and ready to install' } else { 'available from HPE' })
+            }
+        }
+        elseif ($fw.source -eq 'array') {
+            [ordered]@{ lead = 'NimbleOS is up to date.'; text = 'This array runs {0}; its software update list offers no newer release.' -f $mine }
         }
         elseif ($fw.behind) {
             [ordered]@{

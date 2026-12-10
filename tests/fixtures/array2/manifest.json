@@ -23,6 +23,11 @@
       "rows": 0
     },
     {
+      "file": "software_versions.json",
+      "call": "Get-NSSoftwareVersion",
+      "rows": 2
+    },
+    {
       "file": "rest-controllers-0.json",
       "call": "controllers/detail?",
       "rows": 2,

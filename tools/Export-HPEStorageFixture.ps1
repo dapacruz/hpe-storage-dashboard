@@ -250,6 +250,7 @@ for ($i = 0; $i -lt $ArrayNameOrIPAddress.Count; $i++) {
         Add-Capture -Fixture $fixture -File 'group.json' -Resource 'group' -Call 'Get-NSGroup' -Data $group
         Save-Cmdlet -Fixture $fixture -File 'arrays.json' -Resource 'arrays' -Call 'Get-NSArray' -Script { Get-NSArray -ErrorAction Stop }
         Save-Cmdlet -Fixture $fixture -File 'alarms.json' -Resource 'alarms' -Call 'Get-NSAlarm' -Script { Get-NSAlarm -ErrorAction Stop }
+        Save-Cmdlet -Fixture $fixture -File 'software_versions.json' -Resource 'software_versions' -Call 'Get-NSSoftwareVersion' -Script { Get-NSSoftwareVersion -ErrorAction Stop }
 
         foreach ($resource in 'controllers', 'shelves', 'disks') {
             $null = Save-RestPages -Fixture $fixture -Label $resource -Resource $resource -OmitFirstStartRow

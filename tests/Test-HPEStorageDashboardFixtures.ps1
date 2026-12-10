@@ -326,6 +326,8 @@ try {
         $label = "/api/summary for $($scenario.Target) ($($scenario.Fixture))"
         Assert-That -Condition ($summary.title -like 'HPE * Executive Summary') -Message "$label title '$($summary.title)' doesn't start with HPE"
         Assert-That -Condition ($null -ne $summary.recommendation.headline) -Message "$label has no recommendation"
+        $expectedLabel = @{ none = 'Hardware or software upgrade'; hardware = 'Hardware upgrade recommended'; software = 'Software upgrade recommended'; both = 'Hardware and software upgrades recommended' }[$summary.recommendation.kind]
+        Assert-That -Condition ($summary.recommendation.label -eq $expectedLabel) -Message "$label recommendation '$($summary.recommendation.headline)' is labeled '$($summary.recommendation.label)' for kind '$($summary.recommendation.kind)'"
         Assert-That -Condition ($summary.support.cases -eq 0 -and $summary.support.text -eq 'No open support cases.') -Message "$label doesn't default to no open support cases"
         Assert-That -Condition ($summary.performance.window -like '*Pacific Time') -Message "$label doesn't name its performance window in Pacific Time"
         Assert-That -Condition (-not @($summary.findings | Where-Object -FilterScript { $_.lead -like '*support case*' })) -Message "$label repeats no open support cases in its key findings"
@@ -336,6 +338,20 @@ try {
         if ($summary.estate.snapshots.available) { Assert-That -Condition (@($leads -match '^Snapshot(s use| overhead)').Count -eq 1) -Message "$label has no snapshot overhead finding" }
         if ($summary.estate.drives.available) { Assert-That -Condition (@($leads -match '^Drives ').Count -eq 1) -Message "$label has no drive finding" }
         if ($summary.estate.firmware.available -and $summary.estate.firmware.fleet -gt 1) { Assert-That -Condition (@($leads -match 'NimbleOS').Count -eq 1) -Message "$label has no NimbleOS finding" }
+        # NimbleOS: the array's own software update list decides when the fixture has one (the newest offered
+        # release, older and installed ones ignored); without one, the newest version in the fleet does.
+        $fw = $summary.estate.firmware
+        $expectedFw = @{ array3 = @('array', $null, $null); array2 = @('array', '6.1.2.800', 'downloaded'); array1 = @('array', '6.1.2.800', 'available'); array4 = @('fleet', $null, $null) }[$scenario.Fixture]
+        if ($fw.available -and $expectedFw) {
+            Assert-That -Condition ($fw.source -eq $expectedFw[0] -and $fw.offered -eq $expectedFw[1] -and $fw.offeredState -eq $expectedFw[2]) -Message "$label NimbleOS is '$($fw.source)' offered '$($fw.offered)' ($($fw.offeredState)); expected $($expectedFw -join ', ')"
+            if ($fw.source -eq 'array') {
+                $want = if ($fw.offered) { 'A newer NimbleOS release is available.' } else { 'NimbleOS is up to date.' }
+                Assert-That -Condition (@($leads -eq $want).Count -eq 1 -or $fw.mixedMembers.Count) -Message "$label has no '$want' finding"
+                if ($fw.offered -and -not $summary.notes.recommendation) {
+                    Assert-That -Condition ($summary.recommendation.kind -in 'software', 'both' -and $summary.recommendation.detail -like "*→ $($fw.offered) ($($fw.offeredState))*") -Message "$label recommendation '$($summary.recommendation.headline)' / '$($summary.recommendation.detail)' doesn't name the offered release"
+                }
+            }
+        }
         if ($summary.estate.idle.available -and $summary.estate.idle.count -gt 0) { Assert-That -Condition (@($leads -match 'no host connections').Count -eq 1) -Message "$label has no unconnected volume finding" }
         if ($scenario.Expect -in 'healthy', 'hardware') {
             Assert-That -Condition ($summary.savings.available) -Message "$label has no space savings"
@@ -385,6 +401,7 @@ try {
     Assert-That -Condition ($saved.StatusCode -eq 200) -Message "Saving summary notes answered $($saved.StatusCode): $($saved.Content)"
     $after = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($noteTarget))"
     Assert-That -Condition ($after.notes.supportCases -eq 2 -and $after.recommendation.headline -eq 'Add capacity' -and -not $after.recommendation.derived) -Message 'Saved summary notes are not used in the summary'
+    Assert-That -Condition ($after.recommendation.label -eq 'Hardware upgrade recommended') -Message "A typed-in 'Add capacity' is labeled '$($after.recommendation.label)'"
     Assert-That -Condition (@($after.findings | Where-Object -FilterScript { $_.lead -eq 'Firmware is current.' }).Count -eq 1) -Message 'A typed-in finding is missing from the summary'
     Assert-That -Condition ($after.concerns.capacity) -Message 'An "Add capacity" recommendation does not count as a capacity concern'
     Assert-That -Condition ($after.support.text -eq '2 open support cases.' -and -not $after.support.custom) -Message "Open support cases text is '$($after.support.text)', expected the default for 2"
