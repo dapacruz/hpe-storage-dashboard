@@ -1,0 +1,40 @@
+{
+  "startRow": 0,
+  "endRow": 3,
+  "totalRows": 3,
+  "data": [
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-1",
+      "period": 1,
+      "period_unit": "hours",
+      "num_retain": 168,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": ""
+    },
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-1",
+      "period": 1,
+      "period_unit": "days",
+      "num_retain": 30,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": ""
+    },
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-2",
+      "period": 6,
+      "period_unit": "hours",
+      "num_retain": 672,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": "replication-partner-1"
+    }
+  ]
+}

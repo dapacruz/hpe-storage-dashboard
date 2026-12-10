@@ -5,15 +5,18 @@
   "data": [
     {
       "name": "default",
-      "compress": true
+      "compress": true,
+      "app_category": "Unassigned"
     },
     {
       "name": "perfpolicy-1",
-      "compress": true
+      "compress": true,
+      "app_category": "Virtual Server"
     },
     {
       "name": "perfpolicy-6",
-      "compress": false
+      "compress": false,
+      "app_category": "Other"
     }
   ]
 }

@@ -67,7 +67,7 @@
     },
     {
       "file": "rest-volume_collections-0.json",
-      "call": "volume_collections/detail?fields=name,replication_partner&startRow=0",
+      "call": "volume_collections/detail?fields=id,name,replication_partner&startRow=0",
       "rows": 3,
       "keptRows": 3,
       "startRow": 0,
@@ -77,13 +77,23 @@
     },
     {
       "file": "rest-performance_policies-0.json",
-      "call": "performance_policies/detail?fields=name,compress&startRow=0",
+      "call": "performance_policies/detail?fields=name,compress,app_category&startRow=0",
       "rows": 4,
       "keptRows": 4,
       "startRow": 0,
       "endRow": 4,
       "totalRows": 4,
       "note": "Written by hand, not captured: names from the volume pages, partners matching the volumes' owners."
+    },
+    {
+      "file": "rest-protection_schedules-0.json",
+      "call": "protection_schedules/detail?fields=volcoll_or_prottmpl_type,volcoll_or_prottmpl_id,period,period_unit,num_retain,at_time,until_time,days,downstream_partner&startRow=0",
+      "rows": 4,
+      "keptRows": 4,
+      "startRow": 0,
+      "endRow": 4,
+      "totalRows": 4,
+      "note": "Written by hand, not captured: one or more schedules for each volume collection on the volume pages."
     },
     {
       "file": "rest-events-critical-0.json",

@@ -48,6 +48,7 @@
         <option value="tokyo-day">Tokyo Night Day</option>
         <option value="tokyo-storm">Tokyo Night Storm</option>
       </select>
+      <button id="summariesBtn" class="ghost" type="button" aria-haspopup="dialog" title="Executive summary for each array: view and print, or email them as Word documents">Executive summaries</button>
       <button id="refresh" type="button" title="Collect fresh data from every array now, including the detail-panel data. (Reloading the browser page only re-reads what the server already has.)"><span class="spin"></span><span>Collect Now</span></button>
     </div>
   </header>
@@ -215,6 +216,26 @@
   <div class="fpop-err" id="fpopErr" hidden></div>
   <div class="fpop-hint">Case-insensitive · prefix <kbd>!</kbd> to exclude · <kbd>Enter</kbd> or <kbd>Esc</kbd> to close</div>
 </div>
+<dialog id="sumDialog" class="sumdlg" aria-labelledby="sumTitle">
+  <div class="sumdlg-head">
+    <h2 id="sumTitle">Executive summaries</h2>
+    <button type="button" class="ghost" id="sumClose" aria-label="Close">✕</button>
+  </div>
+  <p class="sumdlg-hint">Open an array's summary to view or print it and to type in its notes (support cases, InfoSight's
+    recommendation). Or tick arrays and email their summaries as Word documents, one email with a document per array.</p>
+  <div class="sumdlg-tools">
+    <button type="button" class="ghost" id="sumAll">Select all</button>
+    <button type="button" class="ghost" id="sumNone">Select none</button>
+    <span class="sumdlg-count" id="sumCount"></span>
+  </div>
+  <ul class="sumlist" id="sumList"></ul>
+  <label class="sumto">To <input type="text" id="sumTo" spellcheck="false" autocomplete="off" placeholder="name@example.com, …"></label>
+  <div class="sumdlg-foot">
+    <span class="sumstatus" id="sumStatus" role="status"></span>
+    <button type="button" class="ghost" id="sumSendSel">Email selected</button>
+    <button type="button" id="sumSendAll" title="Generate a summary for every array and email them">Generate all and email</button>
+  </div>
+</dialog>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -462,22 +462,65 @@ $collector = {
                                 Latency    = if (($vri + $vwi) -gt 0) { ($vrl * $vri + $vwl * $vwi) / ($vri + $vwi) } else { $null }
                             }
                         }
-                        # A volume's replication partner is its volume collection's, and its compression its performance
-                        # policy's. Both lists are small; without them those two details show as unknown.
+                        # A volume's replication partner is its volume collection's, and its compression and application
+                        # category its performance policy's. Both lists are small; without them those details show as unknown.
                         $partnerOf  = @{}
                         $compressOf = @{}
+                        $appOf      = @{}
+                        $volcollIds = @{}    # volume collection id -> name, to place protection schedules
                         try {
-                            foreach ($vc in (& $readRestList $toolkit 'volume_collections/detail' @('name', 'replication_partner'))) {
-                                $partnerOf[[string](& $readProp $vc 'name')] = & $readProp $vc 'replication_partner'
+                            foreach ($vc in (& $readRestList $toolkit 'volume_collections/detail' @('id', 'name', 'replication_partner'))) {
+                                $vcName = [string](& $readProp $vc 'name')
+                                $partnerOf[$vcName] = & $readProp $vc 'replication_partner'
+                                $vcId = & $readProp $vc 'id'
+                                if ($vcId) { $volcollIds[[string]$vcId] = $vcName }
                             }
                         }
                         catch { $partnerOf = $null }
                         try {
-                            foreach ($policyRow in (& $readRestList $toolkit 'performance_policies/detail' @('name', 'compress'))) {
-                                $compressOf[[string](& $readProp $policyRow 'name')] = & $readProp $policyRow 'compress'
+                            foreach ($policyRow in (& $readRestList $toolkit 'performance_policies/detail' @('name', 'compress', 'app_category'))) {
+                                $policyName = [string](& $readProp $policyRow 'name')
+                                $compressOf[$policyName] = & $readProp $policyRow 'compress'
+                                $appOf[$policyName]      = & $readProp $policyRow 'app_category'
                             }
                         }
-                        catch { $compressOf = $null }
+                        catch { $compressOf = $null; $appOf = $null }
+
+                        # Snapshot schedules, for the executive summary's data protection: per volume collection, the
+                        # shortest snapshot interval, the longest local retention and whether any schedule replicates.
+                        # Retention is how long num_retain snapshots last at the schedule's rate, counting only its
+                        # hours (at_time..until_time) and days. $null when the schedules can't be read (unknown).
+                        $protectionOf = @{}
+                        try {
+                            $unitSeconds = @{ minutes = 60; hours = 3600; days = 86400; weeks = 604800 }
+                            $scheduleFields = @('volcoll_or_prottmpl_type', 'volcoll_or_prottmpl_id', 'period', 'period_unit', 'num_retain',
+                                'at_time', 'until_time', 'days', 'downstream_partner')
+                            foreach ($sched in (& $readRestList $toolkit 'protection_schedules/detail' $scheduleFields)) {
+                                if ([string](& $readProp $sched 'volcoll_or_prottmpl_type') -ne 'volume_collection') { continue }
+                                $vcName = $volcollIds[[string](& $readProp $sched 'volcoll_or_prottmpl_id')]
+                                if ($null -eq $vcName) { continue }
+                                $periodSec = [double](& $readProp $sched 'period') * [double]$unitSeconds[[string](& $readProp $sched 'period_unit')]
+                                $retain    = [double](& $readProp $sched 'num_retain')
+                                if ($periodSec -le 0) { continue }
+                                $dayList  = [string](& $readProp $sched 'days')
+                                $dayCount = if (-not $dayList -or $dayList -eq 'all') { 7 } else { @($dayList -split ',' | Where-Object -FilterScript { $_.Trim() }).Count }
+                                if ($dayCount -lt 1) { $dayCount = 7 }
+                                $perWeek = if ($periodSec -lt 86400) {
+                                    $from = [double](& $readProp $sched 'at_time'); $until = [double](& $readProp $sched 'until_time')
+                                    $perDay = if ($until -gt $from) { [math]::Floor(($until - $from) / $periodSec) + 1 } else { 86400 / $periodSec }
+                                    $perDay * $dayCount
+                                }
+                                elseif ($periodSec -eq 86400) { $dayCount }
+                                else { 604800 / $periodSec }
+                                $retainSec = if ($perWeek -gt 0) { $retain / $perWeek * 604800 } else { 0 }
+                                $p = $protectionOf[$vcName]
+                                if ($null -eq $p) { $p = @{ Every = [double]::MaxValue; Retain = 0.0; Replicated = $false }; $protectionOf[$vcName] = $p }
+                                if ($retain -gt 0 -and $periodSec -lt $p.Every) { $p.Every = $periodSec }
+                                if ($retainSec -gt $p.Retain) { $p.Retain = $retainSec }
+                                if (& $readProp $sched 'downstream_partner') { $p.Replicated = $true }
+                            }
+                        }
+                        catch { $protectionOf = $null }
 
                         # Every volume, for the table's Volumes view. Volumes without stats (offline) are listed too.
                         # Units: size is MiB on the REST API, usage in bytes; stats as above.
@@ -493,6 +536,16 @@ $collector = {
                             }
                             $policy  = & $readProp $v 'perfpolicy_name'
                             $volcoll = & $readProp $v 'volcoll_name'
+                            # Snapshot interval and retention in seconds: 0 when the volume has no snapshot schedule,
+                            # $null when unknown (the schedules couldn't be read).
+                            $snapEvery = $null; $snapRetain = $null; $snapReplicated = $null
+                            if ($null -ne $protectionOf -and $null -ne $partnerOf) {
+                                $prot = if ($volcoll) { $protectionOf[[string]$volcoll] } else { $null }
+                                $hasSnaps = $null -ne $prot -and $prot.Every -lt [double]::MaxValue
+                                $snapEvery      = if ($hasSnaps) { $prot.Every } else { 0 }
+                                $snapRetain     = if ($hasSnaps) { [math]::Round($prot.Retain) } else { 0 }
+                                $snapReplicated = ($null -ne $prot -and $prot.Replicated) -or [bool]($volcoll -and $partnerOf[[string]$volcoll])
+                            }
                             $volumeList.Add([pscustomobject]@{
                                 Name        = [string](& $readProp $v 'name')
                                 Pool        = & $readProp $v 'pool_name'
@@ -513,6 +566,10 @@ $collector = {
                                 Description = & $readProp $v 'description'
                                 Target      = & $readProp $v 'target_name'    # iSCSI IQN or Fibre Channel WWNN
                                 Compression = if ($policy -and $compressOf) { $compressOf[[string]$policy] } else { $null }
+                                AppCategory = if ($policy -and $appOf) { $appOf[[string]$policy] } else { $null }    # e.g. 'Exchange', 'Virtual Server'
+                                SnapEvery   = $snapEvery
+                                SnapRetain  = $snapRetain
+                                SnapReplicated = $snapReplicated
                                 Dedupe      = & $readProp $v 'dedupe_enabled'
                                 LimitPercent = & $readProp $v 'limit'    # usage limit, % of size
                                 ReadIops    = $vri; WriteIops = $vwi; ReadThroughput = $vrt; WriteThroughput = $vwt

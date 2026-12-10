@@ -4,10 +4,12 @@
   "totalRows": 2,
   "data": [
     {
+      "id": "id-volcoll-1",
       "name": "volcoll-1",
       "replication_partner": ""
     },
     {
+      "id": "id-volcoll-2",
       "name": "volcoll-2",
       "replication_partner": "replication-partner-1"
     }

@@ -12,6 +12,7 @@ import { loadPerfMap, renderPerfHead, renderPerfMap, savePerfPrefs } from './per
 import { loadDetail, loadPerfSeries } from './detail.js';
 import { scrollBehavior, showError } from './ui.js';
 import { syncSearch, wireSearchBox } from './search.js';
+import { initSummaries } from './summaries.js';
 
 export function render() { renderScopebar(); renderHead(); renderTiles(); renderFleet(); renderFleetPerf(); renderVolumePerf(); renderRows(); renderMeta(); updateIcon(); renderAlarmsHead(); renderEventsHead(); renderLogsHead(); renderPerfHead(); }
 
@@ -71,6 +72,7 @@ export async function load(force) {
 
 export function wireEvents() {
   $('refresh').addEventListener('click', () => { state.collecting = true; renderMeta(); load(true); });
+  initSummaries();
 
   const theme = $('theme');
   theme.value = document.documentElement.dataset.theme || '';

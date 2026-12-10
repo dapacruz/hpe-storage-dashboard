@@ -145,7 +145,7 @@ Set-Content -LiteralPath $runner -Value @"
     -PingCount 1 -PingTimeoutMilliseconds 500 -ConnectAttempts 1 -LogTimeoutSeconds 60 ``
     -CacheFile $(& $data 'cache.json') -HistoryFile $(& $data 'history.json') -LogCacheFile $(& $data 'logs.json') ``
     -PerfHistoryFile $(& $data 'perf.json') -VolumePerfFile $(& $data 'volperf.json') -VolumeHistoryFile $(& $data 'volhist.bin') ``
-    -EventFile $(& $data 'events.json') -LogPath $(& $data 'log')
+    -EventFile $(& $data 'events.json') -SummaryNotesFile $(& $data 'summary-notes.json') -LogPath $(& $data 'log')
 "@
 
 $serverLog = Join-Path -Path $work -ChildPath 'server.log'
@@ -318,6 +318,76 @@ try {
         Assert-That -Condition ($null -ne $perfMap -and $perfMap.metric -eq $metric) -Message "/api/perfmap?metric=$metric answered for '$($perfMap.metric)'"
     }
 
+    # ----- Executive summaries ----------------------------------------------------------------------------
+
+    foreach ($scenario in $scenarios) {
+        $summary = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($scenario.Target))"
+        if ($null -eq $summary) { continue }
+        $label = "/api/summary for $($scenario.Target) ($($scenario.Fixture))"
+        Assert-That -Condition ($summary.title -like '* Executive Summary') -Message "$label has no title"
+        Assert-That -Condition ($null -ne $summary.recommendation.headline) -Message "$label has no recommendation"
+        if ($scenario.Expect -in 'healthy', 'hardware') {
+            Assert-That -Condition ($summary.savings.available) -Message "$label has no space savings"
+            Assert-That -Condition ($summary.protection.available) -Message "$label has no data protection: $($summary.protection.reason)"
+            Assert-That -Condition (@($summary.findings).Count -ge 3) -Message "$label has $(@($summary.findings).Count) findings"
+            Assert-That -Condition (@($summary.protectionNotes).Count -ge 3) -Message "$label has $(@($summary.protectionNotes).Count) protection notes"
+            if ($summary.protection.available) {
+                $all = $summary.protection.all
+                $total = [double]$all.local + [double]$all.replicated + [double]$all.unprotected
+                Assert-That -Condition ([math]::Abs($total - 100) -lt 0.01) -Message "$label protection adds up to $total%, not 100%"
+                Assert-That -Condition (@($summary.protection.freqColumns).Count -ge 1) -Message "$label has no snapshot interval columns"
+            }
+        }
+        if ($scenario.Expect -eq 'restDown') {
+            Assert-That -Condition (-not $summary.protection.available -and $summary.protection.reason) -Message "$label claims protection data without a volume list"
+        }
+
+        # The Word document: a zip whose document part parses as XML and names the array group.
+        $docx = Get-Page -Path "/api/summary/docx?array=$([uri]::EscapeDataString($scenario.Target))"
+        Assert-That -Condition ($docx.StatusCode -eq 200) -Message "$label .docx answered $($docx.StatusCode)"
+        if ($docx.StatusCode -ne 200) { continue }
+        Assert-That -Condition ([string]$docx.Headers['Content-Disposition'] -like 'attachment; filename=*.docx*') -Message "$label .docx isn't offered as a download"
+        try {
+            $zip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new([byte[]]$docx.Content), [System.IO.Compression.ZipArchiveMode]::Read)
+            $parts = @($zip.Entries.FullName)
+            foreach ($part in '[Content_Types].xml', 'word/document.xml', 'word/styles.xml') {
+                Assert-That -Condition ($parts -contains $part) -Message "$label .docx has no $part"
+            }
+            foreach ($entry in $zip.Entries) {
+                $reader = [System.IO.StreamReader]::new($entry.Open())
+                try { $xml = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+                if ($entry.FullName -eq 'word/document.xml') {
+                    Assert-That -Condition ($xml.OuterXml -match [regex]::Escape([System.Security.SecurityElement]::Escape($summary.group))) -Message "$label .docx doesn't name $($summary.group)"
+                }
+            }
+            $zip.Dispose()
+        }
+        catch {
+            Assert-That -Condition $false -Message "$label .docx is not a valid package: $($_.Exception.Message)"
+        }
+    }
+
+    # Notes: saved, cleaned, and used in the summary; JSON only; numbers checked.
+    $noteTarget = $scenarios[0].Target
+    $notesBody  = @{ array = $noteTarget; notes = @{ supportCases = '2'; recommendation = 'Add capacity'; recommendationDetail = 'Populate drive Bank B'; comments = 'Firmware is current. Nothing to do.'; bogus = 'x' } } | ConvertTo-Json
+    $saved = Invoke-WebRequest -Uri "$base/api/summary/notes" -Method POST -ContentType 'application/json' -Body $notesBody -SkipHttpErrorCheck -TimeoutSec 30
+    Assert-That -Condition ($saved.StatusCode -eq 200) -Message "Saving summary notes answered $($saved.StatusCode): $($saved.Content)"
+    $after = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($noteTarget))"
+    Assert-That -Condition ($after.notes.supportCases -eq 2 -and $after.recommendation.headline -eq 'Add capacity' -and -not $after.recommendation.derived) -Message 'Saved summary notes are not used in the summary'
+    Assert-That -Condition (@($after.findings | Where-Object -FilterScript { $_.lead -eq 'Firmware is current.' }).Count -eq 1) -Message 'A typed-in finding is missing from the summary'
+    Assert-That -Condition ($after.concerns.capacity) -Message 'An "Add capacity" recommendation does not count as a capacity concern'
+    foreach ($refusal in @(
+            @{ Path = '/api/summary/notes'; Type = 'application/x-www-form-urlencoded'; Body = 'array=x'; Code = 400 }
+            @{ Path = '/api/summary/notes'; Type = 'application/json'; Body = (@{ array = $noteTarget; notes = @{ supportCases = 'lots' } } | ConvertTo-Json); Code = 400 }
+            @{ Path = '/api/summary/notes'; Type = 'application/json'; Body = (@{ array = 'no-such-array'; notes = @{} } | ConvertTo-Json); Code = 400 }
+            @{ Path = '/api/summary/email'; Type = 'application/json'; Body = '{"all":true}'; Code = 400 }    # no -SmtpServer in this test
+        )) {
+        $r = Invoke-WebRequest -Uri ($base + $refusal.Path) -Method POST -ContentType $refusal.Type -Body $refusal.Body -SkipHttpErrorCheck -TimeoutSec 30
+        Assert-That -Condition ($r.StatusCode -eq $refusal.Code) -Message "POST $($refusal.Path) ($($refusal.Type)) answered $($r.StatusCode), expected $($refusal.Code)"
+    }
+    $mailStatus = Get-Api -Path '/api/summary/mail'
+    Assert-That -Condition (-not $mailStatus.enabled -and $mailStatus.why) -Message '/api/summary/mail says email is on without -SmtpServer'
+
     # ----- Pages, files and refusals -----------------------------------------------------------------------
 
     foreach ($expected in @(
@@ -331,6 +401,12 @@ try {
             @{ Path = '/api/perfseries?name=no-such-array'; Code = 404 }
             @{ Path = '/api/volumeseries?array=no-such-array&name=x'; Code = 404 }
             @{ Path = '/%2e%2e/README.md'; Code = 404 }
+            @{ Path = '/summary.html'; Code = 200; Type = 'text/html' }
+            @{ Path = '/js/summary.js'; Code = 200; Type = 'text/javascript' }
+            @{ Path = '/css/summary.css'; Code = 200; Type = 'text/css' }
+            @{ Path = '/api/summary?array=no-such-array'; Code = 404 }
+            @{ Path = '/api/summary/docx?array=no-such-array'; Code = 404 }
+            @{ Path = '/api/summary/notes'; Code = 405 }
             @{ Path = '/api/status'; Code = 405; Method = 'POST' }
         )) {
         $method   = if ($expected.ContainsKey('Method')) { $expected.Method } else { 'GET' }

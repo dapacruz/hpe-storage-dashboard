@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Executive summary</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/summary.css">
+</head>
+<body>
+<div class="toolbar" id="toolbar">
+  <a href="./" class="back" title="Back to the dashboard">← Dashboard</a>
+  <label class="pick">Array
+    <select id="arrayPick" aria-label="Array"></select>
+  </label>
+  <span class="grow"></span>
+  <button type="button" id="editBtn" class="ghost" aria-expanded="false" aria-controls="notes"
+          title="Type in what the arrays can't report: support cases, InfoSight's recommendation, controller CPU, extra findings">Edit notes</button>
+  <button type="button" id="printBtn" class="ghost" title="Print, or save as PDF from the print dialog">Print / PDF</button>
+  <a id="docxLink" class="btn ghost" href="#" title="Download this summary as a Word document">Word (.docx)</a>
+  <button type="button" id="mailBtn" aria-expanded="false" aria-controls="mailForm" title="Email this summary as a Word document">Email…</button>
+</div>
+
+<form class="panel" id="mailForm" hidden>
+  <label>To <input type="text" id="mailTo" spellcheck="false" autocomplete="off" placeholder="name@example.com, …"></label>
+  <button type="submit" id="mailSend">Send Word document</button>
+  <span class="status" id="mailStatus" role="status"></span>
+</form>
+
+<form class="panel notes" id="notes" hidden>
+  <p class="hint">What the arrays can't report, from HPE InfoSight or the support portal. Saved on the server and used in every
+    copy of this array's summary (page, Word document, email). Leave a field blank to leave it out.</p>
+  <div class="grid">
+    <label>Open support cases <input type="number" min="0" step="1" name="supportCases" placeholder="e.g. 0"></label>
+    <label>Controller CPU % <input type="number" min="0" max="100" step="1" name="cpuPercent" placeholder="e.g. 51"></label>
+    <label>Recommendation <input type="text" name="recommendation" maxlength="60" placeholder="e.g. Add capacity (blank: worked out from capacity)"></label>
+    <label>Recommendation detail <input type="text" name="recommendationDetail" maxlength="200" placeholder="e.g. Populate drive Bank B"></label>
+    <label class="wide">Support case notes <textarea name="supportNotes" rows="2" maxlength="2000" placeholder="Case numbers, status…"></textarea></label>
+    <label class="wide">Extra findings, one per line <textarea name="comments" rows="3" maxlength="4000"
+      placeholder="First sentence is shown in bold, e.g.: Firmware is current. NimbleOS 6.1.2 is the recommended release."></textarea></label>
+  </div>
+  <div class="row"><button type="submit">Save notes</button><span class="status" id="notesStatus" role="status"></span></div>
+</form>
+
+<div class="error" id="error" role="alert" hidden></div>
+<main class="doc" id="doc" aria-live="polite"><p class="loading">Loading…</p></main>
+<script type="module" src="js/summary.js"></script>
+</body>
+</html>

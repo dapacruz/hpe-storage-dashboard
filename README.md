@@ -17,7 +17,7 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * Everything is saved next to the script and reloaded at startup, so a restart shows the last known data at
   once and keeps its history: `cache.json`, `history.json` (capacity, 90 days), `perf.json` (array performance,
   7 days), `volperf.json` (volume sparklines, 24 hours), `volhist.bin` (volume charts, 7 days), `logs.json`,
-  `events.json` (30 days).
+  `events.json` (30 days), `summary-notes.json` (executive summary notes).
 
 ### Page
 
@@ -89,6 +89,37 @@ why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or mor
 * **Tab icon**: its dot is red if any array is down or critical, amber if any is at warning or stale, gray while the first
   round is checking, and green otherwise.
 * The 3 ms and 10 ms latency levels, and the 30/90-day and 7/30-day forecast levels, are fixed in the page.
+
+## Executive summaries
+
+One summary per array, in the layout of the InfoSight executive summary: headline tiles (data reduction, capacity
+saved, open support cases, recommendation), key findings, space savings, capacity and performance, operational
+efficiencies, data protection by application, and an appendix of charts.
+
+* **View and print**: **Executive summaries** at the top of the page lists every array with an **Open** link, and an
+  array's details have an **Executive summary** link. The summary page (`summary.html?array=<name>`) prints on
+  portrait pages with the charts on landscape pages; **Print / PDF** saves it as a PDF.
+* **Word documents**: **Word (.docx)** on the summary page downloads it. The server writes the document itself (no
+  Word or extra module needed); the charts are native Word charts.
+* **Email**: in **Executive summaries**, tick arrays and **Email selected**, or **Generate all and email**. One email
+  holds a Word document per array. **Email…** on a summary page sends that one. Emailing uses the alert settings
+  (`-SmtpServer`, `-SmtpPort`, `-SmtpUseSsl`, `-SmtpCredentialPath`, `-MailFrom`), so it needs email alerts set up;
+  the recipients default to `-MailTo` and can be changed before sending.
+* **Notes**: what the arrays can't report comes from InfoSight or the support portal, so it is typed in with **Edit
+  notes** on the summary page: open support cases and notes on them, InfoSight's recommendation and its detail
+  (e.g. *Add capacity* / *Populate drive Bank B*), controller CPU %, and extra findings (one per line; the first
+  sentence is bold). They are kept in `summary-notes.json` (`-SummaryNotesFile`) and used in the page, the Word
+  document and the email. Without a recommendation, one is worked out from capacity: *Add capacity* at the warning
+  level or when the forecast fills the array within 180 days, otherwise *None*.
+
+Where the figures come from:
+
+| Section | Source |
+| --- | --- |
+| Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
+| Capacity and performance | Used/free, the growth forecast, the last 7 days of performance history and spikes. |
+| Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space. |
+| Support cases, CPU, InfoSight recommendation | Typed-in notes. |
 
 ## Email alerts
 
@@ -185,6 +216,8 @@ hour over the last 7 days.
 | `wwwroot\js\perf.js` | The Performance panel (heatmap and lines). |
 | `wwwroot\js\detail.js` | An array's expanded details. |
 | `wwwroot\js\volumedetail.js` | A volume's expanded details (Volumes view). |
+| `wwwroot\js\summaries.js` | The Executive summaries dialog: open, select and email. |
+| `wwwroot\summary.html`, `js\summary.js`, `css\summary.css` | The printable executive summary page and its notes. |
 | `wwwroot\img\` | HPE logo layers. |
 
 `Connect-HPEGroup.ps1` and `HPEArrayMap.psd1` are shared with other HPE scripts and live in
@@ -223,6 +256,8 @@ set up state at load time (reading a history file, say) must load before anythin
 | `CollectionResults.ps1` | Taking in a finished round, last-good data, the collection schedule. |
 | `Fleet.ps1` | Fleet totals, the log summary and the `/api/status` payload. |
 | `Events.ps1` | The event timeline and email notifications. |
+| `Summary.ps1` | Executive summaries: the figures and findings, the typed-in notes, emailing them. |
+| `SummaryDocx.ps1` | An executive summary as a Word document (OpenXML, with native charts). |
 | `Http.ps1` | HTTP responses, serving `wwwroot`, and request routing (`Invoke-DashboardRequest`). |
 
 ## Checking changes

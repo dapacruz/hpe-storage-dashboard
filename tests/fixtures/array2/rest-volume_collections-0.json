@@ -4,14 +4,17 @@
   "totalRows": 3,
   "data": [
     {
+      "id": "id-volcoll-2",
       "name": "volcoll-2",
       "replication_partner": "owned-by-group-1"
     },
     {
+      "id": "id-volcoll-3",
       "name": "volcoll-3",
       "replication_partner": "array4"
     },
     {
+      "id": "id-volcoll-4",
       "name": "volcoll-4",
       "replication_partner": "array4"
     }

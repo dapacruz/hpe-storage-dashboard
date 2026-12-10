@@ -494,6 +494,12 @@ export function detailRow(r) {
   const chart = bigChart(d.history);
   if (chart) cap.append(chart); else cap.append(el('div', 'none', 'Chart appears once there are two or more history samples.'));
   const fi = forecastInfo(r);
+  const sumLink = /** @type {HTMLAnchorElement} */ (el('a', 'sumlink', 'Executive summary ↗'));
+  sumLink.href = `summary.html?array=${encodeURIComponent(r.Name)}`;
+  sumLink.target = '_blank';
+  sumLink.rel = 'noopener';
+  sumLink.title = 'This array\'s executive summary: view, print, edit its notes, download or email it as a Word document';
+  cap.append(sumLink);
   cap.append(kv([
     ['Used', r.UsedBytes !== null ? `${size(r.UsedBytes)} of ${size(r.CapacityBytes)}` : '—'],
     ['Free', r.FreeBytes !== null ? `${size(r.FreeBytes)} (${pctText(r)})` : '—'],

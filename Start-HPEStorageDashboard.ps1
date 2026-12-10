@@ -205,6 +205,11 @@ Send a test email when the dashboard starts, to check the relay and recipients.
 Where the event timeline is kept. Defaults to events.json next to this script. Pass an empty
 string to keep events in memory only (lost on restart).
 
+.PARAMETER SummaryNotesFile
+Where the notes typed in on executive summary pages are kept (support cases, InfoSight's recommendation,
+controller CPU, comments). Defaults to summary-notes.json next to this script. Pass an empty string to keep them
+in memory only.
+
 .PARAMETER EventDays
 How long events are kept. Defaults to 30 (at most 5000 events).
 
@@ -364,6 +369,9 @@ param(
     [AllowEmptyString()]
     [string]$EventFile = (Join-Path -Path $PSScriptRoot -ChildPath 'events.json'),
 
+    [AllowEmptyString()]
+    [string]$SummaryNotesFile = (Join-Path -Path $PSScriptRoot -ChildPath 'summary-notes.json'),
+
     [ValidateRange(1, 365)]
     [int]$EventDays = 30,
 
@@ -488,6 +496,8 @@ if ($inventory.Count -eq 0) {
 . (Join-Path -Path $dashboardSource -ChildPath 'CollectionResults.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Fleet.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Events.ps1')
+. (Join-Path -Path $dashboardSource -ChildPath 'Summary.ps1')
+. (Join-Path -Path $dashboardSource -ChildPath 'SummaryDocx.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Http.ps1')
 
 # ----- Server loop -----------------------------------------------------------------------------------------

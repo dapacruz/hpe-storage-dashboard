@@ -20,7 +20,7 @@ $volumeJson    = @{ Version = -1; Body = $null }
 $volumeError   = $null   # why the last update gave no volumes, shown in the Volumes view
 $VolumeFields  = 'Name', 'Pool', 'Folder', 'Policy', 'Online', 'SizeBytes', 'UsedBytes', 'WrittenBytes', 'SnapBytes', 'Snaps', 'Connections',
                  'Encryption', 'Serial', 'Collection', 'ReplicationRole', 'ReplicationPartner', 'Description', 'Target',
-                 'Compression', 'Dedupe', 'LimitPercent', 'ReadIops', 'WriteIops', 'ReadThroughput', 'WriteThroughput', 'ReadLatency', 'WriteLatency'
+                 'Compression', 'Dedupe', 'LimitPercent', 'AppCategory', 'SnapEvery', 'SnapRetain', 'SnapReplicated', 'ReadIops', 'WriteIops', 'ReadThroughput', 'WriteThroughput', 'ReadLatency', 'WriteLatency'
 $nanRing       = [double[]]::new($VolumeSlots)
 for ($i = 0; $i -lt $VolumeSlots; $i++) { $nanRing[$i] = [double]::NaN }
 

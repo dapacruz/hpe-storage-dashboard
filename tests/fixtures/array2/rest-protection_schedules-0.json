@@ -1,0 +1,51 @@
+{
+  "startRow": 0,
+  "endRow": 4,
+  "totalRows": 4,
+  "data": [
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-2",
+      "period": 6,
+      "period_unit": "hours",
+      "num_retain": 672,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": ""
+    },
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-3",
+      "period": 1,
+      "period_unit": "hours",
+      "num_retain": 48,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": ""
+    },
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-3",
+      "period": 6,
+      "period_unit": "hours",
+      "num_retain": 672,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": "array4"
+    },
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-4",
+      "period": 6,
+      "period_unit": "hours",
+      "num_retain": 672,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": "array4"
+    }
+  ]
+}

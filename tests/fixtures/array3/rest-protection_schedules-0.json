@@ -1,0 +1,29 @@
+{
+  "startRow": 0,
+  "endRow": 2,
+  "totalRows": 2,
+  "data": [
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-1",
+      "period": 6,
+      "period_unit": "hours",
+      "num_retain": 672,
+      "at_time": 0,
+      "until_time": 86399,
+      "days": "all",
+      "downstream_partner": ""
+    },
+    {
+      "volcoll_or_prottmpl_type": "volume_collection",
+      "volcoll_or_prottmpl_id": "id-volcoll-6",
+      "period": 1,
+      "period_unit": "hours",
+      "num_retain": 120,
+      "at_time": 28800,
+      "until_time": 64800,
+      "days": "monday,tuesday,wednesday,thursday,friday",
+      "downstream_partner": ""
+    }
+  ]
+}

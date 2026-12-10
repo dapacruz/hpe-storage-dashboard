@@ -22,7 +22,10 @@ function Send-HttpResponse {
 
         [string]$CacheControl = 'no-store',
 
-        [string]$ETag
+        [string]$ETag,
+
+        # Offers the body as a download with this file name.
+        [string]$FileName
     )
 
     # Plain assignments, not `$bytes = if (...) { ... }`: an if-statement's output goes through the pipeline,
@@ -32,7 +35,7 @@ function Send-HttpResponse {
     $response = $Context.Response
     # Large text bodies (the volume list, logs, the page's script) are gzipped when the browser accepts it:
     # several times smaller and quicker to send, for little CPU. Images are already compressed.
-    if ($bytes.Length -gt 32KB -and $ContentType -notmatch '^image/' -and
+    if ($bytes.Length -gt 32KB -and $ContentType -notmatch '^image/|officedocument' -and
         [string]$Context.Request.Headers['Accept-Encoding'] -match '\bgzip\b') {
         $buffer = [System.IO.MemoryStream]::new()
         $gzip   = [System.IO.Compression.GZipStream]::new($buffer, [System.IO.Compression.CompressionLevel]::Fastest, $true)
@@ -47,6 +50,10 @@ function Send-HttpResponse {
     $response.ContentLength64 = $bytes.Length
     $response.Headers['Cache-Control'] = $CacheControl
     if ($ETag) { $response.AddHeader('ETag', $ETag) }
+    if ($FileName) {
+        $ascii = $FileName -replace '[^\x20-\x7e]', '_' -replace '"', ''
+        $response.AddHeader('Content-Disposition', ('attachment; filename="{0}"; filename*=UTF-8''''{1}' -f $ascii, [uri]::EscapeDataString($FileName)))
+    }
     $response.OutputStream.Write($bytes, 0, $bytes.Length)
 }
 
@@ -196,6 +203,22 @@ function Get-ArrayDetailJson {
     } | ConvertTo-Json -Depth 8 -Compress
 }
 
+# The JSON body of a POST, as a hashtable. Only application/json is accepted: a page on another site can't send
+# that without the browser asking first (a CORS preflight this server never approves), so it can't make the
+# dashboard save notes or send email.
+function Read-JsonBody {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [System.Net.HttpListenerRequest]$Request)
+
+    if ([string]$Request.ContentType -notmatch '^application/json') { throw [System.ArgumentException]::new('Expected a JSON body (Content-Type: application/json).') }
+    if ($Request.ContentLength64 -gt 64KB) { throw [System.ArgumentException]::new('Request body too large.') }
+    $reader = [System.IO.StreamReader]::new($Request.InputStream, [System.Text.Encoding]::UTF8)
+    try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    try { $body = $text | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { throw [System.ArgumentException]::new('The body is not valid JSON.') }
+    if ($body -isnot [System.Collections.IDictionary]) { throw [System.ArgumentException]::new('Expected a JSON object.') }
+    $body
+}
+
 # Answers one request and closes it. Errors are logged and answered with a 500, so one bad request never stops
 # the server loop.
 function Invoke-DashboardRequest {
@@ -211,8 +234,13 @@ function Invoke-DashboardRequest {
     Write-Verbose ('{0} {1}' -f $request.HttpMethod, $request.Url.PathAndQuery)
 
     try {
-        if ($request.HttpMethod -ne 'GET') {
+        $postRoutes = '/api/summary/notes', '/api/summary/email'
+        if ($request.HttpMethod -ne 'GET' -and -not ($request.HttpMethod -eq 'POST' -and $path -in $postRoutes)) {
             Send-HttpResponse -Context $Context -StatusCode 405 -Body 'Method not allowed'
+            return
+        }
+        if ($request.HttpMethod -eq 'GET' -and $path -in $postRoutes) {
+            Send-HttpResponse -Context $Context -StatusCode 405 -Body 'Use POST'
             return
         }
 
@@ -265,6 +293,56 @@ function Invoke-DashboardRequest {
                     break
                 }
                 Send-HttpResponse -Context $Context -ContentType $json -Body $detail
+            }
+            '/api/summary' {
+                $summary = Get-ExecutiveSummary -Name ([string]$request.QueryString['array'])
+                if ($null -eq $summary) {
+                    Send-HttpResponse -Context $Context -StatusCode 404 -Body "Unknown array: $($request.QueryString['array'])"
+                    break
+                }
+                $summary['mail'] = Get-SummaryMailStatus
+                Send-HttpResponse -Context $Context -ContentType $json -Body ($summary | ConvertTo-Json -Depth 8 -Compress)
+            }
+            '/api/summary/docx' {
+                $summary = Get-ExecutiveSummary -Name ([string]$request.QueryString['array'])
+                if ($null -eq $summary) {
+                    Send-HttpResponse -Context $Context -StatusCode 404 -Body "Unknown array: $($request.QueryString['array'])"
+                    break
+                }
+                Send-HttpResponse -Context $Context -ContentType 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' `
+                    -Data (New-SummaryDocx -Summary $summary) -FileName (Get-SummaryFileName -Summary $summary)
+            }
+            '/api/summary/mail' {
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-SummaryMailStatus | ConvertTo-Json -Depth 4 -Compress)
+            }
+            '/api/summary/notes' {
+                try {
+                    $body  = Read-JsonBody -Request $request
+                    $name  = [string]$body['array']
+                    if (-not ($inventory.Name -contains $name)) { throw [System.ArgumentException]::new("Unknown array: $name") }
+                    $notes = $body['notes']
+                    if ($notes -isnot [System.Collections.IDictionary]) { throw [System.ArgumentException]::new('Expected notes.') }
+                    $saved = Set-SummaryNote -Name $name -Notes ([hashtable]$notes)
+                }
+                catch {
+                    Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message
+                    break
+                }
+                Write-DashboardLog -Message "Executive summary notes saved for $name."
+                Send-HttpResponse -Context $Context -ContentType $json -Body ($saved | ConvertTo-Json -Compress)
+            }
+            '/api/summary/email' {
+                try {
+                    $body  = Read-JsonBody -Request $request
+                    $names = if ($body['all']) { @($inventory.Name) } else { @($body['arrays'] | Where-Object -FilterScript { $inventory.Name -contains $_ }) }
+                    if ($names.Count -eq 0) { throw [System.ArgumentException]::new('No arrays chosen.') }
+                    $status = Send-SummaryEmail -Names $names -To ([string]$body['to'])
+                }
+                catch {
+                    Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message
+                    break
+                }
+                Send-HttpResponse -Context $Context -ContentType $json -Body ($status | ConvertTo-Json -Depth 4 -Compress)
             }
             '/favicon.ico' {
                 Send-HttpResponse -Context $Context -StatusCode 204
