@@ -206,6 +206,11 @@ button.busy .spin { display: inline-block; }
 #globalFilter { width: 320px; }
 #theme { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
 #theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Executive summaries: a header control like the theme picker beside it, not a call to action like Collect Now */
+#summariesBtn { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-weight: 400; gap: 7px; }
+#summariesBtn:hover { background: var(--hover); border-color: var(--accent); }
+#summariesBtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#summariesBtn svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
 #globalFilter.active { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
 .scopebar { display: flex; align-items: center; gap: 10px; margin: -8px 0 14px; padding: 8px 14px; border-radius: 8px; font-size: 13px;
   background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }

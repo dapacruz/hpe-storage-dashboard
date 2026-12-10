@@ -326,6 +326,8 @@ try {
         $label = "/api/summary for $($scenario.Target) ($($scenario.Fixture))"
         Assert-That -Condition ($summary.title -like '* Executive Summary') -Message "$label has no title"
         Assert-That -Condition ($null -ne $summary.recommendation.headline) -Message "$label has no recommendation"
+        Assert-That -Condition ($summary.support.cases -eq 0 -and $summary.support.text -eq 'No open support cases.') -Message "$label doesn't default to no open support cases"
+        Assert-That -Condition ($null -ne $summary.performance.window) -Message "$label doesn't name its performance window"
         if ($scenario.Expect -in 'healthy', 'hardware') {
             Assert-That -Condition ($summary.savings.available) -Message "$label has no space savings"
             Assert-That -Condition ($summary.protection.available) -Message "$label has no data protection: $($summary.protection.reason)"
@@ -376,6 +378,7 @@ try {
     Assert-That -Condition ($after.notes.supportCases -eq 2 -and $after.recommendation.headline -eq 'Add capacity' -and -not $after.recommendation.derived) -Message 'Saved summary notes are not used in the summary'
     Assert-That -Condition (@($after.findings | Where-Object -FilterScript { $_.lead -eq 'Firmware is current.' }).Count -eq 1) -Message 'A typed-in finding is missing from the summary'
     Assert-That -Condition ($after.concerns.capacity) -Message 'An "Add capacity" recommendation does not count as a capacity concern'
+    Assert-That -Condition ($after.support.text -eq '2 open support cases.' -and -not $after.support.custom) -Message "Open support cases text is '$($after.support.text)', expected the default for 2"
     foreach ($refusal in @(
             @{ Path = '/api/summary/notes'; Type = 'application/x-www-form-urlencoded'; Body = 'array=x'; Code = 400 }
             @{ Path = '/api/summary/notes'; Type = 'application/json'; Body = (@{ array = $noteTarget; notes = @{ supportCases = 'lots' } } | ConvertTo-Json); Code = 400 }

@@ -37,6 +37,8 @@ const lat = us => us == null ? 'n/a' : `${num(us / 1000, us < 10000 ? 2 : 1)} ms
 const period = days => { const n = Math.max(1, Math.round(days || 0)); return n === 1 ? 'last day' : `last ${n} days`; };
 const longDate = iso => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const rate = bps => bps == null ? 'n/a' : bps / 1048576 >= 1024 ? `${num(bps / 1073741824, 2)} GiB/s` : `${num(bps / 1048576, 1)} MiB/s`;
+const qd = v => v == null ? 'n/a' : num(v, v < 1 ? 2 : v < 10 ? 1 : 0);
 // Heat shades for a share in the protection table, light to dark (white text on the darkest).
 const heat = p => p <= 0 ? null : p < 2 ? '#F4F8FC' : p < 25 ? '#DCE8F6' : p < 50 ? '#B5CEEC' : p < 75 ? '#7DA6DA' : '#2F6DB5';
 const SERIES = ['#2E7DD7', '#F05A7E', '#8CBD22', '#808080', '#3F3F46', '#2A9090', '#6E6B21', '#C4C243', '#E0884B', '#7A5195', '#4FB0C6', '#B5651D'];
@@ -113,13 +115,18 @@ function render() {
     page.append(el('p', 'stale', `The array could not be read in the last collection (${s.status}); figures are from the last successful read (${s.collectedAt ? new Date(s.collectedAt).toLocaleString() : 'never'}).`));
   }
 
-  // Tiles
-  const sv = s.savings, rec = s.recommendation, cases = s.notes.supportCases;
+  // Tiles. Open support cases can be changed right on the tile (0 unless entered).
+  const sv = s.savings, rec = s.recommendation;
   const tiles = el('div', 'tiles');
-  const tile = (value, label, sub) => { const t = el('div', 'tile'); t.append(el('div', 'v', value), el('div', 'l', label), el('div', 's', sub)); tiles.append(t); };
+  const tile = (value, label, sub) => { const t = el('div', 'tile'); const v = el('div', 'v', value); t.append(v, el('div', 'l', label), el('div', 's', sub)); tiles.append(t); return v; };
   tile(sv.available && sv.ratio ? `${num(sv.ratio, 2)}x` : '—', 'Data reduction', 'Compression + deduplication');
   tile(sv.available ? size(sv.totalBytes, true) : '—', 'Capacity saved', sv.available ? `${Math.round(sv.totalPct)}% of pre-savings data` : 'Not collected yet');
-  tile(cases != null ? String(Math.round(cases)) : '—', 'Open support cases', cases != null ? 'Operational efficiencies' : 'Not entered');
+  const casesValue = tile(String(s.support.cases), 'Open support cases', 'Tracked with HPE support');
+  editable(casesValue, { label: 'Open support cases (a number)', single: true }, text => {
+    const n = Number(text);
+    if (!/^\d+$/.test(text) || n < 0) throw new Error('Open support cases must be a whole number.');
+    return { supportCases: n };
+  });
   tile(rec.headline, rec.label, rec.detail || '');
   page.append(tiles);
 
@@ -128,8 +135,46 @@ function render() {
   for (const f of s.findings) kf.append(bullet(f));
   page.append(kf);
 
-  // 1. Space savings
-  page.append(el('h2', '', '1. Space savings'));
+  // 1. Capacity and performance
+  const cap = s.capacity, pf = s.performance;
+  page.append(el('h2', '', '1. Capacity and performance'));
+  const dl = el('div', 'facts');
+  const fact = (k, v) => { const p = el('p'); p.append(el('b', '', `${k}: `), v); dl.append(p); };
+  if (cap.usedPct != null) {
+    fact('Capacity', `${size(cap.usedBytes)} used of ${size(cap.capacityBytes)} (${Math.round(cap.usedPct)}% full, ${num(cap.freePct, 1)}% free)`);
+    let growth = 'Not enough history yet';
+    if (cap.state === 'flat') growth = `Not growing over the last ${cap.windowDays} days`;
+    if (cap.state === 'growing') {
+      growth = `${size(cap.growthPerDay, true)} a day over the last ${cap.windowDays} days`;
+      if (cap.daysToWarning > 0) growth += `; warning level (${cap.warningPct}% free) in about ${Math.round(cap.daysToWarning)} days`;
+      if (cap.fullDate) growth += `; full in about ${Math.round(cap.daysToFull)} days (${longDate(cap.fullDate)})`;
+    }
+    fact('Growth', growth);
+  } else {
+    dl.append(el('p', 'muted', 'Capacity not read yet.'));
+  }
+  dl.append(el('h4', '', `Performance, ${period(pf.days)}, ${pf.window}`));
+  if (pf.samples) {
+    fact('IOPS', `${num(pf.avgIops)} average, ${num(pf.peakIops)} peak`);
+    fact('Throughput', `${rate(pf.avgThroughput)} average, ${rate(pf.peakThroughput)} peak`);
+    fact('Latency', `${lat(pf.avgLatencyUs)} average, ${lat(pf.p95LatencyUs)} at the 95th percentile`);
+    fact('Queue depth', `${qd(pf.avgQueueDepth)} average, ${qd(pf.peakQueueDepth)} peak (outstanding I/Os, IOPS × latency)`);
+    fact('Performance spikes', `${pf.spikes} in the last 7 days`);
+  } else {
+    dl.append(el('p', 'muted', `No performance samples on ${pf.window} yet.`));
+  }
+  if (s.notes.cpuPercent != null) fact('Controller CPU', `About ${Math.round(s.notes.cpuPercent)}% (from InfoSight)`);
+  if (!rec.derived) fact('InfoSight recommendation', `${rec.headline}${rec.detail ? ` (${rec.detail})` : ''}`);
+  page.append(dl);
+
+  // 2. Open support cases: the text can be changed in place ("No open support cases." unless typed in).
+  page.append(el('h2', '', '2. Open support cases'));
+  const support = el('div', 'support', s.support.text);
+  editable(support, { label: 'Open support cases text' }, text => ({ supportNotes: text === s.support.defaultText ? '' : text }));
+  page.append(support);
+
+  // 3. Space savings
+  page.append(el('h2', '', '3. Space savings'));
   if (sv.available) {
     page.append(el('p', 'muted', 'How much data the array holds before and after data reduction.'));
     const t = el('table', 'savings');
@@ -157,40 +202,9 @@ function render() {
     page.append(el('p', 'muted', 'Not available yet: the array\'s savings figures are read with the detail data (every few minutes after startup).'));
   }
 
-  // Capacity and performance
-  const cap = s.capacity, pf = s.performance;
-  if (cap.usedPct != null) {
-    page.append(el('h3', '', 'Capacity and performance'));
-    const dl = el('div', 'facts');
-    const fact = (k, v) => { const p = el('p'); p.append(el('b', '', `${k}: `), v); dl.append(p); };
-    fact('Capacity', `${size(cap.usedBytes)} used of ${size(cap.capacityBytes)} (${Math.round(cap.usedPct)}% full, ${num(cap.freePct, 1)}% free)`);
-    let growth = 'Not enough history yet';
-    if (cap.state === 'flat') growth = `Not growing over the last ${cap.windowDays} days`;
-    if (cap.state === 'growing') {
-      growth = `${size(cap.growthPerDay, true)} a day over the last ${cap.windowDays} days`;
-      if (cap.daysToWarning > 0) growth += `; warning level (${cap.warningPct}% free) in about ${Math.round(cap.daysToWarning)} days`;
-      if (cap.fullDate) growth += `; full in about ${Math.round(cap.daysToFull)} days (${longDate(cap.fullDate)})`;
-    }
-    fact('Growth', growth);
-    if (pf.samples) {
-      fact(`Performance, ${period(pf.days)}`, `${num(pf.avgIops)} IOPS average (${num(pf.peakIops)} peak), ${lat(pf.avgLatencyUs)} average latency ` +
-        `(${lat(pf.p95LatencyUs)} at the 95th percentile), ${plural(pf.spikes, 'performance spike')}`);
-    }
-    if (s.notes.cpuPercent != null) fact('Controller CPU', `About ${Math.round(s.notes.cpuPercent)}% (from InfoSight)`);
-    page.append(dl);
-  }
-
-  // Operational efficiencies
-  page.append(el('h3', '', 'Operational efficiencies'));
-  const ops = [];
-  ops.push(cases == null ? 'Support cases: not entered.' : cases === 0 ? 'No support cases reported.' : `${plural(Math.round(cases), 'open support case')}.`);
-  if (s.notes.supportNotes) ops.push(...s.notes.supportNotes.split('\n'));
-  if (!rec.derived) ops.push(`InfoSight recommendation: ${rec.headline}${rec.detail ? ` (${rec.detail})` : ''}.`);
-  for (const o of ops) if (o.trim()) page.append(el('p', '', o.trim()));
-
-  // 2. Data protection
+  // 4. Data protection
   const prot = s.protection;
-  page.append(el('h2', '', '2. Data protection by application'));
+  page.append(el('h2', '', '4. Data protection by application'));
   if (prot.available) {
     page.append(el('p', 'muted', 'Volumes are grouped into applications by their performance policy\'s application category. Each value is the share ' +
       'of that application\'s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'));
@@ -226,31 +240,38 @@ function render() {
   }
 }
 
+// Each column group (frequency, retention, disaster recovery) has its own header color and a divider before it.
 function protectionTable(prot) {
+  const groups = [
+    { label: 'Snapshot frequency (RPO)', cls: 'g-freq', cols: prot.freqColumns.map(c => c.label), values: a => a.freq },
+    { label: 'Local snapshot retention', cls: 'g-retain', cols: prot.retainColumns.map(c => c.label), values: a => a.retain },
+    { label: 'Disaster recovery', cls: 'g-dr', cols: ['Replicated', 'Local snapshots', 'Unprotected'], values: a => [a.replicated, a.local, a.unprotected] }
+  ].filter(g => g.cols.length);
   const t = el('table', 'prot');
   const thead = el('thead');
-  const g = el('tr', 'group');
-  g.append(el('th', '', ''));
-  const groupHead = (text, span) => { if (!span) return; const th = el('th', '', text); th.colSpan = span; g.append(th); };
-  groupHead('Snapshot frequency (RPO)', prot.freqColumns.length);
-  groupHead('Local snapshot retention', prot.retainColumns.length);
-  groupHead('Disaster recovery', 3);
-  const sub = el('tr', 'sub');
+  const top = el('tr', 'group'), sub = el('tr', 'sub');
+  top.append(el('th', 'app', ''));
   sub.append(el('th', 'app', 'Application'));
-  for (const c of [...prot.freqColumns, ...prot.retainColumns]) sub.append(el('th', '', c.label));
-  for (const label of ['Replicated', 'Local snapshots', 'Unprotected']) sub.append(el('th', '', label));
-  thead.append(g, sub);
+  for (const g of groups) {
+    const th = el('th', `${g.cls} first`, g.label);
+    th.colSpan = g.cols.length;
+    top.append(th);
+    g.cols.forEach((c, i) => sub.append(el('th', g.cls + (i ? '' : ' first'), c)));
+  }
+  thead.append(top, sub);
   const tb = el('tbody');
   for (const a of [...prot.apps, prot.all]) {
     const tr = el('tr', a === prot.all ? 'all' : '');
     const name = el('td', 'app');
     name.append(el('b', '', a.name), el('span', 'vols', ` ${a.volumes} vol`));
     tr.append(name);
-    for (const p of [...a.freq, ...a.retain, a.replicated, a.local, a.unprotected]) {
-      const td = el('td', p >= 75 ? 'dark' : '', share(p));
-      const bg = heat(p);
-      if (bg) td.style.background = bg;
-      tr.append(td);
+    for (const g of groups) {
+      g.values(a).forEach((p, i) => {
+        const td = el('td', (p >= 75 ? 'dark' : '') + (i ? '' : ' first'), share(p));
+        const bg = heat(p);
+        if (bg) td.style.background = bg;
+        tr.append(td);
+      });
     }
     tb.append(tr);
   }
@@ -353,6 +374,42 @@ function grouped(title, axisTitle, cats, apps, valuesOf) {
     lx += w;
   });
   return fig;
+}
+
+// ----- Editing in place ---------------------------------------------------------------------------------------
+
+// Saves some of the array's notes, keeping the rest, and reloads the summary.
+async function saveNotes(changes) {
+  const notes = { ...summary.notes, ...changes };
+  delete notes.updatedAt;
+  await post('api/summary/notes', { array: arrayName, notes });
+  await load();
+}
+
+// Makes an element editable in place: click, type, then Enter (single line) or click away to save. toNotes turns
+// the text into the notes to save, or throws to reject it.
+function editable(node, { label, single = false }, toNotes) {
+  node.contentEditable = 'plaintext-only';
+  node.classList.add('editable');
+  node.title = `${label}: click to change${single ? ', Enter to save' : ''}. Saved for this array.`;
+  node.setAttribute('role', 'textbox');
+  node.setAttribute('aria-label', label);
+  if (!single) node.setAttribute('aria-multiline', 'true');
+  const original = node.innerText;
+  node.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { node.innerText = original; node.blur(); }
+    if (e.key === 'Enter' && single) { e.preventDefault(); node.blur(); }
+  });
+  node.addEventListener('blur', async () => {
+    const text = node.innerText.trim();
+    if (text === original.trim()) return;
+    try {
+      await saveNotes(toNotes(text));
+    } catch (err) {
+      node.innerText = original;
+      showError(`Not saved: ${err.message}`);
+    }
+  });
 }
 
 // ----- Notes and email ----------------------------------------------------------------------------------------

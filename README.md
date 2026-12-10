@@ -93,8 +93,8 @@ why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or mor
 ## Executive summaries
 
 One summary per array, in the layout of the InfoSight executive summary: headline tiles (data reduction, capacity
-saved, open support cases, recommendation), key findings, space savings, capacity and performance, operational
-efficiencies, data protection by application, and an appendix of charts.
+saved, open support cases, recommendation), key findings, then numbered sections: 1. capacity and performance,
+2. open support cases, 3. space savings, 4. data protection by application; and an appendix of charts.
 
 * **View and print**: **Executive summaries** at the top of the page lists every array with an **Open** link, and an
   array's details have an **Executive summary** link. The summary page (`summary.html?array=<name>`) prints on
@@ -106,7 +106,8 @@ efficiencies, data protection by application, and an appendix of charts.
   (`-SmtpServer`, `-SmtpPort`, `-SmtpUseSsl`, `-SmtpCredentialPath`, `-MailFrom`), so it needs email alerts set up;
   the recipients default to `-MailTo` and can be changed before sending.
 * **Notes**: what the arrays can't report comes from InfoSight or the support portal, so it is typed in with **Edit
-  notes** on the summary page: open support cases and notes on them, InfoSight's recommendation and its detail
+  notes** on the summary page, or click the support-case tile or section 2 text to edit in place: open support cases
+  (default 0) and the section 2 text (blank = *No open support cases.*), InfoSight's recommendation and its detail
   (e.g. *Add capacity* / *Populate drive Bank B*), controller CPU %, and extra findings (one per line; the first
   sentence is bold). They are kept in `summary-notes.json` (`-SummaryNotesFile`) and used in the page, the Word
   document and the email. Without a recommendation, one is worked out from capacity: *Add capacity* at the warning
@@ -117,7 +118,7 @@ Where the figures come from:
 | Section | Source |
 | --- | --- |
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
-| Capacity and performance | Used/free, the growth forecast, the last 7 days of performance history and spikes. |
+| Capacity and performance | Used/free, the growth forecast; performance = average of the last 7 days, weekdays 5 AM to 5 PM (IOPS, throughput, latency, queue depth = IOPS x latency), and spikes. |
 | Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space. |
 | Support cases, CPU, InfoSight recommendation | Typed-in notes. |
 

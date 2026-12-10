@@ -54,6 +54,12 @@ p { margin: 0 0 6px; }
 .bullets { margin: 0; padding-left: 20px; }
 .bullets li { margin-bottom: 5px; }
 .facts p { margin-bottom: 3px; }
+.facts h4 { margin: 10px 0 4px; font-size: 12.5px; color: var(--accent); }
+.support { white-space: pre-line; }
+.editable { border-radius: 4px; cursor: text; outline: 1px dashed transparent; outline-offset: 2px; }
+.editable:hover { outline-color: #9aa5b1; }
+.editable:focus { outline: 2px solid var(--accent); background: #fff; }
+.tile .v.editable { display: inline-block; min-width: 1.5em; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; break-inside: avoid; }
 table.savings th { background: var(--head); color: #fff; text-align: left; padding: 5px 7px; }
 table.savings td { padding: 5px 7px; border-bottom: 1px solid var(--rule); }
@@ -62,8 +68,14 @@ table.savings tr.total td { background: var(--tile); font-weight: 700; }
 .ratio { margin-top: 8px; }
 table.prot { table-layout: fixed; font-size: 11px; }
 table.prot th { color: #fff; padding: 4px 3px; text-align: center; font-size: 10.5px; }
-table.prot tr.group th { background: var(--head); }
+table.prot tr.group th { background: var(--head); font-size: 11px; }
 table.prot tr.sub th { background: var(--subhead); }
+/* Column groups: each its own color, with a divider before it */
+table.prot tr.group th.g-freq { background: #1f4e79; }  table.prot tr.sub th.g-freq { background: #2e6da4; }
+table.prot tr.group th.g-retain { background: #0b5e58; } table.prot tr.sub th.g-retain { background: #0f766e; }
+table.prot tr.group th.g-dr { background: #4b2e6f; }     table.prot tr.sub th.g-dr { background: #6b4a94; }
+table.prot th.first { border-left: 3px solid #fff; }
+table.prot td.first { border-left: 2px solid #9aa5b1; }
 table.prot th.app, table.prot td.app { width: 22%; text-align: left; padding-left: 6px; }
 table.prot td { text-align: center; padding: 4px 3px; border-bottom: 1px solid var(--rule); }
 table.prot td.dark { color: #fff; font-weight: 700; }
@@ -86,6 +98,7 @@ table.prot .vols { color: var(--muted); font-size: 9.5px; }
 @media print {
   body { background: #fff; }
   .toolbar, .panel, .error { display: none !important; }
+  .editable { outline: none !important; }
   .doc { padding: 0; }
   .page { width: auto; margin: 0; padding: 0; box-shadow: none; }
   .appendix { page: landscape; break-before: page; }

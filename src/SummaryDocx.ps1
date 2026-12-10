@@ -49,9 +49,15 @@ function New-DocxParagraph {
 
 # A table cell: width in twentieths of a point (dxa), optional fill, and its paragraphs.
 function New-DocxCell {
-    param([int]$Width, [string]$Fill, [string[]]$Paragraphs, [int]$Span = 1)
+    param([int]$Width, [string]$Fill, [string[]]$Paragraphs, [int]$Span = 1, [string]$LeftBorder)
     $props = '<w:tcW w:w="{0}" w:type="dxa"/>' -f $Width
     if ($Span -gt 1) { $props += "<w:gridSpan w:val=""$Span""/>" }
+    # A divider on the cell's left edge (between column groups): "color" or "color:size" in eighths of a point.
+    if ($LeftBorder) {
+        $color, $size = $LeftBorder -split ':'
+        if (-not $size) { $size = 18 }
+        $props += "<w:tcBorders><w:left w:val=""single"" w:sz=""$size"" w:space=""0"" w:color=""$color""/></w:tcBorders>"
+    }
     if ($Fill) { $props += "<w:shd w:val=""clear"" w:color=""auto"" w:fill=""$Fill""/>" }
     $props += '<w:vAlign w:val="center"/>'
     '<w:tc><w:tcPr>{0}</w:tcPr>{1}</w:tc>' -f $props, ($Paragraphs -join '')
@@ -266,35 +272,44 @@ function New-DocxProtectionTable {
     $appWidth = 2045
     $dataWidth = [math]::Floor((9648 - $appWidth) / [math]::Max(1, $nData))
     $widths = @($appWidth) + @(1..$nData | ForEach-Object -Process { $dataWidth })
+    # Each column group has its own header color, and a divider separates the groups, so it's clear which columns
+    # are snapshot frequency, which retention and which disaster recovery.
+    $groups = @(@(
+        @{ Label = 'Snapshot frequency (RPO)'; Columns = @($freq.label); Head = '1F4E79'; Sub = '2E6DA4'; Values = { param($a) $a.freq } }
+        @{ Label = 'Local snapshot retention'; Columns = @($retain.label); Head = '0B5E58'; Sub = '0F766E'; Values = { param($a) $a.retain } }
+        @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local snapshots', 'Unprotected'); Head = '4B2E6F'; Sub = '6B4A94'; Values = { param($a) $a.replicated, $a.local, $a.unprotected } }
+    ) | Where-Object -FilterScript { $_.Columns.Count })
     $headCell = {
-        param($Text, [int]$Width, [string]$Fill, [int]$Span = 1, [string]$Align = 'center')
-        New-DocxCell -Width $Width -Fill $Fill -Span $Span -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $Text -Bold -Color 'FFFFFF' -Size 8.5) -Align $Align -After 0 -Tight)
+        param($Text, [int]$Width, [string]$Fill, [int]$Span = 1, [string]$Align = 'center', [string]$Left)
+        New-DocxCell -Width $Width -Fill $Fill -Span $Span -LeftBorder $Left -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $Text -Bold -Color 'FFFFFF' -Size 8.5) -Align $Align -After 0 -Tight)
     }
     $shareCell = {
-        param($Pct, [int]$Width)
+        param($Pct, [int]$Width, [string]$Left)
         $p = [double]$Pct
         $fill = $null
         if ($p -gt 0) { foreach ($step in $script:DocxHeat) { if ($p -lt $step[0]) { $fill = $step[1]; break } } }
         $dark = $p -ge 75
         $run = if ($dark) { New-DocxRun -Text (Format-SummaryShare $p) -Bold -Color 'FFFFFF' -Size 9 } else { New-DocxRun -Text (Format-SummaryShare $p) -Size 9 }
-        New-DocxCell -Width $Width -Fill $fill -Paragraphs (New-DocxParagraph -Runs $run -Align 'center' -After 0 -Tight)
+        New-DocxCell -Width $Width -Fill $fill -LeftBorder $Left -Paragraphs (New-DocxParagraph -Runs $run -Align 'center' -After 0 -Tight)
     }
     $rows = [System.Collections.Generic.List[string]]::new()
-    $group = (& $headCell '' $appWidth $c.Head)
-    if ($freq.Count) { $group += & $headCell 'Snapshot frequency (RPO)' ($dataWidth * $freq.Count) $c.Head $freq.Count }
-    if ($retain.Count) { $group += & $headCell 'Local snapshot retention' ($dataWidth * $retain.Count) $c.Head $retain.Count }
-    $group += & $headCell 'Disaster recovery' ($dataWidth * 3) $c.Head 3
+    $group = & $headCell '' $appWidth $c.Head
+    $sub   = & $headCell 'Application' $appWidth $c.SubHead 1 'left'
+    foreach ($g in $groups) {
+        $group += & $headCell $g.Label ($dataWidth * $g.Columns.Count) $g.Head $g.Columns.Count 'center' 'FFFFFF:24'
+        for ($i = 0; $i -lt $g.Columns.Count; $i++) { $sub += & $headCell $g.Columns[$i] $dataWidth $g.Sub 1 'center' $(if ($i -eq 0) { 'FFFFFF:24' } else { '' }) }
+    }
     $rows.Add($group)
-    $sub = & $headCell 'Application' $appWidth $c.SubHead 1 'left'
-    foreach ($col in $freq + $retain) { $sub += & $headCell $col.label $dataWidth $c.SubHead }
-    foreach ($label in 'Replicated', 'Local snapshots', 'Unprotected') { $sub += & $headCell $label $dataWidth $c.SubHead }
     $rows.Add($sub)
     foreach ($a in @($Protection.apps) + @($Protection.all)) {
         $isAll = $a.name -eq 'All data'
         $nameRuns = @(New-DocxRun -Text $a.name -Bold -Size 9)
         $nameRuns += New-DocxRun -Text ('  {0} vol' -f $a.volumes) -Color $c.Muted -Size 7.5
         $cells = New-DocxCell -Width $appWidth -Fill $(if ($isAll) { $c.TileFill } else { $null }) -Paragraphs (New-DocxParagraph -Runs $nameRuns -After 0 -Tight)
-        foreach ($p in @($a.freq) + @($a.retain) + @($a.replicated, $a.local, $a.unprotected)) { $cells += & $shareCell $p $dataWidth }
+        foreach ($g in $groups) {
+            $values = @(& $g.Values $a)
+            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $shareCell $values[$i] $dataWidth $(if ($i -eq 0) { '9AA5B1:12' } else { '' }) }
+        }
         $rows.Add($cells)
     }
     New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 2
@@ -337,8 +352,7 @@ function New-SummaryDocx {
     $sv = $s.savings
     $tiles  = & $tile $(if ($sv.available -and $sv.ratio) { '{0}x' -f (Format-SummaryNumber -Value $sv.ratio -Decimals 2) } else { '—' }) 'Data reduction' 'Compression + deduplication'
     $tiles += & $tile $(if ($sv.available) { Format-SummarySize -Bytes $sv.totalBytes -Short } else { '—' }) 'Capacity saved' $(if ($sv.available) { '{0}% of pre-savings data' -f [math]::Round($sv.totalPct) } else { 'Not collected yet' })
-    $cases = $s.notes.supportCases
-    $tiles += & $tile $(if ($null -ne $cases) { [string][int]$cases } else { '—' }) 'Open support cases' $(if ($null -ne $cases) { 'Operational efficiencies' } else { 'Not entered' })
+    $tiles += & $tile ([string]$s.support.cases) 'Open support cases' 'Tracked with HPE support'
     $tiles += & $tile $s.recommendation.headline $s.recommendation.label $(if ($s.recommendation.detail) { $s.recommendation.detail } else { ' ' })
     [void]$body.Append((New-DocxTable -Widths @(2412, 2412, 2412, 2412) -Rows @($tiles) -Borders Tiles))
 
@@ -346,8 +360,49 @@ function New-SummaryDocx {
     [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text 'Key findings')))
     foreach ($f in $s.findings) { [void]$body.Append((New-DocxBullet -Item $f)) }
 
-    # 1. Space savings
-    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '1. Space savings')))
+    # 1. Capacity and performance
+    $cap = $s.capacity; $perf = $s.performance
+    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '1. Capacity and performance')))
+    $line = { param($label, $value) New-DocxParagraph -After 2 -Runs @((New-DocxRun -Text "$label`: " -Bold), (New-DocxRun -Text $value)) }
+    if ($null -ne $cap.usedPct) {
+        [void]$body.Append((& $line 'Capacity' ('{0} used of {1} ({2}% full, {3}% free)' -f (Format-SummarySize $cap.usedBytes), (Format-SummarySize $cap.capacityBytes), [math]::Round($cap.usedPct), (Format-SummaryNumber -Value $cap.freePct -Decimals 1))))
+        $growth = switch ($cap.state) {
+            'growing' {
+                $g = '{0} a day over the last {1} days' -f (Format-SummarySize -Bytes $cap.growthPerDay -Short), $cap.windowDays
+                if ($null -ne $cap.daysToWarning -and $cap.daysToWarning -gt 0) { $g += '; warning level ({0}% free) in about {1} days' -f $cap.warningPct, [math]::Round($cap.daysToWarning) }
+                if ($cap.fullDate) { $g += '; full in about {0} days ({1})' -f [math]::Round($cap.daysToFull), ([datetime]$cap.fullDate).ToString('d MMMM yyyy', $script:invariant) }
+                $g
+            }
+            'flat' { 'Not growing over the last {0} days' -f $cap.windowDays }
+            default { 'Not enough history yet' }
+        }
+        [void]$body.Append((& $line 'Growth' $growth))
+    }
+    else {
+        [void]$body.Append((& $muted 'Capacity not read yet.'))
+    }
+    [void]$body.Append((New-DocxParagraph -Before 6 -After 2 -Runs (New-DocxRun -Text ('Performance, {0}, {1}' -f (Format-SummaryPeriod $perf.days), $perf.window) -Bold -Color $c.Accent)))
+    if ($perf.samples) {
+        [void]$body.Append((& $line 'IOPS' ('{0} average, {1} peak' -f (Format-SummaryNumber $perf.avgIops), (Format-SummaryNumber $perf.peakIops))))
+        [void]$body.Append((& $line 'Throughput' ('{0} average, {1} peak' -f (Format-SummaryRate $perf.avgThroughput), (Format-SummaryRate $perf.peakThroughput))))
+        [void]$body.Append((& $line 'Latency' ('{0} average, {1} at the 95th percentile' -f (Format-SummaryLatency $perf.avgLatencyUs), (Format-SummaryLatency $perf.p95LatencyUs))))
+        [void]$body.Append((& $line 'Queue depth' ('{0} average, {1} peak (outstanding I/Os, IOPS x latency)' -f (Format-SummaryQueueDepth $perf.avgQueueDepth), (Format-SummaryQueueDepth $perf.peakQueueDepth))))
+        [void]$body.Append((& $line 'Performance spikes' ('{0} in the last 7 days' -f $perf.spikes)))
+    }
+    else {
+        [void]$body.Append((& $muted "No performance samples on $($perf.window) yet."))
+    }
+    if ($null -ne $s.notes.cpuPercent) { [void]$body.Append((& $line 'Controller CPU' ('About {0}% (from InfoSight)' -f [math]::Round($s.notes.cpuPercent)))) }
+    if (-not $s.recommendation.derived) {
+        [void]$body.Append((& $line 'InfoSight recommendation' ('{0}{1}' -f $s.recommendation.headline, $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' }))))
+    }
+
+    # 2. Open support cases (typed in; "No open support cases." by default)
+    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '2. Open support cases')))
+    foreach ($o in ($s.support.text -split "`n")) { if ($o.Trim()) { [void]$body.Append((New-DocxParagraph -Runs (New-DocxRun -Text $o.Trim()))) } }
+
+    # 3. Space savings
+    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '3. Space savings')))
     if ($sv.available) {
         [void]$body.Append((& $muted 'How much data the array holds before and after data reduction.'))
         $row = {
@@ -384,42 +439,9 @@ function New-SummaryDocx {
         [void]$body.Append((& $muted 'Not available yet: the array''s savings figures are read with the detail data (every few minutes after startup).'))
     }
 
-    # Capacity and performance (the figures behind the capacity finding)
-    $cap = $s.capacity; $perf = $s.performance
-    if ($null -ne $cap.usedPct) {
-        [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text 'Capacity and performance')))
-        $line = { param($label, $value) New-DocxParagraph -After 2 -Runs @((New-DocxRun -Text "$label`: " -Bold), (New-DocxRun -Text $value)) }
-        [void]$body.Append((& $line 'Capacity' ('{0} used of {1} ({2}% full, {3}% free)' -f (Format-SummarySize $cap.usedBytes), (Format-SummarySize $cap.capacityBytes), [math]::Round($cap.usedPct), (Format-SummaryNumber -Value $cap.freePct -Decimals 1))))
-        $growth = switch ($cap.state) {
-            'growing' {
-                $g = '{0} a day over the last {1} days' -f (Format-SummarySize -Bytes $cap.growthPerDay -Short), $cap.windowDays
-                if ($null -ne $cap.daysToWarning -and $cap.daysToWarning -gt 0) { $g += '; warning level ({0}% free) in about {1} days' -f $cap.warningPct, [math]::Round($cap.daysToWarning) }
-                if ($cap.fullDate) { $g += '; full in about {0} days ({1})' -f [math]::Round($cap.daysToFull), ([datetime]$cap.fullDate).ToString('d MMMM yyyy', $script:invariant) }
-                $g
-            }
-            'flat' { 'Not growing over the last {0} days' -f $cap.windowDays }
-            default { 'Not enough history yet' }
-        }
-        [void]$body.Append((& $line 'Growth' $growth))
-        if ($perf.samples) {
-            [void]$body.Append((& $line ('Performance, {0}' -f (Format-SummaryPeriod $perf.days)) ('{0} IOPS average ({1} peak), {2} average latency ({3} at the 95th percentile), {4} performance spike{5}' -f
-                (Format-SummaryNumber $perf.avgIops), (Format-SummaryNumber $perf.peakIops), (Format-SummaryLatency $perf.avgLatencyUs), (Format-SummaryLatency $perf.p95LatencyUs), $perf.spikes, $(if ($perf.spikes -ne 1) { 's' } else { '' }))))
-        }
-        if ($null -ne $s.notes.cpuPercent) { [void]$body.Append((& $line 'Controller CPU' ('About {0}% (from InfoSight)' -f [math]::Round($s.notes.cpuPercent)))) }
-    }
-
-    # Operational efficiencies (typed in)
-    [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text 'Operational efficiencies')))
-    $ops = @()
-    if ($null -ne $cases) { $ops += if ([int]$cases -eq 0) { 'No support cases reported.' } else { '{0} open support case{1}.' -f [int]$cases, $(if ([int]$cases -ne 1) { 's' } else { '' }) } }
-    else { $ops += 'Support cases: not entered.' }
-    if ($s.notes.supportNotes) { $ops += $s.notes.supportNotes -split "`n" }
-    if (-not $s.recommendation.derived) { $ops += 'InfoSight recommendation: {0}{1}.' -f $s.recommendation.headline, $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' }) }
-    foreach ($o in $ops) { if ($o.Trim()) { [void]$body.Append((New-DocxParagraph -Runs (New-DocxRun -Text $o.Trim()))) } }
-
-    # 2. Data protection by application
+    # 4. Data protection by application
     $prot = $s.protection
-    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '2. Data protection by application')))
+    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '4. Data protection by application')))
     if ($prot.available) {
         [void]$body.Append((& $muted 'Volumes are grouped into applications by their performance policy''s application category. Each value is the share of that application''s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'))
         [void]$body.Append((New-DocxProtectionTable -Protection $prot))

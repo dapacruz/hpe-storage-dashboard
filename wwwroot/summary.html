@@ -28,14 +28,14 @@
 </form>
 
 <form class="panel notes" id="notes" hidden>
-  <p class="hint">What the arrays can't report, from HPE InfoSight or the support portal. Saved on the server and used in every
+  <p class="hint">The support case count and the Open support cases text can also be changed by clicking them in the summary. What the arrays can't report, from HPE InfoSight or the support portal. Saved on the server and used in every
     copy of this array's summary (page, Word document, email). Leave a field blank to leave it out.</p>
   <div class="grid">
     <label>Open support cases <input type="number" min="0" step="1" name="supportCases" placeholder="e.g. 0"></label>
     <label>Controller CPU % <input type="number" min="0" max="100" step="1" name="cpuPercent" placeholder="e.g. 51"></label>
     <label>Recommendation <input type="text" name="recommendation" maxlength="60" placeholder="e.g. Add capacity (blank: worked out from capacity)"></label>
     <label>Recommendation detail <input type="text" name="recommendationDetail" maxlength="200" placeholder="e.g. Populate drive Bank B"></label>
-    <label class="wide">Support case notes <textarea name="supportNotes" rows="2" maxlength="2000" placeholder="Case numbers, status…"></textarea></label>
+    <label class="wide">Open support cases text (section 2; blank for "No open support cases.") <textarea name="supportNotes" rows="2" maxlength="2000" placeholder="No open support cases."></textarea></label>
     <label class="wide">Extra findings, one per line <textarea name="comments" rows="3" maxlength="4000"
       placeholder="First sentence is shown in bold, e.g.: Firmware is current. NimbleOS 6.1.2 is the recommended release."></textarea></label>
   </div>

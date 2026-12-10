@@ -6,8 +6,10 @@
 # and shares its $script: state, so files load in the order listed there.
 
 # ----- Notes typed in on the summary page ---------------------------------------------------------------------
-# Per array: supportCases (number or blank), supportNotes, recommendation (the headline, e.g. "Add capacity"),
-# recommendationDetail (e.g. "Populate drive Bank B"), cpuPercent (number or blank), comments (one finding per line).
+# Per array: supportCases (number; 0 when not entered), supportNotes (the Open support cases section's text; blank
+# for the default, "No open support cases." or "N open support cases."), recommendation (the headline, e.g. "Add
+# capacity"), recommendationDetail (e.g. "Populate drive Bank B"), cpuPercent (number or blank), comments (one
+# finding per line).
 
 $SummaryNoteFields = @{
     supportCases = 'number'; cpuPercent = 'number'
@@ -36,6 +38,7 @@ function Get-SummaryNote {
     foreach ($field in 'supportCases', 'supportNotes', 'recommendation', 'recommendationDetail', 'cpuPercent', 'comments', 'updatedAt') {
         $notes[$field] = if ($null -ne $saved -and $saved.ContainsKey($field)) { $saved[$field] } else { $null }
     }
+    if ($null -eq $notes.supportCases) { $notes.supportCases = 0 }
     $notes
 }
 
@@ -259,22 +262,31 @@ function Get-SummaryProtection {
     $result
 }
 
-# Seven days of the array's performance from the performance history: IOPS, throughput and latency (weighted by
-# IOPS), average and peak, and the spikes recorded in the event timeline.
+# The window the summary's performance covers: the last 7 days, weekdays only, from 5 AM to 5 PM on the server's
+# clock, so nights and weekends (backups, idle hours) don't dilute or inflate the averages.
+$SummaryPerfDays  = 7
+$SummaryPerfHours = @(5, 17)    # from, to (24-hour, server local time)
+$SummaryPerfLabel = 'weekdays 5 AM to 5 PM'
+
+# The array's performance in that window from the performance history: IOPS, throughput, latency (weighted by IOPS)
+# and queue depth (IOPS x latency), average and peak, and the spikes recorded in the event timeline.
 function Get-SummaryPerformance {
     param([string]$Name)
 
-    $since   = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 7 * 86400
+    $since   = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $SummaryPerfDays * 86400
     $samples = $null
     $iAt     = $ArraySample.At
-    $iopsSum = 0.0; $tpSum = 0.0; $latSum = 0.0; $latWeight = 0.0; $n = 0
-    $peakIops = 0.0; $peakTp = 0.0
+    $iopsSum = 0.0; $tpSum = 0.0; $latSum = 0.0; $latWeight = 0.0; $qdSum = 0.0; $qdCount = 0; $n = 0
+    $peakIops = 0.0; $peakTp = 0.0; $peakQd = 0.0
     $latencies = [System.Collections.Generic.List[double]]::new()
     $firstAt = $null
     if ($script:arrayPerf.TryGetValue($Name, [ref]$samples)) {
         foreach ($s in $samples) {
             if ($s[$iAt] -lt $since) { continue }
             if ($null -eq $firstAt) { $firstAt = $s[$iAt] }
+            $local = [DateTimeOffset]::FromUnixTimeSeconds([long]$s[$iAt]).ToLocalTime()
+            if ($local.DayOfWeek -in [DayOfWeek]::Saturday, [DayOfWeek]::Sunday -or
+                $local.Hour -lt $SummaryPerfHours[0] -or $local.Hour -ge $SummaryPerfHours[1]) { continue }
             $m = Get-SampleMetrics -Sample $s
             $n++
             $iopsSum += $m.iops; $tpSum += $m.throughput
@@ -283,6 +295,9 @@ function Get-SummaryPerformance {
             if ($null -ne $m.latency -and $m.iops -gt 0) {
                 $latSum += $m.latency * $m.iops; $latWeight += $m.iops
                 if ($m.iops -ge 100) { $latencies.Add($m.latency) }
+                $qd = $m.iops * $m.latency / 1e6
+                $qdSum += $qd; $qdCount++
+                if ($qd -gt $peakQd) { $peakQd = $qd }
             }
         }
     }
@@ -296,15 +311,18 @@ function Get-SummaryPerformance {
         if ([long]$e.t -ge $since -and $e.array -eq $Name -and $e.kind -eq 'performance' -and $e.level -in 'warn', 'crit') { $spikes++ }
     }
     [ordered]@{
-        samples       = $n
-        days          = if ($null -ne $firstAt) { [math]::Round(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $firstAt) / 86400, 1) } else { 0 }
-        avgIops       = if ($n) { $iopsSum / $n } else { $null }
-        peakIops      = if ($n) { $peakIops } else { $null }
-        avgThroughput = if ($n) { $tpSum / $n } else { $null }
+        window         = $SummaryPerfLabel
+        samples        = $n
+        days           = if ($null -ne $firstAt) { [math]::Min($SummaryPerfDays, [math]::Round(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $firstAt) / 86400, 1)) } else { 0 }
+        avgIops        = if ($n) { $iopsSum / $n } else { $null }
+        peakIops       = if ($n) { $peakIops } else { $null }
+        avgThroughput  = if ($n) { $tpSum / $n } else { $null }
         peakThroughput = if ($n) { $peakTp } else { $null }
-        avgLatencyUs  = if ($latWeight -gt 0) { $latSum / $latWeight } else { $null }
-        p95LatencyUs  = $p95
-        spikes        = $spikes
+        avgLatencyUs   = if ($latWeight -gt 0) { $latSum / $latWeight } else { $null }
+        p95LatencyUs   = $p95
+        avgQueueDepth  = if ($qdCount) { $qdSum / $qdCount } else { $null }
+        peakQueueDepth = if ($qdCount) { $peakQd } else { $null }
+        spikes         = $spikes
     }
 }
 
@@ -406,6 +424,16 @@ function Get-ExecutiveSummary {
         [ordered]@{ headline = 'None'; label = 'Upgrade recommended'; detail = $(if ($notes.recommendationDetail) { $notes.recommendationDetail } else { 'Capacity and performance are within limits' }); derived = $true }
     }
 
+    # Open support cases: the count (0 unless entered) and the section's text, typed in or the default for the count.
+    $caseCount = [int]$notes.supportCases
+    $defaultSupport = if ($caseCount -eq 0) { 'No open support cases.' } else { '{0} open support case{1}.' -f $caseCount, $(if ($caseCount -ne 1) { 's' } else { '' }) }
+    $support = [ordered]@{
+        cases       = $caseCount
+        defaultText = $defaultSupport
+        text        = if ($notes.supportNotes) { $notes.supportNotes } else { $defaultSupport }
+        custom      = [bool]$notes.supportNotes
+    }
+
     $summary = [ordered]@{
         array          = $item.Name
         group          = $display
@@ -424,12 +452,30 @@ function Get-ExecutiveSummary {
         alarms         = [ordered]@{ count = $alarms.Count; critical = @($alarms | Where-Object -FilterScript { $_.Severity -eq 'critical' }).Count }
         hardware       = @($hwProblems | ForEach-Object -Process { '{0}: {1}' -f (Get-FieldValue -Object $_ -Name 'Component'), (Get-FieldValue -Object $_ -Name 'Text') })
         notes          = $notes
+        support        = $support
         recommendation = $recommendation
         concerns       = [ordered]@{ capacity = $capacityConcern; performance = $perfConcern }
     }
     $summary['findings']        = @(Get-SummaryFinding -Summary $summary)
     $summary['protectionNotes'] = @(Get-SummaryProtectionNote -Summary $summary)
     $summary
+}
+
+# Throughput (bytes/s) as "245.3 MiB/s" or "1.25 GiB/s".
+function Format-SummaryRate {
+    param($BytesPerSecond)
+    if ($null -eq $BytesPerSecond) { return 'n/a' }
+    $mib = [double]$BytesPerSecond / 1MB
+    if ($mib -ge 1024) { return '{0} GiB/s' -f (Format-SummaryNumber -Value ($mib / 1024) -Decimals 2) }
+    '{0} MiB/s' -f (Format-SummaryNumber -Value $mib -Decimals 1)
+}
+
+# Queue depth (outstanding I/Os): "0.42", "3.1", "27".
+function Format-SummaryQueueDepth {
+    param($Value)
+    if ($null -eq $Value) { return 'n/a' }
+    $v = [double]$Value
+    Format-SummaryNumber -Value $v -Decimals $(if ($v -lt 1) { 2 } elseif ($v -lt 10) { 1 } else { 0 })
 }
 
 # The latency text used in findings: "1.2 ms".
@@ -509,7 +555,7 @@ function Get-SummaryFinding {
         $text = '{0} is about {1}% full {2}' -f $s.group, [math]::Round($cap.usedPct), $trend
         $perfBits = @()
         if ($null -ne $perf.avgLatencyUs) {
-            $perfBits += 'average latency over the {0} is {1} at {2} IOPS' -f (Format-SummaryPeriod $perf.days),
+            $perfBits += 'average latency on {0} over the {1} is {2} at {3} IOPS' -f $perf.window, (Format-SummaryPeriod $perf.days),
                 (Format-SummaryLatency $perf.avgLatencyUs), (Format-SummaryNumber -Value $perf.avgIops)
         }
         if ($null -ne $notes.cpuPercent) { $perfBits += 'controller CPU sits at about {0}%' -f [math]::Round($notes.cpuPercent) }
@@ -586,14 +632,9 @@ function Get-SummaryFinding {
         [ordered]@{ lead = 'The array reports open issues.'; text = (Join-SummaryList $bits) + '.' }
     }
 
-    # Support cases (typed in)
-    if ($null -ne $notes.supportCases) {
-        $n = [int]$notes.supportCases
-        $lead = if ($n -eq 0) { 'No support cases' } else { '{0} open support case{1}' -f $n, $(if ($n -ne 1) { 's' } else { '' }) }
-        $text = 'were reported in the period.'
-        if ($notes.supportNotes) { $text += ' ' + ($notes.supportNotes -replace '\s*\n\s*', ' ') }
-        [ordered]@{ lead = $lead; text = $text }
-    }
+    # Support cases (typed in; none unless entered)
+    $support = $s.support
+    [ordered]@{ lead = $support.defaultText; text = if ($support.custom -and $support.text -ne $support.defaultText) { $support.text -replace '\s*\n\s*', ' ' } else { $null } }
 
     # Comments (typed in), one finding per line; "Lead. rest" keeps the first sentence bold.
     foreach ($line in @("$($notes.comments)" -split "`n" | ForEach-Object -Process { $_.Trim() } | Where-Object -FilterScript { $_ })) {
