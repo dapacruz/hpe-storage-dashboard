@@ -11,6 +11,8 @@ $DocxColor = @{
 }
 # Heat shades for a share in the protection table: light to dark blue (white text on the darkest).
 $DocxHeat = @(@(2, 'F4F8FC'), @(25, 'DCE8F6'), @(50, 'B5CEEC'), @(75, '7DA6DA'), @(101, '2F6DB5'))
+# The same for unprotected shares, light to dark orange.
+$DocxHeatWarm = @(@(2, 'FEF6F1'), @(25, 'FCE3D3'), @(50, 'F8C3A3'), @(75, 'EF9466'), @(101, 'C8582A'))
 # Series colors for applications in the charts.
 $DocxSeriesColors = @('2E7DD7', 'F05A7E', '8CBD22', '808080', '3F3F46', '2A9090', '6E6B21', 'C4C243', 'E0884B', '7A5195', '4FB0C6', 'B5651D')
 
@@ -22,9 +24,10 @@ function ConvertTo-DocxText {
 
 # One run of text. -Size is in points.
 function New-DocxRun {
-    param([AllowEmptyString()] [string]$Text, [switch]$Bold, [string]$Color, [double]$Size)
+    param([AllowEmptyString()] [string]$Text, [switch]$Bold, [string]$Color, [double]$Size, [switch]$NoProof)
     $props = ''
     if ($Bold) { $props += '<w:b/>' }
+    if ($NoProof) { $props += '<w:noProof/>' }    # no spelling squiggles (names, units in tables)
     if ($Color) { $props += "<w:color w:val=""$Color""/>" }
     if ($Size) { $props += '<w:sz w:val="{0}"/>' -f [math]::Round($Size * 2) }
     if ($props) { $props = "<w:rPr>$props</w:rPr>" }
@@ -71,18 +74,23 @@ function New-DocxCell {
 }
 
 # A table: column widths (dxa), rows (each the joined cells), and its border style: Tiles (white gaps between
-# shaded tiles) or Rules (horizontal rules between rows). -HeaderRows repeat on each page.
+# shaded tiles), Rules (horizontal rules between rows) or Open (no top rule; hairlines between rows and thin white
+# gaps between cells, for a table whose cells draw their own header rules). -HeaderRows repeat on each page.
 function New-DocxTable {
-    param([int[]]$Widths, [object[]]$Rows, [ValidateSet('Tiles', 'Rules')] [string]$Borders = 'Rules', [int]$HeaderRows = 0)
+    param([int[]]$Widths, [object[]]$Rows, [ValidateSet('Tiles', 'Rules', 'Open')] [string]$Borders = 'Rules', [int]$HeaderRows = 0)
     $total = ($Widths | Measure-Object -Sum).Sum
     $rule  = $script:DocxColor.Rule
     $border = if ($Borders -eq 'Tiles') {
         '<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="single" w:sz="36" w:space="0" w:color="FFFFFF"/>'
     }
+    elseif ($Borders -eq 'Open') {
+        "<w:top w:val=""nil""/><w:left w:val=""nil""/><w:bottom w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:right w:val=""nil""/><w:insideH w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:insideV w:val=""single"" w:sz=""12"" w:space=""0"" w:color=""FFFFFF""/>"
+    }
     else {
         "<w:top w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:left w:val=""nil""/><w:bottom w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:right w:val=""nil""/><w:insideH w:val=""single"" w:sz=""4"" w:space=""0"" w:color=""$rule""/><w:insideV w:val=""nil""/>"
     }
     $margins = if ($Borders -eq 'Tiles') { '<w:top w:w="40" w:type="dxa"/><w:left w:w="140" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="100" w:type="dxa"/>' }
+               elseif ($Borders -eq 'Open') { '<w:top w:w="60" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="70" w:type="dxa"/>' }
                else { '<w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/>' }
     $sb = [System.Text.StringBuilder]::new()
     [void]$sb.Append("<w:tbl><w:tblPr><w:tblW w:w=""$total"" w:type=""dxa""/><w:tblBorders>$border</w:tblBorders><w:tblLayout w:type=""fixed""/><w:tblCellMar>$margins</w:tblCellMar>")
@@ -269,61 +277,85 @@ function New-DocxFooter {
      '<w:r><w:t xml:space="preserve">{0}  ·  Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>') -f (ConvertTo-DocxText $Text)
 }
 
-# The protection table: Application, the interval columns, the retention columns and the three disaster recovery
-# columns, under group headings; each share shaded by size.
+# The protection table: Application, Volumes, then the snapshot frequency, retention and disaster recovery columns.
+# Each group is labeled over a thin dark rule, with a white gutter between groups; shares are shaded blue by size,
+# and unprotected shares orange, since they are a risk rather than coverage.
 function New-DocxProtectionTable {
     param($Protection)
     $c = $script:DocxColor
-    $freq = @($Protection.freqColumns); $retain = @($Protection.retainColumns)
-    # Each group is labeled over a dark rule, its columns sit on one dark header row, and white dividers separate
-    # the groups, so it's clear which columns are snapshot frequency, which retention and which disaster recovery.
     $groups = @(@(
-        @{ Label = 'Snapshot frequency (RPO)'; Columns = @($freq.label); Values = { param($a) $a.freq } }
-        @{ Label = 'Local snapshot retention'; Columns = @($retain.label); Values = { param($a) $a.retain } }
-        @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local snapshots', 'Unprotected'); Values = { param($a) $a.replicated, $a.local, $a.unprotected }; Unit = 1.25 }
+        @{ Label = 'Snapshot frequency (RPO)'; Columns = @(@($Protection.freqColumns).label); Values = { param($a) $a.freq } }
+        @{ Label = 'Local snapshot retention'; Columns = @(@($Protection.retainColumns).label); Values = { param($a) $a.retain } }
+        @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local only', 'Unprotected'); Values = { param($a) $a.replicated, $a.local, $a.unprotected }; Warm = 2; Unit = 1.1 }
     ) | Where-Object -FilterScript { $_.Columns.Count })
-    # Relative column widths: a group of one column is wider so its heading doesn't wrap onto three lines, and the
-    # disaster recovery columns fit "Unprotected" on one line.
-    $appWidth = 1750
-    $units = 0.0
-    foreach ($g in $groups) { if (-not $g.ContainsKey('Unit')) { $g.Unit = if ($g.Columns.Count -eq 1) { 1.6 } else { 1.0 } }; $units += $g.Unit * $g.Columns.Count }
-    $unitWidth = (9648 - $appWidth) / [math]::Max(1, $units)
-    foreach ($g in $groups) { $g.Width = [int][math]::Floor($unitWidth * $g.Unit) }
-    $widths = @($appWidth) + @(foreach ($g in $groups) { foreach ($col in $g.Columns) { $g.Width } })
-    $divider = 'FFFFFF:24'
-    $headText = { param($Text, [string]$Color, [string]$Align) New-DocxParagraph -Runs (New-DocxRun -Text $Text -Bold -Color $Color -Size 8.5) -Align $Align -After 0 -Tight }
-    $shareCell = {
-        param($Pct, [int]$Width, [string]$Left)
+    $nData   = 0; foreach ($g in $groups) { $nData += $g.Columns.Count }
+    $appWidth = 1600; $volWidth = 900; $gutter = 120
+    # Widths from the labels, so no word breaks: a column fits its label (bold 8 pt, about 90 dxa a character,
+    # plus the cell margins) and a group fits its label (bold 8.5 pt, about 95 dxa a character) on two lines.
+    # What's left is shared out evenly; with too many columns all of them shrink (and the text with them).
+    $twoLines = {
+        param([string]$Label)
+        $words = $Label -split ' '
+        $best = $Label.Length
+        for ($i = 1; $i -lt $words.Count; $i++) {
+            $best = [math]::Min($best, [math]::Max(($words[0..($i - 1)] -join ' ').Length, ($words[$i..($words.Count - 1)] -join ' ').Length))
+        }
+        $best
+    }
+    $need = 0
+    foreach ($g in $groups) {
+        if (-not $g.ContainsKey('Warm')) { $g.Warm = -1 }
+        $g.Width = [math]::Max(760, ($g.Columns | ForEach-Object -Process { "$_".Length * 90 + 140 } | Measure-Object -Maximum).Maximum)
+        $g.Width = [math]::Max($g.Width, [math]::Ceiling(((& $twoLines $g.Label) * 95 + 140) / $g.Columns.Count))
+        $need += $g.Width * $g.Columns.Count
+    }
+    $room = 9648 - $appWidth - $volWidth - $gutter * $groups.Count
+    if ($need -le $room) { $extra = [math]::Floor(($room - $need) / [math]::Max(1, $nData)); foreach ($g in $groups) { $g.Width += $extra } }
+    else { foreach ($g in $groups) { $g.Width = [int][math]::Floor($g.Width * $room / $need) } }
+    $size = if ($need -gt $room) { 8 } else { 9 }
+    $widths = @($appWidth, $volWidth) + @(foreach ($g in $groups) { $gutter; foreach ($col in $g.Columns) { $g.Width } })
+
+    $rule  = "$($c.Head):8"     # under group labels, above All data
+    $heavy = "$($c.Head):12"    # under the column labels
+    $text  = { param($t, [string]$Color, [double]$Size, [switch]$Bold, [string]$Align = 'center')
+        New-DocxParagraph -Runs (New-DocxRun -Text $t -Bold:$Bold -Color $Color -Size $Size -NoProof) -Align $Align -After 0 -Tight }
+    $gap   = { New-DocxCell -Width $gutter -TopBorder nil -BottomBorder nil -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight) }
+    $share = {
+        param($Pct, [int]$Width, [bool]$Warm, [bool]$Total)
         $p = [double]$Pct
         $fill = $null
-        if ($p -gt 0) { foreach ($step in $script:DocxHeat) { if ($p -lt $step[0]) { $fill = $step[1]; break } } }
-        $dark = $p -ge 75
-        $run = if ($dark) { New-DocxRun -Text (Format-SummaryShare $p) -Bold -Color 'FFFFFF' -Size 9 } else { New-DocxRun -Text (Format-SummaryShare $p) -Size 9 }
-        New-DocxCell -Width $Width -Fill $fill -LeftBorder $Left -Paragraphs (New-DocxParagraph -Runs $run -Align 'center' -After 0 -Tight)
+        $ramp = if ($Warm) { $script:DocxHeatWarm } else { $script:DocxHeat }
+        if ($p -gt 0) { foreach ($step in $ramp) { if ($p -lt $step[0]) { $fill = $step[1]; break } } }
+        $color = if ($p -ge 75) { 'FFFFFF' } elseif ($p -le 0) { $c.Muted } else { $c.Text }
+        New-DocxCell -Width $Width -Fill $fill -TopBorder $(if ($Total) { $rule } else { '' }) -Paragraphs (& $text (Format-SummaryShare $p) $color $size -Bold:($Total -or $p -ge 75))
     }
+
     $rows = [System.Collections.Generic.List[string]]::new()
-    $group = New-DocxCell -Width $appWidth -Fill $c.Head -VMerge restart -VAlign bottom -TopBorder nil -Paragraphs (& $headText 'Application' 'FFFFFF' 'left')
-    $sub   = New-DocxCell -Width $appWidth -Fill $c.Head -VMerge continue -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight)
+    $top = (New-DocxCell -Width $appWidth -VMerge restart -VAlign bottom -Paragraphs (& $text 'Application' $c.Text 8 -Bold -Align left)) +
+           (New-DocxCell -Width $volWidth -VMerge restart -VAlign bottom -Paragraphs (& $text 'Volumes' $c.Text 8 -Bold -Align right))
+    $sub = (New-DocxCell -Width $appWidth -VMerge continue -BottomBorder $heavy -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight)) +
+           (New-DocxCell -Width $volWidth -VMerge continue -BottomBorder $heavy -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight))
     foreach ($g in $groups) {
-        $group += New-DocxCell -Width ($g.Width * $g.Columns.Count) -Span $g.Columns.Count -LeftBorder $divider -TopBorder nil -BottomBorder "$($c.Head):16" -VAlign bottom -Paragraphs (& $headText $g.Label $c.Text 'center')
-        for ($i = 0; $i -lt $g.Columns.Count; $i++) {
-            $sub += New-DocxCell -Width $g.Width -Fill $c.Head -LeftBorder $(if ($i -eq 0) { $divider } else { "$($c.SubHead):4" }) -Paragraphs (& $headText $g.Columns[$i] 'FFFFFF' 'center')
-        }
+        $top += & $gap
+        $top += New-DocxCell -Width ($g.Width * $g.Columns.Count) -Span $g.Columns.Count -BottomBorder $rule -VAlign bottom -Paragraphs (& $text $g.Label $c.Text 8.5 -Bold)
+        $sub += & $gap
+        foreach ($col in $g.Columns) { $sub += New-DocxCell -Width $g.Width -TopBorder nil -BottomBorder $heavy -VAlign bottom -Paragraphs (& $text $col $c.SubHead 8 -Bold) }
     }
-    $rows.Add($group)
+    $rows.Add($top)
     $rows.Add($sub)
     foreach ($a in @($Protection.apps) + @($Protection.all)) {
         $isAll = $a.name -eq 'All data'
-        $nameRuns = @(New-DocxRun -Text $a.name -Bold -Size 9)
-        $nameRuns += New-DocxRun -Text ('  {0} vol' -f $a.volumes) -Color $c.Muted -Size 7.5
-        $cells = New-DocxCell -Width $appWidth -Fill $(if ($isAll) { $c.TileFill } else { $null }) -Paragraphs (New-DocxParagraph -Runs $nameRuns -After 0 -Tight)
+        $edge  = if ($isAll) { $rule } else { '' }
+        $cells = (New-DocxCell -Width $appWidth -TopBorder $edge -Paragraphs (& $text $a.name $c.Text $size -Bold -Align left)) +
+                 (New-DocxCell -Width $volWidth -TopBorder $edge -Paragraphs (& $text ([string]$a.volumes) $c.Muted $size -Bold:$isAll -Align right))
         foreach ($g in $groups) {
+            $cells += & $gap
             $values = @(& $g.Values $a)
-            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $shareCell $values[$i] $g.Width $(if ($i -eq 0) { '9AA5B1:12' } else { '' }) }
+            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $isAll }
         }
         $rows.Add($cells)
     }
-    New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 2
+    New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 2 -Borders Open
 }
 
 # The whole document as bytes.
@@ -458,7 +490,7 @@ function New-SummaryDocx {
     if ($prot.available) {
         [void]$body.Append((& $muted 'Volumes are grouped into applications by their performance policy''s application category. Each value is the share of that application''s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'))
         [void]$body.Append((New-DocxProtectionTable -Protection $prot))
-        [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume''s collection, retention the longest. Replicated, local snapshots and unprotected add up to 100%.' -Color $c.Muted -Size 8)))
+        [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume''s collection, retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.' -Color $c.Muted -Size 8)))
         [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text 'What the table shows')))
         foreach ($note in $s.protectionNotes) { [void]$body.Append((New-DocxBullet -Item $note)) }
     }
@@ -491,7 +523,7 @@ function New-SummaryDocx {
             $sets = @(
                 @{ title = 'RPO'; cats = @($prot.freqColumns.label); values = { param($a) $a.freq }; axis = 'Snapshot schedule intervals' },
                 @{ title = 'Local retention configuration'; cats = @($prot.retainColumns.label); values = { param($a) $a.retain }; axis = 'Snapshot schedule retention period' },
-                @{ title = 'Disaster recovery'; cats = @('Unprotected', 'Local snapshots', 'Replicated'); values = { param($a) $a.unprotected, $a.local, $a.replicated }; axis = '' }
+                @{ title = 'Disaster recovery'; cats = @('Unprotected', 'Local only', 'Replicated'); values = { param($a) $a.unprotected, $a.local, $a.replicated }; axis = '' }
             )
             foreach ($set in $sets) {
                 if ($set.cats.Count -eq 0) { continue }

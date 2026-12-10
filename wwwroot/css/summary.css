@@ -67,18 +67,19 @@ table.savings td { padding: 5px 7px; border-bottom: 1px solid var(--rule); }
 table.savings tr.total td { background: var(--tile); font-weight: 700; }
 .num { text-align: right !important; font-variant-numeric: tabular-nums; }
 .ratio { margin-top: 8px; }
-table.prot { table-layout: fixed; font-size: 11px; }
-table.prot th { padding: 5px 4px; text-align: center; font-size: 10.5px; font-weight: 700; line-height: 1.25; }
-table.prot th.app { background: var(--head); color: #fff; vertical-align: bottom; }
-table.prot tr.group th:not(.app) { background: #fff; color: var(--text); font-size: 11px; vertical-align: bottom; border-bottom: 2px solid var(--head); }
-table.prot tr.sub th { background: var(--head); color: #fff; border-left: 1px solid var(--subhead); }
-table.prot tr th.first { border-left: 3px solid #fff; }
-table.prot td.first { border-left: 2px solid #9aa5b1; }
-table.prot th.app, table.prot td.app { text-align: left; padding-left: 6px; }
-table.prot td { text-align: center; padding: 4px 3px; border-bottom: 1px solid var(--rule); }
+table.prot { table-layout: fixed; font-size: 11px; border-collapse: separate; border-spacing: 0; }
+table.prot th { padding: 4px 5px; font-weight: 700; line-height: 1.25; vertical-align: bottom; color: var(--text); }
+table.prot th.app { text-align: left; border-bottom: 2px solid var(--head); }
+table.prot th.vol { text-align: right; border-bottom: 2px solid var(--head); }
+table.prot th.grp { text-align: center; font-size: 11px; border-bottom: 1px solid var(--head); }
+table.prot th.col { text-align: center; font-size: 10.5px; color: var(--subhead); border-bottom: 2px solid var(--head); }
+table.prot td { text-align: center; padding: 5px; border-bottom: 1px solid var(--rule); border-left: 2px solid #fff; font-variant-numeric: tabular-nums; }
+table.prot td.gap, table.prot tr td.gap { border: 0; padding: 0; background: none; }
+table.prot td.app { text-align: left; font-weight: 700; border-left: 0; }
+table.prot td.vol { text-align: right; color: var(--muted); }
+table.prot td.none { color: var(--muted); }
 table.prot td.dark { color: #fff; font-weight: 700; }
-table.prot tr.all td.app { background: var(--tile); }
-table.prot .vols { color: var(--muted); font-size: 9.5px; }
+table.prot tr.all td:not(.gap) { border-top: 1px solid var(--head); font-weight: 700; }
 .chartrow { display: flex; gap: 12px; align-items: flex-start; }
 .chartrow .chart:first-child { flex: 2.6; }
 .chartrow .chart:last-child { flex: 1; }

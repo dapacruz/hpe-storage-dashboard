@@ -41,6 +41,8 @@ const rate = bps => bps == null ? 'n/a' : bps / 1048576 >= 1024 ? `${num(bps / 1
 const qd = v => v == null ? 'n/a' : num(v, v < 1 ? 2 : v < 10 ? 1 : 0);
 // Heat shades for a share in the protection table, light to dark (white text on the darkest).
 const heat = p => p <= 0 ? null : p < 2 ? '#F4F8FC' : p < 25 ? '#DCE8F6' : p < 50 ? '#B5CEEC' : p < 75 ? '#7DA6DA' : '#2F6DB5';
+// Unprotected shares are a risk, not coverage: orange.
+const heatWarm = p => p <= 0 ? null : p < 2 ? '#FEF6F1' : p < 25 ? '#FCE3D3' : p < 50 ? '#F8C3A3' : p < 75 ? '#EF9466' : '#C8582A';
 const SERIES = ['#2E7DD7', '#F05A7E', '#8CBD22', '#808080', '#3F3F46', '#2A9090', '#6E6B21', '#C4C243', '#E0884B', '#7A5195', '#4FB0C6', '#B5651D'];
 
 // ----- State ------------------------------------------------------------------------------------------------
@@ -210,7 +212,7 @@ function render() {
       'of that application\'s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'));
     page.append(protectionTable(prot));
     page.append(el('p', 'legend', '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume\'s collection, ' +
-      'retention the longest. Replicated, local snapshots and unprotected add up to 100%.'));
+      'retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.'));
     page.append(el('h3', '', 'What the table shows'));
     const ul = el('ul', 'bullets');
     for (const n of s.protectionNotes) ul.append(bullet(n));
@@ -234,49 +236,51 @@ function render() {
       const apps = prot.apps.slice(0, SERIES.length);
       ap.append(grouped('RPO', 'Snapshot schedule intervals', prot.freqColumns.map(c => c.label), apps, a => a.freq));
       ap.append(grouped('Local retention configuration', 'Snapshot schedule retention period', prot.retainColumns.map(c => c.label), apps, a => a.retain));
-      ap.append(grouped('Disaster recovery', '', ['Unprotected', 'Local snapshots', 'Replicated'], apps, a => [a.unprotected, a.local, a.replicated]));
+      ap.append(grouped('Disaster recovery', '', ['Unprotected', 'Local only', 'Replicated'], apps, a => [a.unprotected, a.local, a.replicated]));
     }
     doc.append(ap);
   }
 }
 
-// Each column group (frequency, retention, disaster recovery) is labeled over a dark rule, its columns share one
-// dark header row, and white dividers separate the groups. A group of one column is wider so its label fits.
+// Application, Volumes, then the frequency, retention and disaster recovery groups: each labeled over a thin dark
+// rule, with a white gutter between groups. A group of one column is wider so its label fits.
 function protectionTable(prot) {
   const groups = [
     { label: 'Snapshot frequency (RPO)', cols: prot.freqColumns.map(c => c.label), values: a => a.freq },
     { label: 'Local snapshot retention', cols: prot.retainColumns.map(c => c.label), values: a => a.retain },
-    { label: 'Disaster recovery', cols: ['Replicated', 'Local snapshots', 'Unprotected'], values: a => [a.replicated, a.local, a.unprotected], unit: 1.25 }
+    { label: 'Disaster recovery', cols: ['Replicated', 'Local only', 'Unprotected'], values: a => [a.replicated, a.local, a.unprotected], warm: 2, unit: 1.1 }
   ].filter(g => g.cols.length);
-  for (const g of groups) g.unit ??= g.cols.length === 1 ? 1.6 : 1;
+  for (const g of groups) g.unit ??= g.cols.length === 1 ? 1.5 : 1;
   const units = groups.reduce((n, g) => n + g.unit * g.cols.length, 0) || 1;
+  const gap = 1.5, appW = 19.5, volW = 8, dataW = 100 - appW - volW - gap * groups.length;
   const t = el('table', 'prot');
   const cg = el('colgroup');
-  const appCol = el('col'); appCol.style.width = '18%'; cg.append(appCol);
-  for (const g of groups) for (const _ of g.cols) { const col = el('col'); col.style.width = `${82 * g.unit / units}%`; cg.append(col); }
+  const col = w => { const c = el('col'); c.style.width = `${w}%`; cg.append(c); };
+  col(appW); col(volW);
+  for (const g of groups) { col(gap); for (const _ of g.cols) col(dataW * g.unit / units); }
   t.append(cg);
   const thead = el('thead');
   const top = el('tr', 'group'), sub = el('tr', 'sub');
-  const app = el('th', 'app', 'Application');
-  app.rowSpan = 2;
-  top.append(app);
+  const head = (cls, text) => { const th = el('th', cls, text); th.rowSpan = 2; top.append(th); };
+  head('app', 'Application'); head('vol', 'Volumes');
   for (const g of groups) {
-    const th = el('th', 'first', g.label);
+    top.append(el('td', 'gap'));
+    const th = el('th', 'grp', g.label);
     th.colSpan = g.cols.length;
     top.append(th);
-    g.cols.forEach((c, i) => sub.append(el('th', i ? '' : 'first', c)));
+    sub.append(el('td', 'gap'));
+    for (const c of g.cols) sub.append(el('th', 'col', c));
   }
   thead.append(top, sub);
   const tb = el('tbody');
   for (const a of [...prot.apps, prot.all]) {
     const tr = el('tr', a === prot.all ? 'all' : '');
-    const name = el('td', 'app');
-    name.append(el('b', '', a.name), el('span', 'vols', ` ${a.volumes} vol`));
-    tr.append(name);
+    tr.append(el('td', 'app', a.name), el('td', 'vol', String(a.volumes)));
     for (const g of groups) {
+      tr.append(el('td', 'gap'));
       g.values(a).forEach((p, i) => {
-        const td = el('td', (p >= 75 ? 'dark' : '') + (i ? '' : ' first'), share(p));
-        const bg = heat(p);
+        const td = el('td', p >= 75 ? 'dark' : p <= 0 ? 'none' : '', share(p));
+        const bg = (i === g.warm ? heatWarm : heat)(p);
         if (bg) td.style.background = bg;
         tr.append(td);
       });
