@@ -1,4 +1,4 @@
-// The Executive summaries dialog: a link to each array's summary page (summary.html), and emailing the summaries
+// The Executive Summaries dialog: a link to each array's summary page (summary.html), and emailing the summaries
 // of the ticked arrays (or all of them) as PDF or Word documents.
 import { $, el } from './format.js';
 import { state } from './state.js';

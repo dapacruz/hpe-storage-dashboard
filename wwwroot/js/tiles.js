@@ -88,7 +88,7 @@ export function renderTiles() {
 
 // Fleet tiles that name one array (Soonest full, Busiest, Highest latency) filter the table to that array
 // when clicked, and clear it when clicked again. This uses the Array column's filter, so the funnel and
-// Clear filters show and undo it like any other.
+// Clear Filters show and undo it like any other.
 
 export function makeArrayPick(tile, name) {
   if (!name) return;

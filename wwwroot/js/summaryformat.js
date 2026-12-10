@@ -1,4 +1,4 @@
-// The PDF / Word choice when emailing executive summaries, shared by the summary page and the Executive summaries
+// The PDF / Word choice when emailing executive summaries, shared by the summary page and the Executive Summaries
 // dialog.
 
 // The PDF / Word choice: PDF only when the server has a browser to print it; the last choice is remembered.

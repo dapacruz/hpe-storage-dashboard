@@ -22,7 +22,7 @@ export function inScope(name) {
 }
 
 // Every filter box gets a Clear filter button beside it, shown while the box has text. (The table's search box
-// is covered by the table's own Clear filters button.) Boxes rebuilt on render, like an array's log filter, are
+// is covered by the table's own Clear Filters button.) Boxes rebuilt on render, like an array's log filter, are
 // registered again and the old ones drop out.
 export const clearButtons = new Set();
 
@@ -35,7 +35,7 @@ export function withClearButton(input) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     syncClearButtons();
   });
-  // Left of the box, as the table's Clear filters sits.
+  // Left of the box, as the table's Clear Filters sits.
   (input.closest('search') || input).before(b);
   input.addEventListener('input', syncClearButtons);
   input.addEventListener('keydown', () => queueMicrotask(syncClearButtons));    // after the box's own Escape handling

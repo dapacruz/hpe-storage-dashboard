@@ -486,7 +486,7 @@ tr.detail-row .xwrap { position: sticky; left: 0; width: var(--scroll-w, 100%); 
 /* Panel filters (Events, Logs, Performance) use the same search-box style as the global and table searches;
    only their width and position are set here. font-size is explicit because the panel toolbars use 12px text. */
 .events-tools search.panel-filter { margin-left: auto; width: 380px; max-width: 100%; }
-button.clearbox { flex-shrink: 0; white-space: nowrap; font-size: 14px; }   /* the toolbars are 12px; match the table's Clear filters */
+button.clearbox { flex-shrink: 0; white-space: nowrap; font-size: 14px; }   /* the toolbars are 12px; match the table's Clear Filters */
 /* A shown Clear filter takes over the push to the right from the box it sits before. */
 .events-tools button.clearbox:not([hidden]), .logtools button.clearbox:not([hidden]) { margin-left: auto; }
 .events-tools button.clearbox:not([hidden]) + search.panel-filter, .logtools button.clearbox:not([hidden]) + search { margin-left: 0; }
