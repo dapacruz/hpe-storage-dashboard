@@ -15,3 +15,6 @@ volhist.bin.tmp
 
 # macOS
 .DS_Store
+
+# Local documents and samples (not committed)
+/scratch/
