@@ -154,13 +154,15 @@ function New-DocxFill {
     if ($Color) { "<c:spPr><a:solidFill><a:srgbClr val=""$Color""/></a:solidFill></c:spPr>" } else { '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>' }
 }
 
+# A chart's whole space. Its background is solid white, not transparent, so its dark text stays readable when Word
+# shows the page dark (dark mode).
 function New-DocxChartSpace {
     param([string]$Title, [string]$Subtitle, [string]$Plot, [switch]$Legend)
     $legendXml = if ($Legend) { '<c:legend><c:legendPos val="b"/><c:overlay val="0"/>{0}</c:legend>' -f (New-DocxChartText -Size 8 -Bold -Color $script:DocxColor.Text) } else { '' }
     ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
      '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
      '<c:roundedCorners val="0"/><c:chart>{0}<c:plotArea><c:layout/>{1}</c:plotArea>{2}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>' +
-     '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>{3}</c:chartSpace>') -f
+     '<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>{3}</c:chartSpace>') -f
         (New-DocxChartTitle -Title $Title -Subtitle $Subtitle), $Plot, $legendXml, (New-DocxChartText)
 }
 
