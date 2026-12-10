@@ -123,6 +123,11 @@ Where the figures come from:
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
 | Capacity and performance | Used/free, the growth forecast; performance = average of the last 7 days, weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency), and spikes. |
 | Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space. |
+| Key findings: thin provisioning | The volumes' provisioned sizes against the array's capacity, and against capacity x the data reduction ratio. |
+| Key findings: snapshot overhead | The group's snapshot and volume usage (after compression, before deduplication); the application with the most snapshot data and its usual retention. |
+| Key findings: unconnected volumes | Online volumes with no host connections, and offline volumes, leaving out replicas on a replication destination. |
+| Key findings: drives | The hardware scan: drives in use and spare, RAID rebuilds, drive problems and the most-worn SSD (SMART 177, 100 = new). |
+| Key findings: NimbleOS | The version against the newest one on any monitored array (the arrays don't report HPE's newest release), and group members on different versions. |
 | Support cases, CPU, InfoSight recommendation | Typed-in notes. |
 
 ## Email alerts

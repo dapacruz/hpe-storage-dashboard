@@ -329,6 +329,14 @@ try {
         Assert-That -Condition ($summary.support.cases -eq 0 -and $summary.support.text -eq 'No open support cases.') -Message "$label doesn't default to no open support cases"
         Assert-That -Condition ($summary.performance.window -like '*Pacific Time') -Message "$label doesn't name its performance window in Pacific Time"
         Assert-That -Condition (-not @($summary.findings | Where-Object -FilterScript { $_.lead -like '*support case*' })) -Message "$label repeats no open support cases in its key findings"
+        # The estate findings: each one appears when its data was collected.
+        $leads = @($summary.findings | ForEach-Object -Process { $_.lead })
+        Assert-That -Condition ($null -ne $summary.estate) -Message "$label has no estate data"
+        if ($summary.estate.provisioning.available) { Assert-That -Condition (@($leads -match 'overcommitted').Count -eq 1) -Message "$label has no thin provisioning finding" }
+        if ($summary.estate.snapshots.available) { Assert-That -Condition (@($leads -match '^Snapshot(s use| overhead)').Count -eq 1) -Message "$label has no snapshot overhead finding" }
+        if ($summary.estate.drives.available) { Assert-That -Condition (@($leads -match '^Drives ').Count -eq 1) -Message "$label has no drive finding" }
+        if ($summary.estate.firmware.available -and $summary.estate.firmware.fleet -gt 1) { Assert-That -Condition (@($leads -match 'NimbleOS').Count -eq 1) -Message "$label has no NimbleOS finding" }
+        if ($summary.estate.idle.available -and $summary.estate.idle.count -gt 0) { Assert-That -Condition (@($leads -match 'no host connections').Count -eq 1) -Message "$label has no unconnected volume finding" }
         if ($scenario.Expect -in 'healthy', 'hardware') {
             Assert-That -Condition ($summary.savings.available) -Message "$label has no space savings"
             Assert-That -Condition ($summary.protection.available) -Message "$label has no data protection: $($summary.protection.reason)"
