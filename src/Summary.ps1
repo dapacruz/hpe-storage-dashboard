@@ -714,17 +714,38 @@ function Get-SummaryProtectionNote {
 }
 
 # ----- Emailing summaries -------------------------------------------------------------------------------------
-# One email holding a Word document per array, sent asynchronously like the alert emails (the server loop checks on
-# it through Receive-SummaryEmail). Uses the alert settings: -SmtpServer, -MailFrom and -MailTo as the default
-# recipients, so it is available only when email alerts are set up.
+# One email holding a document per array, as Word or PDF, sent asynchronously like the alert emails (the server
+# loop checks on it through Receive-SummaryEmail). Uses the alert settings: -SmtpServer, -MailFrom and -MailTo as
+# the default recipients, so it is available only when email alerts are set up.
+#
+# PDFs are the summary page printed by a headless Edge or Chrome on this server (-PdfBrowserPath, or found in the
+# usual places), so they look like the page's Print / PDF. The browser loads the page from this server, so it runs
+# in the background while the server loop keeps answering; Receive-SummaryEmail sends once every PDF is written.
 
 $summaryMail = [pscustomobject]@{ Pending = $null; Last = $null }
+$SummaryPdfSeconds = 90    # how long the browser may take for all the PDFs of one email
+
+# The browser that prints PDFs: -PdfBrowserPath, else Edge or Chrome where they are usually installed. $null when
+# there is none.
+$summaryBrowser = $(
+    $candidates = if ($PdfBrowserPath) { @($PdfBrowserPath) } else {
+        @(foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA) | Where-Object -FilterScript { $_ }) {
+                Join-Path -Path $root -ChildPath 'Microsoft\Edge\Application\msedge.exe'
+                Join-Path -Path $root -ChildPath 'Google\Chrome\Application\chrome.exe'
+            }) +
+        @('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') +
+        @(Get-Command -Name 'msedge', 'microsoft-edge', 'google-chrome', 'chromium', 'chromium-browser' -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object -Process { $_.Source })
+    }
+    $candidates | Where-Object -FilterScript { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+)
+if ($PdfBrowserPath -and -not $summaryBrowser) { throw "-PdfBrowserPath: $PdfBrowserPath was not found." }
+if ($summaryBrowser) { Write-DashboardLog -Message "Executive summary PDFs are printed with $summaryBrowser." }
 
 # A file name for an array's document: "Executive Summary - FLASH02 - 2026-12-10.docx".
 function Get-SummaryFileName {
-    param($Summary)
+    param($Summary, [ValidateSet('docx', 'pdf')] [string]$Extension = 'docx')
     $safe = ($Summary.group -replace '[\\/:*?"<>|]', '-').Trim()
-    'Executive Summary - {0} - {1}.docx' -f $safe, (Get-Date).ToString('yyyy-MM-dd')
+    'Executive Summary - {0} - {1}.{2}' -f $safe, (Get-Date).ToString('yyyy-MM-dd'), $Extension
 }
 
 function Get-SummaryMailStatus {
@@ -734,23 +755,58 @@ function Get-SummaryMailStatus {
     [ordered]@{
         enabled    = $null -ne $script:notify
         why        = if ($null -eq $script:notify) { 'Emailing needs email alerts set up: start the dashboard with -SmtpServer and -MailTo.' } else { $null }
+        pdf        = [bool]$script:summaryBrowser
+        pdfWhy     = if ($script:summaryBrowser) { $null } else { 'PDF needs Microsoft Edge or Google Chrome on the dashboard server (or -PdfBrowserPath).' }
         recipients = if ($null -ne $script:notify) { $script:notify.Recipients -join ', ' } else { '' }
         sending    = $null -ne $script:summaryMail.Pending
         last       = $script:summaryMail.Last
     }
 }
 
-# Starts sending one email with a summary document for each named array. Throws when it can't start (email not set
-# up, a send already in progress, bad recipients, no arrays).
+# The address the browser loads summary pages from: this server, on the name it listens on.
+function Get-SummaryPageUrl {
+    param([string]$Name)
+    $hostName = if ($ListenAddress -in '+', '*', '0.0.0.0', '') { 'localhost' } else { $ListenAddress }
+    'http://{0}:{1}/summary.html?array={2}' -f $hostName, $Port, [uri]::EscapeDataString($Name)
+}
+
+# Starts a headless browser printing one summary page to a PDF file; returns the process.
+function Invoke-SummaryPdf {
+    param([string]$Name, [string]$Path, [string]$ProfileDir)
+    $info = [System.Diagnostics.ProcessStartInfo]::new($script:summaryBrowser)
+    foreach ($arg in @(
+            '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+            '--no-proxy-server', "--user-data-dir=$ProfileDir",
+            # It only loads this server's own page; the sandbox can't start under a service account or root.
+            '--no-sandbox',
+            # Wait for the page's data to load and draw before printing; no browser header or footer.
+            '--virtual-time-budget=20000', '--run-all-compositor-stages-before-draw',
+            '--no-pdf-header-footer', '--print-to-pdf-no-header', "--print-to-pdf=$Path",
+            (Get-SummaryPageUrl -Name $Name))) { $info.ArgumentList.Add($arg) }
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($info)
+    # Drain the output so a chatty browser never blocks on a full pipe.
+    [void]$process.StandardOutput.ReadToEndAsync(); [void]$process.StandardError.ReadToEndAsync()
+    $process
+}
+
+# Starts emailing a summary document for each named array, as Word (built here) or PDF (printed in the
+# background). Throws when it can't start (email not set up, PDF unavailable, a send already in progress, bad
+# recipients, no arrays).
 function Send-SummaryEmail {
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)] [string[]]$Names,
-        [string]$To
+        [string]$To,
+        [ValidateSet('docx', 'pdf')] [string]$Format = 'docx'
     )
 
     $n = $script:notify
     if ($null -eq $n) { throw (Get-SummaryMailStatus).why }
+    if ($Format -eq 'pdf' -and -not $script:summaryBrowser) { throw (Get-SummaryMailStatus).pdfWhy }
     if ($null -ne $script:summaryMail.Pending) { throw 'Summaries are already being emailed; try again when that finishes.' }
     $recipients = @(if ($To) { $To -split '[,;\s]+' | Where-Object -FilterScript { $_ } } else { $n.Recipients })
     if ($recipients.Count -eq 0) { throw 'No recipients.' }
@@ -761,18 +817,58 @@ function Send-SummaryEmail {
     if ($summaries.Count -eq 0) { throw 'None of those arrays are in the dashboard.' }
     if (-not $PSCmdlet.ShouldProcess(($recipients -join ', '), "Email $($summaries.Count) executive summaries")) { return }
 
+    $pending = [pscustomobject]@{
+        Format = $Format; Summaries = $summaries; Arrays = @($summaries.group); To = $recipients; Started = Get-Date
+        Files = $null; Folder = $null; Task = $null; Client = $null; Message = $null
+    }
+    if ($Format -eq 'pdf') {
+        $pending.Folder = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('hpe-summary-' + [guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $pending.Folder -Force)
+        try {
+            $i = 0
+            $pending.Files = @(foreach ($s in $summaries) {
+                    $i++
+                    $path = Join-Path -Path $pending.Folder -ChildPath "summary$i.pdf"
+                    [pscustomobject]@{
+                        Summary = $s; Path = $path
+                        Process = Invoke-SummaryPdf -Name $s.array -Path $path -ProfileDir (Join-Path -Path $pending.Folder -ChildPath "profile$i")
+                    }
+                })
+        }
+        catch {
+            Close-SummaryMailWork -Pending $pending
+            throw "Could not start $script:summaryBrowser to print the PDF: $($_.Exception.Message)"
+        }
+        $script:summaryMail.Pending = $pending
+    }
+    else {
+        $script:summaryMail.Pending = $pending
+        try { Invoke-SummaryMailSend -Pending $pending }
+        catch { $script:summaryMail.Pending = $null; throw }
+    }
+    Write-DashboardLog -Message ('Emailing executive summaries ({0}) for {1} to {2}.' -f $Format.ToUpperInvariant(), ($pending.Arrays -join ', '), ($recipients -join ', '))
+    Get-SummaryMailStatus
+}
+
+# Builds the email (a table of the arrays, and the documents attached) and starts sending it.
+function Invoke-SummaryMailSend {
+    param($Pending)
+    $n = $script:notify
+    $summaries = $Pending.Summaries
+    $what = if ($Pending.Format -eq 'pdf') { 'PDF' } else { 'Word' }
     $enc  = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
     $url  = Get-NotificationUrl
     $html = [System.Text.StringBuilder]::new()
     $text = [System.Text.StringBuilder]::new()
     [void]$html.Append('<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933">')
-    [void]$html.Append(('<p style="margin:0 0 12px">Executive summaries for {0} array{1} are attached as Word documents.</p>' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' })))
+    [void]$html.Append(('<p style="margin:0 0 12px">Executive summaries for {0} array{1} are attached as {2} documents.</p>' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what))
     [void]$html.Append('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px">')
     [void]$html.Append('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th><th>Used</th><th>Data reduction</th><th>Recommendation</th><th>Unprotected data</th></tr>')
-    [void]$text.AppendLine("Executive summaries for $($summaries.Count) array(s) are attached as Word documents.").AppendLine()
+    [void]$text.AppendLine("Executive summaries for $($summaries.Count) array(s) are attached as $what documents.").AppendLine()
     $message = [System.Net.Mail.MailMessage]::new()
     try {
-        foreach ($s in $summaries) {
+        for ($i = 0; $i -lt $summaries.Count; $i++) {
+            $s = $summaries[$i]
             $used = if ($null -ne $s.capacity.usedPct) { '{0}%' -f [math]::Round($s.capacity.usedPct) } else { '—' }
             $dr   = if ($s.savings.available -and $s.savings.ratio) { '{0}x' -f (Format-SummaryNumber -Value $s.savings.ratio -Decimals 2) } else { '—' }
             $rec  = $s.recommendation.headline + $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' })
@@ -780,15 +876,21 @@ function Send-SummaryEmail {
             [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
                 (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $unp)))
             [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, unprotected {4}' -f $s.group, $used, $dr, $rec, $unp))
-            $bytes = New-SummaryDocx -Summary $s
-            $message.Attachments.Add([System.Net.Mail.Attachment]::new([System.IO.MemoryStream]::new($bytes), (Get-SummaryFileName -Summary $s),
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))
+            if ($Pending.Format -eq 'pdf') {
+                $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[$i].Path)
+                $type  = 'application/pdf'
+            }
+            else {
+                $bytes = New-SummaryDocx -Summary $s
+                $type  = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            }
+            $message.Attachments.Add([System.Net.Mail.Attachment]::new([System.IO.MemoryStream]::new($bytes), (Get-SummaryFileName -Summary $s -Extension $Pending.Format), $type))
         }
         [void]$html.Append("</table><p style=""margin:14px 0 0""><a href=""$(& $enc $url)"">Open the dashboard</a></p></div>")
         [void]$text.AppendLine().AppendLine("Dashboard: $url")
 
         $message.From = [System.Net.Mail.MailAddress]::new($n.From, 'HPE Storage Dashboard')
-        foreach ($address in $recipients) { $message.To.Add($address) }
+        foreach ($address in $Pending.To) { $message.To.Add($address) }
         $message.Subject = if ($summaries.Count -eq 1) { "[HPE arrays] Executive summary - $($summaries[0].group)" } else { "[HPE arrays] Executive summaries - $($summaries.Count) arrays" }
         $message.Body = $text.ToString()
         $message.AlternateViews.Add([System.Net.Mail.AlternateView]::CreateAlternateViewFromString($html.ToString(), [System.Text.Encoding]::UTF8, 'text/html'))
@@ -796,20 +898,32 @@ function Send-SummaryEmail {
         $client.EnableSsl = [bool]$SmtpUseSsl
         $client.Timeout = 60000
         if ($null -ne $n.Credential) { $client.Credentials = $n.Credential.GetNetworkCredential() }
-        $script:summaryMail.Pending = [pscustomobject]@{
-            Task = $client.SendMailAsync($message); Client = $client; Message = $message
-            Arrays = @($summaries.group); To = $recipients; Started = Get-Date
-        }
+        $Pending.Message = $message
+        $Pending.Client = $client
+        $Pending.Started = Get-Date
+        $Pending.Task = $client.SendMailAsync($message)
     }
     catch {
         $message.Dispose()
         throw
     }
-    Write-DashboardLog -Message ('Emailing executive summaries for {0} to {1}.' -f (@($summaries.group) -join ', '), ($recipients -join ', '))
-    Get-SummaryMailStatus
 }
 
-# Called from the server loop: finishes a summary email in progress and records how it went.
+function Close-SummaryMailWork {
+    param($Pending)
+    foreach ($f in @($Pending.Files)) {
+        if ($null -ne $f -and $null -ne $f.Process) {
+            try { if (-not $f.Process.HasExited) { $f.Process.Kill($true) } } catch { Write-Verbose "Stopping the PDF browser failed: $($_.Exception.Message)" }
+            $f.Process.Dispose()
+        }
+    }
+    if ($Pending.Folder -and (Test-Path -LiteralPath $Pending.Folder)) {
+        try { Remove-Item -LiteralPath $Pending.Folder -Recurse -Force -ErrorAction Stop }
+        catch { Write-Verbose "Removing $($Pending.Folder) failed: $($_.Exception.Message)" }
+    }
+}
+
+# Called from the server loop: once the PDFs are printed, sends the email; once it's sent, records how it went.
 function Receive-SummaryEmail {
     [CmdletBinding()]
     param()
@@ -817,7 +931,23 @@ function Receive-SummaryEmail {
     $p = $script:summaryMail.Pending
     if ($null -eq $p) { return }
     $failure = $null
-    if (-not $p.Task.IsCompleted) {
+    if ($null -eq $p.Task) {
+        # Printing PDFs.
+        $running = @($p.Files | Where-Object -FilterScript { -not $_.Process.HasExited })
+        if ($running.Count) {
+            if (((Get-Date) - $p.Started).TotalSeconds -lt $SummaryPdfSeconds) { return }
+            $failure = "The browser didn't finish the PDF in $SummaryPdfSeconds s"
+        }
+        else {
+            $missing = @($p.Files | Where-Object -FilterScript { -not (Test-Path -LiteralPath $_.Path) -or (Get-Item -LiteralPath $_.Path).Length -eq 0 })
+            if ($missing.Count) { $failure = "The browser wrote no PDF for $((@($missing.Summary.group)) -join ', ') (exit code $($missing[0].Process.ExitCode))" }
+            else {
+                try { Invoke-SummaryMailSend -Pending $p; Close-SummaryMailWork -Pending $p; $p.Files = $null; $p.Folder = $null; return }
+                catch { $failure = $_.Exception.Message }
+            }
+        }
+    }
+    elseif (-not $p.Task.IsCompleted) {
         if (((Get-Date) - $p.Started).TotalSeconds -lt 120) { return }
         $failure = 'Timed out after 120 s'
     }
@@ -826,10 +956,11 @@ function Receive-SummaryEmail {
         while ($null -ne $inner.InnerException) { $inner = $inner.InnerException }
         $failure = $inner.Message
     }
-    $what = '{0} summar{1} ({2}) to {3}' -f $p.Arrays.Count, $(if ($p.Arrays.Count -ne 1) { 'ies' } else { 'y' }), ($p.Arrays -join ', '), ($p.To -join ', ')
+    $what = '{0} summar{1} as {2} ({3}) to {4}' -f $p.Arrays.Count, $(if ($p.Arrays.Count -ne 1) { 'ies' } else { 'y' }), $(if ($p.Format -eq 'pdf') { 'PDF' } else { 'Word' }), ($p.Arrays -join ', '), ($p.To -join ', ')
     $script:summaryMail.Last = [ordered]@{ at = (Get-Date).ToString('o'); ok = -not $failure; text = if ($failure) { "Could not email $what`: $failure" } else { "Emailed $what." } }
     if ($failure) { Write-DashboardLog -Level Warning -Message $script:summaryMail.Last.text } else { Write-DashboardLog -Message $script:summaryMail.Last.text }
-    try { $p.Message.Dispose() } catch { Write-Verbose "Disposing a summary email failed: $($_.Exception.Message)" }
-    try { $p.Client.Dispose() } catch { Write-Verbose "Disposing the SMTP client failed: $($_.Exception.Message)" }
+    if ($null -ne $p.Message) { try { $p.Message.Dispose() } catch { Write-Verbose "Disposing a summary email failed: $($_.Exception.Message)" } }
+    if ($null -ne $p.Client) { try { $p.Client.Dispose() } catch { Write-Verbose "Disposing the SMTP client failed: $($_.Exception.Message)" } }
+    Close-SummaryMailWork -Pending $p
     $script:summaryMail.Pending = $null
 }

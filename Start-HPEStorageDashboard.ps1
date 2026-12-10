@@ -1,4 +1,4 @@
-#Requires -Version 7.1
+﻿#Requires -Version 7.1
 #Requires -Modules HPEStorage
 
 <#
@@ -210,6 +210,11 @@ Where the notes typed in on executive summary pages are kept (support cases, Inf
 controller CPU, comments). Defaults to summary-notes.json next to this script. Pass an empty string to keep them
 in memory only.
 
+.PARAMETER PdfBrowserPath
+The Microsoft Edge or Google Chrome that prints executive summaries as PDFs for email (headless, from this
+server's own summary page). Defaults to Edge or Chrome where they are usually installed; without either, summaries
+are emailed as Word documents only.
+
 .PARAMETER EventDays
 How long events are kept. Defaults to 30 (at most 5000 events).
 
@@ -371,6 +376,8 @@ param(
 
     [AllowEmptyString()]
     [string]$SummaryNotesFile = (Join-Path -Path $PSScriptRoot -ChildPath 'summary-notes.json'),
+
+    [string]$PdfBrowserPath,
 
     [ValidateRange(1, 365)]
     [int]$EventDays = 30,

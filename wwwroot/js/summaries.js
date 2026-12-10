@@ -1,7 +1,8 @@
 // The Executive summaries dialog: a link to each array's summary page (summary.html), and emailing the summaries
-// of the ticked arrays (or all of them) as Word documents.
+// of the ticked arrays (or all of them) as PDF or Word documents.
 import { $, el } from './format.js';
 import { state } from './state.js';
+import { setFormats } from './summaryformat.js';
 
 const selected = new Set();
 /** @type {any} */
@@ -55,6 +56,7 @@ async function loadMail() {
     mail = null;
   }
   if (mail && !$('sumTo').value) $('sumTo').value = mail.recipients || '';
+  if (mail && !mail.sending) setFormats($('sumFormat'), mail);
   if (!mail) setStatus('Could not reach the server.', 'bad');
   else if (!mail.enabled) setStatus(mail.why, 'bad');
   else if (mail.sending) setStatus('Sending…');
@@ -65,9 +67,10 @@ async function loadMail() {
 }
 
 async function send(all) {
-  const body = all ? { all: true, to: $('sumTo').value } : { arrays: [...selected], to: $('sumTo').value };
+  const format = $('sumFormat').value;
+  const body = all ? { all: true, to: $('sumTo').value, format } : { arrays: [...selected], to: $('sumTo').value, format };
   const count = all ? state.rows.length : selected.size;
-  setStatus(`Generating ${count} summar${count === 1 ? 'y' : 'ies'} and sending…`);
+  setStatus(`${format === 'pdf' ? 'Printing' : 'Generating'} ${count} summar${count === 1 ? 'y' : 'ies'} and sending…`);
   $('sumSendSel').disabled = $('sumSendAll').disabled = true;
   try {
     const r = await fetch('api/summary/email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

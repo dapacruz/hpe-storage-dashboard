@@ -96,13 +96,16 @@ One summary per array, in the layout of the InfoSight executive summary: headlin
 saved, open support cases, recommendation), key findings, then numbered sections: 1. capacity and performance,
 2. open support cases, 3. space savings, 4. data protection by application; and an appendix of charts.
 
-* **View and print**: **Executive summaries** at the top of the page lists every array with an **Open** link, and an
+* **View and print**: **Executive summaries** in the Arrays table's bar lists every array with an **Open** link, and an
   array's details have an **Executive summary** link. The summary page (`summary.html?array=<name>`) prints on
   portrait pages with the charts on landscape pages; **Print / PDF** saves it as a PDF.
 * **Word documents**: **Word (.docx)** on the summary page downloads it. The server writes the document itself (no
   Word or extra module needed); the charts are native Word charts.
 * **Email**: in **Executive summaries**, tick arrays and **Email selected**, or **Generate all and email**. One email
-  holds a Word document per array. **Email…** on a summary page sends that one. Emailing uses the alert settings
+  holds a document per array, as **PDF** or **Word** (the **As** choice, remembered in the browser). **Email…** on a
+  summary page sends that one. PDFs are the summary page printed by a headless Microsoft Edge or Google Chrome on the
+  server (found where they are usually installed, or `-PdfBrowserPath`), so they match **Print / PDF**; without
+  either, PDF is unavailable and Word is used. Emailing uses the alert settings
   (`-SmtpServer`, `-SmtpPort`, `-SmtpUseSsl`, `-SmtpCredentialPath`, `-MailFrom`), so it needs email alerts set up;
   the recipients default to `-MailTo` and can be changed before sending.
 * **Notes**: what the arrays can't report comes from InfoSight or the support portal, so it is typed in with **Edit
@@ -218,6 +221,7 @@ hour over the last 7 days.
 | `wwwroot\js\detail.js` | An array's expanded details. |
 | `wwwroot\js\volumedetail.js` | A volume's expanded details (Volumes view). |
 | `wwwroot\js\summaries.js` | The Executive summaries dialog: open, select and email. |
+| `wwwroot\js\summaryformat.js` | The PDF / Word choice for emailing summaries. |
 | `wwwroot\summary.html`, `js\summary.js`, `css\summary.css` | The printable executive summary page and its notes. |
 | `wwwroot\img\` | HPE logo layers. |
 

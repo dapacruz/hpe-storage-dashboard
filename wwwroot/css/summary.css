@@ -101,5 +101,7 @@ table.prot tr.all td:not(.gap) { border-top: 1px solid var(--head); font-weight:
   .doc { padding: 0; }
   .page { width: auto; margin: 0; padding: 0; box-shadow: none; }
   .appendix { page: landscape; break-before: page; }
+  /* A heading and its lead-in line stay with what follows them. */
+  h2, h3, h4, h2 + p, h3 + p { break-after: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

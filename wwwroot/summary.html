@@ -18,12 +18,13 @@
           title="Type in what the arrays can't report: support cases, InfoSight's recommendation, controller CPU, extra findings">Edit notes</button>
   <button type="button" id="printBtn" class="ghost" title="Print, or save as PDF from the print dialog">Print / PDF</button>
   <a id="docxLink" class="btn ghost" href="#" title="Download this summary as a Word document">Word (.docx)</a>
-  <button type="button" id="mailBtn" aria-expanded="false" aria-controls="mailForm" title="Email this summary as a Word document">Email…</button>
+  <button type="button" id="mailBtn" aria-expanded="false" aria-controls="mailForm" title="Email this summary as a PDF or Word document">Email…</button>
 </div>
 
 <form class="panel" id="mailForm" hidden>
   <label>To <input type="text" id="mailTo" spellcheck="false" autocomplete="off" placeholder="name@example.com, …"></label>
-  <button type="submit" id="mailSend">Send Word document</button>
+  <label>As <select id="mailFormat"><option value="pdf">PDF</option><option value="docx">Word (.docx)</option></select></label>
+  <button type="submit" id="mailSend">Send</button>
   <span class="status" id="mailStatus" role="status"></span>
 </form>
 

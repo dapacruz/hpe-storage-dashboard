@@ -478,6 +478,7 @@ export function setTableView(v) {
   try { localStorage.setItem('hpeDashTableView', v); } catch { /* ignore */ }
   for (const b of document.querySelectorAll('.viewswitch button')) setOn(b, b.dataset.tview === v);
   $('tableTitle').textContent = v === 'volumes' ? 'Volumes' : 'Arrays';
+  $('summariesBtn').hidden = v !== 'arrays';    // executive summaries are per array
   applyColumnVisibility();
   render();
   if (v === 'volumes') loadVolumes(false);

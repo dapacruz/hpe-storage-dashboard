@@ -1,6 +1,8 @@
 // The executive summary page (summary.html?array=<name>): one array's summary from /api/summary, laid out like
 // the Word document the server writes (SummaryDocx.ps1), with charts drawn as SVG. Also edits the array's notes
-// (what the arrays can't report) and emails the Word document.
+// (what the arrays can't report) and emails the summary as PDF or Word.
+
+import { setFormats } from './summaryformat.js';
 
 const $ = id => /** @type {any} */ (document.getElementById(id));
 
@@ -99,8 +101,9 @@ function render() {
   fillNotes(s.notes);
   const mail = s.mail || {};
   $('mailBtn').disabled = !mail.enabled;
-  $('mailBtn').title = mail.enabled ? 'Email this summary as a Word document' : mail.why;
+  $('mailBtn').title = mail.enabled ? 'Email this summary as a PDF or Word document' : mail.why;
   if (!$('mailTo').value) $('mailTo').value = mail.recipients || '';
+  setFormats($('mailFormat'), mail);
 
   const doc = $('doc');
   doc.replaceChildren();
@@ -493,9 +496,9 @@ $('mailForm').addEventListener('submit', async e => {
   e.preventDefault();
   const status = $('mailStatus');
   $('mailSend').disabled = true;
-  status.textContent = 'Sending…'; status.className = 'status';
+  status.textContent = $('mailFormat').value === 'pdf' ? 'Printing the PDF and sending…' : 'Sending…'; status.className = 'status';
   try {
-    await post('api/summary/email', { arrays: [arrayName], to: $('mailTo').value });
+    await post('api/summary/email', { arrays: [arrayName], to: $('mailTo').value, format: $('mailFormat').value });
     watchMail();
   } catch (err) {
     status.textContent = err.message; status.className = 'status bad';

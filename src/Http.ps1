@@ -1,4 +1,4 @@
-# HTTP responses and serving the web page from -WebRoot.
+﻿# HTTP responses and serving the web page from -WebRoot.
 # Dot-sourced by Start-HPEStorageDashboard.ps1 into its script scope: it uses that script's parameters
 # and shares its $script: state, so files load in the order listed there.
 
@@ -336,7 +336,8 @@ function Invoke-DashboardRequest {
                     $body  = Read-JsonBody -Request $request
                     $names = @(if ($body['all']) { $inventory.Name } else { $body['arrays'] | Where-Object -FilterScript { $inventory.Name -contains $_ } })
                     if ($names.Count -eq 0) { throw [System.ArgumentException]::new('No arrays chosen.') }
-                    $status = Send-SummaryEmail -Names $names -To ([string]$body['to'])
+                    $format = if ([string]$body['format'] -eq 'pdf') { 'pdf' } else { 'docx' }
+                    $status = Send-SummaryEmail -Names $names -To ([string]$body['to']) -Format $format
                 }
                 catch {
                     Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message

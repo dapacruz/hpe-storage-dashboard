@@ -394,6 +394,7 @@ try {
     Assert-That -Condition ($one.StatusCode -eq 400 -and $one.Content -notmatch 'Count') -Message "Emailing one array answered $($one.StatusCode): $($one.Content)"
     $mailStatus = Get-Api -Path '/api/summary/mail'
     Assert-That -Condition (-not $mailStatus.enabled -and $mailStatus.why) -Message '/api/summary/mail says email is on without -SmtpServer'
+    Assert-That -Condition ($mailStatus.PSObject.Properties.Name -contains 'pdf' -and ($mailStatus.pdf -or $mailStatus.pdfWhy)) -Message '/api/summary/mail does not say whether PDF is available'
 
     # ----- Pages, files and refusals -----------------------------------------------------------------------
 

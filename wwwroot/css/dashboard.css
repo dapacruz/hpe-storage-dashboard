@@ -207,10 +207,8 @@ button.busy .spin { display: inline-block; }
 #theme { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
 #theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* Executive summaries: a header control like the theme picker beside it, not a call to action like Collect Now */
-#summariesBtn { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-weight: 400; gap: 7px; }
-#summariesBtn:hover { background: var(--hover); border-color: var(--accent); }
-#summariesBtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#summariesBtn svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
+#summariesBtn { display: inline-flex; align-items: center; gap: 5px; }
+#summariesBtn svg { width: 13px; height: 13px; flex: none; }
 #globalFilter.active { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
 .scopebar { display: flex; align-items: center; gap: 10px; margin: -8px 0 14px; padding: 8px 14px; border-radius: 8px; font-size: 13px;
   background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
@@ -742,9 +740,12 @@ button.kvsearch:hover { background: var(--hover); color: var(--text); }
 .sumstate.off { color: var(--warn); }
 .sumopen { font-size: 12px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap; }
 .sumopen:hover { text-decoration: underline; }
-.sumto { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.sumto input { flex: 1; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; }
-.sumto input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.sumto { display: flex; align-items: center; gap: 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.sumto label { display: flex; align-items: center; gap: 8px; }
+.sumto label:first-child { flex: 1; }
+.sumto input, .sumto select { padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-weight: 400; }
+.sumto input { flex: 1; }
+.sumto input:focus-visible, .sumto select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .sumdlg-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
 .sumstatus { margin-right: auto; font-size: 12px; color: var(--muted); }
 .sumstatus.good { color: var(--ok); }
