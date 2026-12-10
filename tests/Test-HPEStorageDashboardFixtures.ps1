@@ -324,10 +324,11 @@ try {
         $summary = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($scenario.Target))"
         if ($null -eq $summary) { continue }
         $label = "/api/summary for $($scenario.Target) ($($scenario.Fixture))"
-        Assert-That -Condition ($summary.title -like '* Executive Summary') -Message "$label has no title"
+        Assert-That -Condition ($summary.title -like 'HPE * Executive Summary') -Message "$label title '$($summary.title)' doesn't start with HPE"
         Assert-That -Condition ($null -ne $summary.recommendation.headline) -Message "$label has no recommendation"
         Assert-That -Condition ($summary.support.cases -eq 0 -and $summary.support.text -eq 'No open support cases.') -Message "$label doesn't default to no open support cases"
-        Assert-That -Condition ($null -ne $summary.performance.window) -Message "$label doesn't name its performance window"
+        Assert-That -Condition ($summary.performance.window -like '*Pacific Time') -Message "$label doesn't name its performance window in Pacific Time"
+        Assert-That -Condition (-not @($summary.findings | Where-Object -FilterScript { $_.lead -like '*support case*' })) -Message "$label repeats no open support cases in its key findings"
         if ($scenario.Expect -in 'healthy', 'hardware') {
             Assert-That -Condition ($summary.savings.available) -Message "$label has no space savings"
             Assert-That -Condition ($summary.protection.available) -Message "$label has no data protection: $($summary.protection.reason)"
@@ -388,6 +389,9 @@ try {
         $r = Invoke-WebRequest -Uri ($base + $refusal.Path) -Method POST -ContentType $refusal.Type -Body $refusal.Body -SkipHttpErrorCheck -TimeoutSec 30
         Assert-That -Condition ($r.StatusCode -eq $refusal.Code) -Message "POST $($refusal.Path) ($($refusal.Type)) answered $($r.StatusCode), expected $($refusal.Code)"
     }
+    # One array (a one-item list) gets as far as the email setup check.
+    $one = Invoke-WebRequest -Uri "$base/api/summary/email" -Method POST -ContentType 'application/json' -Body (@{ arrays = @($noteTarget) } | ConvertTo-Json) -SkipHttpErrorCheck -TimeoutSec 30
+    Assert-That -Condition ($one.StatusCode -eq 400 -and $one.Content -notmatch 'Count') -Message "Emailing one array answered $($one.StatusCode): $($one.Content)"
     $mailStatus = Get-Api -Path '/api/summary/mail'
     Assert-That -Condition (-not $mailStatus.enabled -and $mailStatus.why) -Message '/api/summary/mail says email is on without -SmtpServer'
 

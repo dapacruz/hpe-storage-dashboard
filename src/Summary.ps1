@@ -263,10 +263,14 @@ function Get-SummaryProtection {
 }
 
 # The window the summary's performance covers: the last 7 days, weekdays only, from 5 AM to 5 PM on the server's
-# clock, so nights and weekends (backups, idle hours) don't dilute or inflate the averages.
+# Pacific clock, so nights and weekends (backups, idle hours) don't dilute or inflate the averages.
 $SummaryPerfDays  = 7
-$SummaryPerfHours = @(5, 17)    # from, to (24-hour, server local time)
-$SummaryPerfLabel = 'weekdays 5 AM to 5 PM'
+$SummaryPerfHours = @(5, 17)    # from, to (24-hour, Pacific Time)
+$SummaryPerfLabel = 'weekdays 5 AM to 5 PM Pacific Time'
+$SummaryPerfZone  = $(foreach ($id in 'America/Los_Angeles', 'Pacific Standard Time') {
+        try { [System.TimeZoneInfo]::FindSystemTimeZoneById($id); break } catch { Write-Verbose "No time zone $id." }
+    })
+if ($null -eq $SummaryPerfZone) { $SummaryPerfZone = [System.TimeZoneInfo]::Local }
 
 # The array's performance in that window from the performance history: IOPS, throughput, latency (weighted by IOPS)
 # and queue depth (IOPS x latency), average and peak, and the spikes recorded in the event timeline.
@@ -284,7 +288,7 @@ function Get-SummaryPerformance {
         foreach ($s in $samples) {
             if ($s[$iAt] -lt $since) { continue }
             if ($null -eq $firstAt) { $firstAt = $s[$iAt] }
-            $local = [DateTimeOffset]::FromUnixTimeSeconds([long]$s[$iAt]).ToLocalTime()
+            $local = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds([long]$s[$iAt]), $SummaryPerfZone)
             if ($local.DayOfWeek -in [DayOfWeek]::Saturday, [DayOfWeek]::Sunday -or
                 $local.Hour -lt $SummaryPerfHours[0] -or $local.Hour -ge $SummaryPerfHours[1]) { continue }
             $m = Get-SampleMetrics -Sample $s
@@ -438,7 +442,7 @@ function Get-ExecutiveSummary {
         array          = $item.Name
         group          = $display
         family         = $family
-        title          = "$family Storage Executive Summary"
+        title          = "$(if ($family -notmatch '^HPE\b') { 'HPE ' })$family Storage Executive Summary"
         model          = & $field 'Model'
         version        = & $field 'Version'
         status         = if ($null -ne $row) { $row.Status } else { 'Checking' }
@@ -632,9 +636,11 @@ function Get-SummaryFinding {
         [ordered]@{ lead = 'The array reports open issues.'; text = (Join-SummaryList $bits) + '.' }
     }
 
-    # Support cases (typed in; none unless entered)
+    # Support cases (typed in); none is left to section 2 rather than repeated here.
     $support = $s.support
-    [ordered]@{ lead = $support.defaultText; text = if ($support.custom -and $support.text -ne $support.defaultText) { $support.text -replace '\s*\n\s*', ' ' } else { $null } }
+    if ($support.cases -gt 0) {
+        [ordered]@{ lead = $support.defaultText; text = if ($support.custom -and $support.text -ne $support.defaultText) { $support.text -replace '\s*\n\s*', ' ' } else { $null } }
+    }
 
     # Comments (typed in), one finding per line; "Lead. rest" keeps the first sentence bold.
     foreach ($line in @("$($notes.comments)" -split "`n" | ForEach-Object -Process { $_.Trim() } | Where-Object -FilterScript { $_ })) {
@@ -746,7 +752,7 @@ function Send-SummaryEmail {
     $n = $script:notify
     if ($null -eq $n) { throw (Get-SummaryMailStatus).why }
     if ($null -ne $script:summaryMail.Pending) { throw 'Summaries are already being emailed; try again when that finishes.' }
-    $recipients = if ($To) { @($To -split '[,;\s]+' | Where-Object -FilterScript { $_ }) } else { @($n.Recipients) }
+    $recipients = @(if ($To) { $To -split '[,;\s]+' | Where-Object -FilterScript { $_ } } else { $n.Recipients })
     if ($recipients.Count -eq 0) { throw 'No recipients.' }
     foreach ($address in $recipients) {
         try { [void][System.Net.Mail.MailAddress]::new($address) } catch { throw "'$address' is not a valid email address." }

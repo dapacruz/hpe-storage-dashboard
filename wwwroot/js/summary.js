@@ -106,11 +106,11 @@ function render() {
   doc.append(page);
 
   page.append(el('h1', 'title', s.title));
-  let source = `Source: HPE Storage Dashboard, generated ${longDate(s.generatedAt)}  ·  Array group: ${s.group}`;
-  if (s.group !== s.array) source += ` (${s.array})`;
-  if (s.model) source += `  ·  ${s.model}`;
-  if (s.version) source += `  ·  NimbleOS ${s.version}`;
-  page.append(el('p', 'source', source));
+  let details = `Array group: ${s.group}`;
+  if (s.group !== s.array) details += ` (${s.array})`;
+  if (s.model) details += `  ·  ${s.model}`;
+  if (s.version) details += `  ·  NimbleOS ${s.version}`;
+  page.append(el('p', 'source details', details), el('p', 'source', `Source: HPE Storage Dashboard, generated ${longDate(s.generatedAt)}`));
   if (s.stale) {
     page.append(el('p', 'stale', `The array could not be read in the last collection (${s.status}); figures are from the last successful read (${s.collectedAt ? new Date(s.collectedAt).toLocaleString() : 'never'}).`));
   }
@@ -158,7 +158,7 @@ function render() {
     fact('IOPS', `${num(pf.avgIops)} average, ${num(pf.peakIops)} peak`);
     fact('Throughput', `${rate(pf.avgThroughput)} average, ${rate(pf.peakThroughput)} peak`);
     fact('Latency', `${lat(pf.avgLatencyUs)} average, ${lat(pf.p95LatencyUs)} at the 95th percentile`);
-    fact('Queue depth', `${qd(pf.avgQueueDepth)} average, ${qd(pf.peakQueueDepth)} peak (outstanding I/Os, IOPS × latency)`);
+    fact('Queue depth', `${qd(pf.avgQueueDepth)} average, ${qd(pf.peakQueueDepth)} peak`);
     fact('Performance spikes', `${pf.spikes} in the last 7 days`);
   } else {
     dl.append(el('p', 'muted', `No performance samples on ${pf.window} yet.`));
@@ -240,23 +240,31 @@ function render() {
   }
 }
 
-// Each column group (frequency, retention, disaster recovery) has its own header color and a divider before it.
+// Each column group (frequency, retention, disaster recovery) is labeled over a dark rule, its columns share one
+// dark header row, and white dividers separate the groups. A group of one column is wider so its label fits.
 function protectionTable(prot) {
   const groups = [
-    { label: 'Snapshot frequency (RPO)', cls: 'g-freq', cols: prot.freqColumns.map(c => c.label), values: a => a.freq },
-    { label: 'Local snapshot retention', cls: 'g-retain', cols: prot.retainColumns.map(c => c.label), values: a => a.retain },
-    { label: 'Disaster recovery', cls: 'g-dr', cols: ['Replicated', 'Local snapshots', 'Unprotected'], values: a => [a.replicated, a.local, a.unprotected] }
+    { label: 'Snapshot frequency (RPO)', cols: prot.freqColumns.map(c => c.label), values: a => a.freq },
+    { label: 'Local snapshot retention', cols: prot.retainColumns.map(c => c.label), values: a => a.retain },
+    { label: 'Disaster recovery', cols: ['Replicated', 'Local snapshots', 'Unprotected'], values: a => [a.replicated, a.local, a.unprotected], unit: 1.25 }
   ].filter(g => g.cols.length);
+  for (const g of groups) g.unit ??= g.cols.length === 1 ? 1.6 : 1;
+  const units = groups.reduce((n, g) => n + g.unit * g.cols.length, 0) || 1;
   const t = el('table', 'prot');
+  const cg = el('colgroup');
+  const appCol = el('col'); appCol.style.width = '18%'; cg.append(appCol);
+  for (const g of groups) for (const _ of g.cols) { const col = el('col'); col.style.width = `${82 * g.unit / units}%`; cg.append(col); }
+  t.append(cg);
   const thead = el('thead');
   const top = el('tr', 'group'), sub = el('tr', 'sub');
-  top.append(el('th', 'app', ''));
-  sub.append(el('th', 'app', 'Application'));
+  const app = el('th', 'app', 'Application');
+  app.rowSpan = 2;
+  top.append(app);
   for (const g of groups) {
-    const th = el('th', `${g.cls} first`, g.label);
+    const th = el('th', 'first', g.label);
     th.colSpan = g.cols.length;
     top.append(th);
-    g.cols.forEach((c, i) => sub.append(el('th', g.cls + (i ? '' : ' first'), c)));
+    g.cols.forEach((c, i) => sub.append(el('th', i ? '' : 'first', c)));
   }
   thead.append(top, sub);
   const tb = el('tbody');

@@ -118,7 +118,7 @@ Where the figures come from:
 | Section | Source |
 | --- | --- |
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
-| Capacity and performance | Used/free, the growth forecast; performance = average of the last 7 days, weekdays 5 AM to 5 PM (IOPS, throughput, latency, queue depth = IOPS x latency), and spikes. |
+| Capacity and performance | Used/free, the growth forecast; performance = average of the last 7 days, weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency), and spikes. |
 | Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space. |
 | Support cases, CPU, InfoSight recommendation | Typed-in notes. |
 

@@ -334,7 +334,7 @@ function Invoke-DashboardRequest {
             '/api/summary/email' {
                 try {
                     $body  = Read-JsonBody -Request $request
-                    $names = if ($body['all']) { @($inventory.Name) } else { @($body['arrays'] | Where-Object -FilterScript { $inventory.Name -contains $_ }) }
+                    $names = @(if ($body['all']) { $inventory.Name } else { $body['arrays'] | Where-Object -FilterScript { $inventory.Name -contains $_ } })
                     if ($names.Count -eq 0) { throw [System.ArgumentException]::new('No arrays chosen.') }
                     $status = Send-SummaryEmail -Names $names -To ([string]$body['to'])
                 }

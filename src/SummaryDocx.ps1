@@ -49,17 +49,24 @@ function New-DocxParagraph {
 
 # A table cell: width in twentieths of a point (dxa), optional fill, and its paragraphs.
 function New-DocxCell {
-    param([int]$Width, [string]$Fill, [string[]]$Paragraphs, [int]$Span = 1, [string]$LeftBorder)
+    param([int]$Width, [string]$Fill, [string[]]$Paragraphs, [int]$Span = 1, [string]$LeftBorder, [string]$TopBorder, [string]$BottomBorder,
+        [ValidateSet('', 'restart', 'continue')] [string]$VMerge = '', [ValidateSet('top', 'center', 'bottom')] [string]$VAlign = 'center')
     $props = '<w:tcW w:w="{0}" w:type="dxa"/>' -f $Width
     if ($Span -gt 1) { $props += "<w:gridSpan w:val=""$Span""/>" }
-    # A divider on the cell's left edge (between column groups): "color" or "color:size" in eighths of a point.
-    if ($LeftBorder) {
-        $color, $size = $LeftBorder -split ':'
+    if ($VMerge) { $props += "<w:vMerge w:val=""$VMerge""/>" }
+    # Borders on the cell's edges: "color" or "color:size" in eighths of a point, or "nil" for none.
+    $edge = {
+        param($Side, $Spec)
+        if (-not $Spec) { return '' }
+        if ($Spec -eq 'nil') { return "<w:$Side w:val=""nil""/>" }
+        $color, $size = $Spec -split ':'
         if (-not $size) { $size = 18 }
-        $props += "<w:tcBorders><w:left w:val=""single"" w:sz=""$size"" w:space=""0"" w:color=""$color""/></w:tcBorders>"
+        "<w:$Side w:val=""single"" w:sz=""$size"" w:space=""0"" w:color=""$color""/>"
     }
+    $edges = (& $edge 'top' $TopBorder) + (& $edge 'left' $LeftBorder) + (& $edge 'bottom' $BottomBorder)
+    if ($edges) { $props += "<w:tcBorders>$edges</w:tcBorders>" }
     if ($Fill) { $props += "<w:shd w:val=""clear"" w:color=""auto"" w:fill=""$Fill""/>" }
-    $props += '<w:vAlign w:val="center"/>'
+    $props += "<w:vAlign w:val=""$VAlign""/>"
     '<w:tc><w:tcPr>{0}</w:tcPr>{1}</w:tc>' -f $props, ($Paragraphs -join '')
 }
 
@@ -268,21 +275,23 @@ function New-DocxProtectionTable {
     param($Protection)
     $c = $script:DocxColor
     $freq = @($Protection.freqColumns); $retain = @($Protection.retainColumns)
-    $nData = $freq.Count + $retain.Count + 3
-    $appWidth = 2045
-    $dataWidth = [math]::Floor((9648 - $appWidth) / [math]::Max(1, $nData))
-    $widths = @($appWidth) + @(1..$nData | ForEach-Object -Process { $dataWidth })
-    # Each column group has its own header color, and a divider separates the groups, so it's clear which columns
-    # are snapshot frequency, which retention and which disaster recovery.
+    # Each group is labeled over a dark rule, its columns sit on one dark header row, and white dividers separate
+    # the groups, so it's clear which columns are snapshot frequency, which retention and which disaster recovery.
     $groups = @(@(
-        @{ Label = 'Snapshot frequency (RPO)'; Columns = @($freq.label); Head = '1F4E79'; Sub = '2E6DA4'; Values = { param($a) $a.freq } }
-        @{ Label = 'Local snapshot retention'; Columns = @($retain.label); Head = '0B5E58'; Sub = '0F766E'; Values = { param($a) $a.retain } }
-        @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local snapshots', 'Unprotected'); Head = '4B2E6F'; Sub = '6B4A94'; Values = { param($a) $a.replicated, $a.local, $a.unprotected } }
+        @{ Label = 'Snapshot frequency (RPO)'; Columns = @($freq.label); Values = { param($a) $a.freq } }
+        @{ Label = 'Local snapshot retention'; Columns = @($retain.label); Values = { param($a) $a.retain } }
+        @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local snapshots', 'Unprotected'); Values = { param($a) $a.replicated, $a.local, $a.unprotected }; Unit = 1.25 }
     ) | Where-Object -FilterScript { $_.Columns.Count })
-    $headCell = {
-        param($Text, [int]$Width, [string]$Fill, [int]$Span = 1, [string]$Align = 'center', [string]$Left)
-        New-DocxCell -Width $Width -Fill $Fill -Span $Span -LeftBorder $Left -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $Text -Bold -Color 'FFFFFF' -Size 8.5) -Align $Align -After 0 -Tight)
-    }
+    # Relative column widths: a group of one column is wider so its heading doesn't wrap onto three lines, and the
+    # disaster recovery columns fit "Unprotected" on one line.
+    $appWidth = 1750
+    $units = 0.0
+    foreach ($g in $groups) { if (-not $g.ContainsKey('Unit')) { $g.Unit = if ($g.Columns.Count -eq 1) { 1.6 } else { 1.0 } }; $units += $g.Unit * $g.Columns.Count }
+    $unitWidth = (9648 - $appWidth) / [math]::Max(1, $units)
+    foreach ($g in $groups) { $g.Width = [int][math]::Floor($unitWidth * $g.Unit) }
+    $widths = @($appWidth) + @(foreach ($g in $groups) { foreach ($col in $g.Columns) { $g.Width } })
+    $divider = 'FFFFFF:24'
+    $headText = { param($Text, [string]$Color, [string]$Align) New-DocxParagraph -Runs (New-DocxRun -Text $Text -Bold -Color $Color -Size 8.5) -Align $Align -After 0 -Tight }
     $shareCell = {
         param($Pct, [int]$Width, [string]$Left)
         $p = [double]$Pct
@@ -293,11 +302,13 @@ function New-DocxProtectionTable {
         New-DocxCell -Width $Width -Fill $fill -LeftBorder $Left -Paragraphs (New-DocxParagraph -Runs $run -Align 'center' -After 0 -Tight)
     }
     $rows = [System.Collections.Generic.List[string]]::new()
-    $group = & $headCell '' $appWidth $c.Head
-    $sub   = & $headCell 'Application' $appWidth $c.SubHead 1 'left'
+    $group = New-DocxCell -Width $appWidth -Fill $c.Head -VMerge restart -VAlign bottom -TopBorder nil -Paragraphs (& $headText 'Application' 'FFFFFF' 'left')
+    $sub   = New-DocxCell -Width $appWidth -Fill $c.Head -VMerge continue -Paragraphs (New-DocxParagraph -Runs '' -After 0 -Tight)
     foreach ($g in $groups) {
-        $group += & $headCell $g.Label ($dataWidth * $g.Columns.Count) $g.Head $g.Columns.Count 'center' 'FFFFFF:24'
-        for ($i = 0; $i -lt $g.Columns.Count; $i++) { $sub += & $headCell $g.Columns[$i] $dataWidth $g.Sub 1 'center' $(if ($i -eq 0) { 'FFFFFF:24' } else { '' }) }
+        $group += New-DocxCell -Width ($g.Width * $g.Columns.Count) -Span $g.Columns.Count -LeftBorder $divider -TopBorder nil -BottomBorder "$($c.Head):16" -VAlign bottom -Paragraphs (& $headText $g.Label $c.Text 'center')
+        for ($i = 0; $i -lt $g.Columns.Count; $i++) {
+            $sub += New-DocxCell -Width $g.Width -Fill $c.Head -LeftBorder $(if ($i -eq 0) { $divider } else { "$($c.SubHead):4" }) -Paragraphs (& $headText $g.Columns[$i] 'FFFFFF' 'center')
+        }
     }
     $rows.Add($group)
     $rows.Add($sub)
@@ -308,7 +319,7 @@ function New-DocxProtectionTable {
         $cells = New-DocxCell -Width $appWidth -Fill $(if ($isAll) { $c.TileFill } else { $null }) -Paragraphs (New-DocxParagraph -Runs $nameRuns -After 0 -Tight)
         foreach ($g in $groups) {
             $values = @(& $g.Values $a)
-            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $shareCell $values[$i] $dataWidth $(if ($i -eq 0) { '9AA5B1:12' } else { '' }) }
+            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $shareCell $values[$i] $g.Width $(if ($i -eq 0) { '9AA5B1:12' } else { '' }) }
         }
         $rows.Add($cells)
     }
@@ -329,10 +340,12 @@ function New-SummaryDocx {
 
     # Title and source line
     [void]$body.Append((New-DocxParagraph -Style 'Title' -Runs (New-DocxRun -Text $s.title)))
-    $source = 'Source: HPE Storage Dashboard, generated {0}  ·  Array group: {1}' -f $when.ToString('d MMMM yyyy', $script:invariant), $s.group
-    if ($s.group -ne $s.array) { $source += " ($($s.array))" }
-    if ($s.model) { $source += "  ·  $($s.model)" }
-    if ($s.version) { $source += "  ·  NimbleOS $($s.version)" }
+    $details = "Array group: $($s.group)"
+    if ($s.group -ne $s.array) { $details += " ($($s.array))" }
+    if ($s.model) { $details += "  ·  $($s.model)" }
+    if ($s.version) { $details += "  ·  NimbleOS $($s.version)" }
+    [void]$body.Append((New-DocxParagraph -After 0 -Runs (New-DocxRun -Text $details -Color $c.Muted -Size 9.5)))
+    $source = 'Source: HPE Storage Dashboard, generated {0}' -f $when.ToString('d MMMM yyyy', $script:invariant)
     [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxRun -Text $source -Color $c.Muted -Size 9.5)))
     if ($s.stale) {
         $last = if ($s.collectedAt) { ([datetime]::Parse($s.collectedAt, $script:invariant)).ToString('d MMMM yyyy HH:mm', $script:invariant) } else { 'never' }
@@ -386,7 +399,7 @@ function New-SummaryDocx {
         [void]$body.Append((& $line 'IOPS' ('{0} average, {1} peak' -f (Format-SummaryNumber $perf.avgIops), (Format-SummaryNumber $perf.peakIops))))
         [void]$body.Append((& $line 'Throughput' ('{0} average, {1} peak' -f (Format-SummaryRate $perf.avgThroughput), (Format-SummaryRate $perf.peakThroughput))))
         [void]$body.Append((& $line 'Latency' ('{0} average, {1} at the 95th percentile' -f (Format-SummaryLatency $perf.avgLatencyUs), (Format-SummaryLatency $perf.p95LatencyUs))))
-        [void]$body.Append((& $line 'Queue depth' ('{0} average, {1} peak (outstanding I/Os, IOPS x latency)' -f (Format-SummaryQueueDepth $perf.avgQueueDepth), (Format-SummaryQueueDepth $perf.peakQueueDepth))))
+        [void]$body.Append((& $line 'Queue depth' ('{0} average, {1} peak' -f (Format-SummaryQueueDepth $perf.avgQueueDepth), (Format-SummaryQueueDepth $perf.peakQueueDepth))))
         [void]$body.Append((& $line 'Performance spikes' ('{0} in the last 7 days' -f $perf.spikes)))
     }
     else {

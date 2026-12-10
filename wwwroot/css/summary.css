@@ -40,6 +40,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .appendix { width: 11in; padding: 0.7in; }
 .title { margin: 0 0 4px; font-size: 24px; }
 .source { margin: 0 0 18px; color: var(--muted); font-size: 12px; }
+.source.details { margin-bottom: 2px; }
 .stale { margin: -10px 0 16px; color: #b45309; font-weight: 700; font-size: 12px; }
 h2 { margin: 26px 0 8px; font-size: 16px; break-after: avoid; }
 h3 { margin: 18px 0 6px; font-size: 12.5px; color: var(--accent); break-after: avoid; }
@@ -67,16 +68,13 @@ table.savings tr.total td { background: var(--tile); font-weight: 700; }
 .num { text-align: right !important; font-variant-numeric: tabular-nums; }
 .ratio { margin-top: 8px; }
 table.prot { table-layout: fixed; font-size: 11px; }
-table.prot th { color: #fff; padding: 4px 3px; text-align: center; font-size: 10.5px; }
-table.prot tr.group th { background: var(--head); font-size: 11px; }
-table.prot tr.sub th { background: var(--subhead); }
-/* Column groups: each its own color, with a divider before it */
-table.prot tr.group th.g-freq { background: #1f4e79; }  table.prot tr.sub th.g-freq { background: #2e6da4; }
-table.prot tr.group th.g-retain { background: #0b5e58; } table.prot tr.sub th.g-retain { background: #0f766e; }
-table.prot tr.group th.g-dr { background: #4b2e6f; }     table.prot tr.sub th.g-dr { background: #6b4a94; }
-table.prot th.first { border-left: 3px solid #fff; }
+table.prot th { padding: 5px 4px; text-align: center; font-size: 10.5px; font-weight: 700; line-height: 1.25; }
+table.prot th.app { background: var(--head); color: #fff; vertical-align: bottom; }
+table.prot tr.group th:not(.app) { background: #fff; color: var(--text); font-size: 11px; vertical-align: bottom; border-bottom: 2px solid var(--head); }
+table.prot tr.sub th { background: var(--head); color: #fff; border-left: 1px solid var(--subhead); }
+table.prot tr th.first { border-left: 3px solid #fff; }
 table.prot td.first { border-left: 2px solid #9aa5b1; }
-table.prot th.app, table.prot td.app { width: 22%; text-align: left; padding-left: 6px; }
+table.prot th.app, table.prot td.app { text-align: left; padding-left: 6px; }
 table.prot td { text-align: center; padding: 4px 3px; border-bottom: 1px solid var(--rule); }
 table.prot td.dark { color: #fff; font-weight: 700; }
 table.prot tr.all td.app { background: var(--tile); }
