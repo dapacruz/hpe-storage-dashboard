@@ -164,7 +164,7 @@ function render() {
     fact('Throughput', `${rate(pf.avgThroughput)} average, ${rate(pf.peakThroughput)} peak`);
     fact('Latency', `${lat(pf.avgLatencyUs)} average, ${lat(pf.p95LatencyUs)} at the 95th percentile`);
     fact('Queue depth', `${qd(pf.avgQueueDepth)} average, ${qd(pf.peakQueueDepth)} peak`);
-    fact('Performance spikes', `${pf.spikes} in the last 7 days`);
+    fact('Performance spikes', `${pf.spikes} in the ${period(pf.spikeDays)}`);
   } else {
     dl.append(el('p', 'muted', `No performance samples on ${pf.window} yet.`));
   }

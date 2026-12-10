@@ -1,5 +1,5 @@
 // An array's expanded details: performance history, hardware, logs and capacity cards.
-import { arrows, el, eventWhen, forecastInfo, iopsText, latText, pctText, qdOf, qdText, rate, size, stamp, svgEl } from './format.js';
+import { arrows, el, eventWhen, forecastInfo, iopsText, latText, pctText, qdOf, qdText, rangeText, rate, size, stamp, svgEl } from './format.js';
 import { state } from './state.js';
 import { COLUMNS } from './columns.js';
 import { compileFilter, passes, withClearButton } from './filters.js';
@@ -93,7 +93,7 @@ export function perfHistoryCard(r) {
   });
 }
 
-// The stacked performance charts (IOPS, throughput, latency, queue depth) with a 24 h / 7 d switch, for an
+// The stacked performance charts (IOPS, throughput, latency, queue depth) with a 24 h / 7 d / 30 d switch, for an
 // array or a volume. `cached` is { data, error } for the series JSON (points of [t, rIops, wIops, rTp, wTp,
 // rLat, wLat]); arrays add normals and spike flags, volumes don't, and the legend shows only what's drawn.
 export function perfSeriesCard({ hours, setHours, cached, empty }) {
@@ -101,7 +101,7 @@ export function perfSeriesCard({ hours, setHours, cached, empty }) {
   const head = el('div', 'phist-head');
   head.append(el('h3', '', 'Performance history'));
   const tools = el('div', 'tools');
-  for (const [h, label] of /** @type {[number, string][]} */ ([[24, '24 h'], [168, '7 d']])) {
+  for (const [h, label] of /** @type {[number, string][]} */ ([[24, '24 h'], [168, '7 d'], [720, '30 d']])) {
     const b = el('button', 'ghost' + (hours === h ? ' on' : ''), label);
     b.type = 'button';
     b.setAttribute('aria-pressed', String(hours === h));
@@ -173,7 +173,7 @@ export function perfSeriesCard({ hours, setHours, cached, empty }) {
     const known = normals.filter(n => n != null);
     const showThreshold = known.length > 0 && known.filter(n => n * d.spikeFactor <= top).length >= known.length / 2;
     const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img',
-      'aria-label': `${c.title}, last ${d.end - d.start > 2 * 86400 ? '7 days' : '24 hours'}` });
+      'aria-label': `${c.title}, last ${rangeText(d.hours)}` });
     const step = d.interval / span * W;
     pts.forEach((p, i) => { if (flags[i]) svg.append(svgEl('rect', { class: 'flag', x: (x(p[0]) - step / 2).toFixed(1), y: 0, width: Math.max(step, 2).toFixed(1), height: H })); });
     svg.append(svgEl('path', { class: 'total', d: area() }),
@@ -627,7 +627,7 @@ export function detailRow(r) {
   // Hardware: problems first, then controllers, shelves and disks
   wrap.append(hardwareCard(r));
 
-  // Performance history (24 h / 7 d), full width under the first row
+  // Performance history (24 h / 7 d / 30 d), full width under the first row
   wrap.append(perfHistoryCard(r));
 
   // Alarms
@@ -681,7 +681,8 @@ export function detailRow(r) {
   wrap.append(logCard(r, d));
 
   // Recent events for this array
-  const ev = dcard('Events, last 7 days', 'wide');
+  const days = d.eventDays || 7;
+  const ev = dcard(`Events, last ${days} days`, 'wide');
   if (d.events && d.events.length) {
     const ul = el('ul', 'list');
     for (const e of d.events) {
@@ -692,7 +693,7 @@ export function detailRow(r) {
     }
     ev.append(ul);
   } else {
-    ev.append(el('div', 'none', 'No events in the last 7 days.'));
+    ev.append(el('div', 'none', `No events in the last ${days} days.`));
   }
   wrap.append(ev);
 

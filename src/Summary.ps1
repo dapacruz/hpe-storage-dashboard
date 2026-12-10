@@ -16,10 +16,15 @@ $SummaryNoteFields = @{
     supportNotes = 2000; recommendation = 60; recommendationDetail = 200; comments = 4000
 }
 $summaryNotes = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+# The monthly email's state (see Invoke-SummarySchedule): LastMonth ("2026-12") is kept in the notes file too.
+$summarySchedule = [pscustomobject]@{ LastMonth = $null; NextTry = [datetime]::MinValue; StartedAt = Get-Date }
 if ($SummaryNotesFile -and (Test-Path -LiteralPath $SummaryNotesFile -PathType Leaf)) {
     try {
         $savedNotes = Get-Content -LiteralPath $SummaryNotesFile -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
         foreach ($noteArray in $savedNotes['arrays'].Keys) { $summaryNotes[$noteArray] = $savedNotes['arrays'][$noteArray] }
+        if ($savedNotes.ContainsKey('schedule') -and $savedNotes['schedule'] -is [hashtable] -and $savedNotes['schedule'].ContainsKey('lastMonth')) {
+            $summarySchedule.LastMonth = [string]$savedNotes['schedule']['lastMonth']
+        }
         Write-DashboardLog -Message "Loaded executive summary notes for $($summaryNotes.Count) arrays from $SummaryNotesFile."
     }
     catch {
@@ -72,12 +77,16 @@ function Set-SummaryNote {
     if (-not $PSCmdlet.ShouldProcess($Name, 'Save executive summary notes')) { return }
     $clean['updatedAt'] = (Get-Date).ToString('o')
     $script:summaryNotes[$Name] = $clean
-    if ($SummaryNotesFile) {
-        $null = Save-FileAtomic -Path $SummaryNotesFile -Description 'summary notes file' -Text {
-            [ordered]@{ version = 1; arrays = $script:summaryNotes } | ConvertTo-Json -Depth 4
-        }
-    }
+    Save-SummaryNotesFile
     Get-SummaryNote -Name $Name
+}
+
+# Writes -SummaryNotesFile: every array's notes and the month the monthly email last went out.
+function Save-SummaryNotesFile {
+    if (-not $SummaryNotesFile) { return }
+    $null = Save-FileAtomic -Path $SummaryNotesFile -Description 'summary notes file' -Text {
+        [ordered]@{ version = 1; arrays = $script:summaryNotes; schedule = @{ lastMonth = $script:summarySchedule.LastMonth } } | ConvertTo-Json -Depth 4
+    }
 }
 
 # ----- Formatting shared by the document and the email --------------------------------------------------------
@@ -262,9 +271,10 @@ function Get-SummaryProtection {
     $result
 }
 
-# The window the summary's performance covers: the last 7 days, weekdays only, from 5 AM to 5 PM on the server's
-# Pacific clock, so nights and weekends (backups, idle hours) don't dilute or inflate the averages.
-$SummaryPerfDays  = 7
+# The window the summary's performance covers: the last -SummaryDays (30 by default, for a monthly report),
+# weekdays only, from 5 AM to 5 PM Pacific Time, so nights and weekends (backups, idle hours) don't dilute or
+# inflate the averages.
+$SummaryPerfDays  = $SummaryDays
 $SummaryPerfHours = @(5, 17)    # from, to (24-hour, Pacific Time)
 $SummaryPerfLabel = 'weekdays 5 AM to 5 PM Pacific Time'
 $SummaryPerfZone  = $(foreach ($id in 'America/Los_Angeles', 'Pacific Standard Time') {
@@ -327,6 +337,7 @@ function Get-SummaryPerformance {
         avgQueueDepth  = if ($qdCount) { $qdSum / $qdCount } else { $null }
         peakQueueDepth = if ($qdCount) { $peakQd } else { $null }
         spikes         = $spikes
+        spikeDays      = [math]::Min($SummaryPerfDays, $EventDays)    # the events kept may cover less
     }
 }
 
@@ -591,8 +602,13 @@ function Get-ExecutiveSummary {
         $isSoftware = -not $none -and $advice -match 'nimbleos|firmware|software|release|\bos\b|patch'
         $isHardware = -not $none -and $advice -match 'capacity|drive|disk|shelf|expan|bank|controller|cpu|cache|hardware|memory|ssd|flash'
         if (-not $none -and -not $isSoftware -and -not $isHardware) { $isHardware = $true }    # unclear wording: an upgrade of the array
-        [ordered]@{ headline = $notes.recommendation; label = & $labelOf $isHardware $isSoftware; detail = $notes.recommendationDetail; derived = $false
-            kind = if ($isHardware -and $isSoftware) { 'both' } elseif ($isSoftware) { 'software' } elseif ($isHardware) { 'hardware' } else { 'none' } }
+        [ordered]@{
+            headline = $notes.recommendation
+            label    = & $labelOf $isHardware $isSoftware
+            detail   = $notes.recommendationDetail
+            derived  = $false
+            kind     = if ($isHardware -and $isSoftware) { 'both' } elseif ($isSoftware) { 'software' } elseif ($isHardware) { 'hardware' } else { 'none' }
+        }
     }
     elseif ($capacityConcern -or $softwareDue) {
         $why = @()
@@ -757,7 +773,9 @@ function Get-SummaryFinding {
         if ($null -ne $notes.cpuPercent) { $perfBits += 'controller CPU sits at about {0}%' -f [math]::Round($notes.cpuPercent) }
         if ($perfBits.Count) { $text += ', while ' + (Join-SummaryList $perfBits) }
         $text += '.'
-        if ($perf.spikes -gt 0) { $text += ' {0} performance spike{1} were recorded in the last 7 days.' -f $perf.spikes, $(if ($perf.spikes -ne 1) { 's' } else { '' }) }
+        if ($perf.spikes -gt 0) {
+            $text += ' {0} performance spike{1} recorded in the {2}.' -f $perf.spikes, $(if ($perf.spikes -ne 1) { 's were' } else { ' was' }), (Format-SummaryPeriod $perf.spikeDays)
+        }
         if (-not $s.recommendation.derived) {
             $advice = $s.recommendation.headline
             if ($s.recommendation.detail) { $advice += " ($($s.recommendation.detail))" }
@@ -1064,6 +1082,7 @@ function Get-SummaryMailStatus {
         recipients = if ($null -ne $script:notify) { $script:notify.Recipients -join ', ' } else { '' }
         sending    = $null -ne $script:summaryMail.Pending
         last       = $script:summaryMail.Last
+        schedule   = Get-SummaryScheduleStatus
     }
 }
 
@@ -1105,7 +1124,8 @@ function Send-SummaryEmail {
     param(
         [Parameter(Mandatory)] [string[]]$Names,
         [string]$To,
-        [ValidateSet('docx', 'pdf')] [string]$Format = 'docx'
+        [ValidateSet('docx', 'pdf')] [string]$Format = 'docx',
+        [string]$Scheduled    # the month ("2026-12") when this is the monthly email
     )
 
     $n = $script:notify
@@ -1123,7 +1143,7 @@ function Send-SummaryEmail {
 
     $pending = [pscustomobject]@{
         Format = $Format; Summaries = $summaries; Arrays = @($summaries.group); To = $recipients; Started = Get-Date
-        Files = $null; Folder = $null; Task = $null; Client = $null; Message = $null
+        Files = $null; Folder = $null; Task = $null; Client = $null; Message = $null; Scheduled = $Scheduled
     }
     if ($Format -eq 'pdf') {
         $pending.Folder = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('hpe-summary-' + [guid]::NewGuid().ToString('N'))
@@ -1263,8 +1283,86 @@ function Receive-SummaryEmail {
     $what = '{0} summar{1} as {2} ({3}) to {4}' -f $p.Arrays.Count, $(if ($p.Arrays.Count -ne 1) { 'ies' } else { 'y' }), $(if ($p.Format -eq 'pdf') { 'PDF' } else { 'Word' }), ($p.Arrays -join ', '), ($p.To -join ', ')
     $script:summaryMail.Last = [ordered]@{ at = (Get-Date).ToString('o'); ok = -not $failure; text = if ($failure) { "Could not email $what`: $failure" } else { "Emailed $what." } }
     if ($failure) { Write-DashboardLog -Level Warning -Message $script:summaryMail.Last.text } else { Write-DashboardLog -Message $script:summaryMail.Last.text }
+    if ($p.Scheduled) {
+        # The monthly email: done for the month once sent; tried again in 30 minutes when it failed.
+        if ($failure) { $script:summarySchedule.NextTry = (Get-Date).AddMinutes(30) }
+        else { $script:summarySchedule.LastMonth = $p.Scheduled; Save-SummaryNotesFile }
+    }
     if ($null -ne $p.Message) { try { $p.Message.Dispose() } catch { Write-Verbose "Disposing a summary email failed: $($_.Exception.Message)" } }
     if ($null -ne $p.Client) { try { $p.Client.Dispose() } catch { Write-Verbose "Disposing the SMTP client failed: $($_.Exception.Message)" } }
     Close-SummaryMailWork -Pending $p
     $script:summaryMail.Pending = $null
+}
+
+# ----- Monthly email ----------------------------------------------------------------------------------------------
+# With -SummaryEmailDay set, every array's summary is emailed once a month: on that day at -SummaryEmailTime (this
+# server's clock), as -SummaryEmailFormat (Word when no browser can print PDFs), to -SummaryMailTo or else -MailTo.
+# If the dashboard isn't running then, it goes out when it next is, up to 3 days late; after that the month is
+# skipped rather than sent long after anyone expects it. It waits for the first collection after a start, so the
+# summaries aren't built from the saved cache alone, and for any email already being sent. A failed send is tried
+# again every 30 minutes within those 3 days. The month sent is kept in -SummaryNotesFile, so a restart doesn't
+# send it twice.
+
+if ($SummaryEmailDay -and $null -eq $notify) {
+    throw 'The monthly summary email (-SummaryEmailDay) needs email set up: -SmtpServer and -MailTo.'
+}
+$SummaryScheduleTime = [timespan]::ParseExact($SummaryEmailTime, [string[]]@('h\:mm', 'hh\:mm'), [cultureinfo]::InvariantCulture)
+$SummaryScheduleTo   = @($SummaryMailTo | ForEach-Object -Process { $_ -split '[,;]' } | ForEach-Object -Process { $_.Trim() } | Where-Object -FilterScript { $_ })
+foreach ($address in $SummaryScheduleTo) {
+    try { [void][System.Net.Mail.MailAddress]::new($address) } catch { throw "-SummaryMailTo: '$address' is not a valid email address." }
+}
+if ($SummaryEmailDay) {
+    Write-DashboardLog -Message ('Executive summaries are emailed monthly on day {0} at {1} to {2}.' -f $SummaryEmailDay, $SummaryEmailTime,
+        $(if ($SummaryScheduleTo.Count) { $SummaryScheduleTo -join ', ' } else { $notify.Recipients -join ', ' }))
+}
+
+# When this month's email is due (local time).
+function Get-SummaryScheduleDue {
+    param([datetime]$Now)
+    [datetime]::new($Now.Year, $Now.Month, $SummaryEmailDay).Add($SummaryScheduleTime)
+}
+
+# The monthly email's settings and state, for the Executive Summaries dialog. $null when it's off.
+function Get-SummaryScheduleStatus {
+    if (-not $SummaryEmailDay) { return $null }
+    $now = Get-Date
+    $due = Get-SummaryScheduleDue -Now $now
+    if ($now -ge $due -and ($script:summarySchedule.LastMonth -eq $due.ToString('yyyy-MM') -or ($now - $due).TotalDays -gt 3)) { $due = Get-SummaryScheduleDue -Now $now.AddMonths(1) }
+    [ordered]@{
+        day        = $SummaryEmailDay
+        time       = $SummaryEmailTime
+        format     = if ($SummaryEmailFormat -eq 'Pdf' -and $script:summaryBrowser) { 'pdf' } else { 'docx' }
+        recipients = if ($SummaryScheduleTo.Count) { $SummaryScheduleTo -join ', ' } else { $script:notify.Recipients -join ', ' }
+        next       = ([datetimeoffset]$due).ToString('o')
+        lastMonth  = $script:summarySchedule.LastMonth
+    }
+}
+
+# Called from the server loop: starts the monthly email when it's due.
+function Invoke-SummarySchedule {
+    [CmdletBinding()]
+    param()
+
+    if (-not $SummaryEmailDay) { return }
+    $now = Get-Date
+    if ($now -lt $script:summarySchedule.NextTry) { return }
+    $due = Get-SummaryScheduleDue -Now $now
+    if ($now -lt $due -or ($now - $due).TotalDays -gt 3) { return }
+    $month = $due.ToString('yyyy-MM')
+    if ($script:summarySchedule.LastMonth -eq $month) { return }
+    if ($null -eq $script:snapshot.GeneratedAt -or $script:snapshot.GeneratedAt -lt $script:summarySchedule.StartedAt) { return }
+    if ($null -ne $script:summaryMail.Pending) { return }
+
+    $format = if ($SummaryEmailFormat -eq 'Pdf' -and $script:summaryBrowser) { 'pdf' } else { 'docx' }
+    if ($SummaryEmailFormat -eq 'Pdf' -and $format -eq 'docx') {
+        Write-DashboardLog -Level Warning -Message 'Monthly summary email: no browser to print PDFs, so it goes out as Word documents.'
+    }
+    try {
+        Write-DashboardLog -Message "Monthly summary email for $month is due."
+        $null = Send-SummaryEmail -Names @($inventory.Name) -To ($SummaryScheduleTo -join ',') -Format $format -Scheduled $month -Confirm:$false
+    }
+    catch {
+        $script:summarySchedule.NextTry = $now.AddMinutes(30)
+        Write-DashboardLog -Level Warning -Message "Monthly summary email for $month couldn't start: $($_.Exception.Message) Trying again in 30 minutes."
+    }
 }

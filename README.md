@@ -16,7 +16,8 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   its own time limit.
 * Everything is saved next to the script and reloaded at startup, so a restart shows the last known data at
   once and keeps its history: `cache.json`, `history.json` (capacity, 90 days), `perf.json` (array performance,
-  7 days), `volperf.json` (volume sparklines, 24 hours), `volhist.bin` (volume charts, 7 days), `logs.json`,
+  30 days, every sample; `-PerfHistoryDays`), `volperf.json` (volume sparklines, 24 hours), `volhist.bin` (volume
+  charts: 15-minute figures for 7 days, hourly for 30), `logs.json`,
   `events.json` (30 days), `summary-notes.json` (executive summary notes).
 
 ### Page
@@ -31,7 +32,8 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   * **Alarms**: every array's alarms, acknowledged ones marked.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
-  * **Performance**: a heatmap or line charts of every array against its normal for the hour.
+  * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
+    or 30 days.
 * **Table**, with an **Arrays** and a **Volumes** view:
   * Sort by any column (Ctrl+click for more levels), filter any column, and search all columns. Filters are
     case-insensitive regular expressions; a leading `!` means "not".
@@ -50,10 +52,10 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   * Rows show sparklines for used space and performance, badges for alarms (`!`), hardware problems (`HW`) and
     spikes, and a copy button beside array and volume names.
 * **Array details** (click a row): capacity chart and forecast, data reduction, volume vs snapshot usage, member
-  arrays, hardware, top volumes, alarms, recent events, the array's logs, and 24-hour or 7-day performance charts
+  arrays, hardware, top volumes, alarms, recent events, the array's logs, and 24-hour, 7-day or 30-day performance charts
   (IOPS, throughput, latency, queue depth; read and write).
 * **Volume details** (click a row in the Volumes view): the volume's details (description, target IQN), capacity as
-  the array shows it (with its volume limit, compression and deduplication), and the same 24-hour or 7-day charts.
+  the array shows it (with its volume limit, compression and deduplication), and the same 24-hour, 7-day or 30-day charts.
   Encryption, serial number, volume collection and replication partner are columns, hidden until turned on in
   **Columns**; the partner comes from the volume's collection, and compression from its performance policy.
 * **Global filter** (top of the page): narrows the table and every panel to the matching arrays. The tiles and
@@ -108,6 +110,12 @@ saved, open support cases, recommendation), key findings, then numbered sections
   either, PDF is unavailable and Word is used. Emailing uses the alert settings
   (`-SmtpServer`, `-SmtpPort`, `-SmtpUseSsl`, `-SmtpCredentialPath`, `-MailFrom`), so it needs email alerts set up;
   the recipients default to `-MailTo` and can be changed before sending.
+* **Monthly email**: `-SummaryEmailDay 1` (1-28) emails every array's summary once a month, on that day at
+  `-SummaryEmailTime` (server clock, default 07:00), as `-SummaryEmailFormat` (Pdf, the default, or Word), to
+  `-SummaryMailTo` or else `-MailTo`. If the dashboard isn't running then, it goes out when it next starts, up to 3 days
+  late (after that the month is skipped); a failed send is retried every 30 minutes in that time. The month sent is
+  kept in `summary-notes.json`, so a restart doesn't send it twice. The Executive Summaries dialog shows the schedule
+  and the next date. `Register-HPEStorageDashboardTask.ps1` passes the same parameters.
 * **Notes**: what the arrays can't report comes from InfoSight or the support portal, so it is typed in with **Edit
   notes** on the summary page, or click the support-case tile or section 2 text to edit in place: open support cases
   (default 0) and the section 2 text (blank = *No open support cases.*), InfoSight's recommendation and its detail
@@ -125,7 +133,7 @@ Where the figures come from:
 | Section | Source |
 | --- | --- |
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
-| Capacity and performance | Used/free, the growth forecast; performance = average of the last 7 days, weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency), and spikes. |
+| Capacity and performance | Used/free, the growth forecast; performance = the last 30 days (`-SummaryDays`), weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency; average and peak), and spikes. Until 30 days are collected, it says how many days it covers. |
 | Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space. |
 | Key findings: thin provisioning | The volumes' provisioned sizes against the array's capacity, and against capacity x the data reduction ratio. |
 | Key findings: snapshot overhead | The group's snapshot and volume usage (after compression, before deduplication); the application with the most snapshot data and its usual retention. |
@@ -163,7 +171,7 @@ event in the Events panel; the ones below are also emailed.
 
 A spike also needs a meaningful absolute level: latency of at least 2 ms with at least 100 IOPS, IOPS at least
 1,000 above normal, or throughput at least 100 MiB/s above normal. "Normal" is that array's median for the same
-hour over the last 7 days.
+hour over the history kept (30 days).
 
 ### What is never emailed
 

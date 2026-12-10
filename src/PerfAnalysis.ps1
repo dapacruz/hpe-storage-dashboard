@@ -3,7 +3,7 @@
 # and shares its $script: state, so files load in the order listed there.
 
 # ----- Spike detection -------------------------------------------------------------------------------------
-# Normal = an array's median for each hour of the day (local time) over the 7 days kept, leaving out the last
+# Normal = an array's median for each hour of the day (local time) over the history kept (-PerfHistoryDays), leaving out the last
 # hour so a spike in progress doesn't raise its own baseline. An hour needs samples from at least 2 days
 # (18 or more); until then the all-day median is used once there are 24 hours of history, and before that
 # nothing is flagged. Baselines are recomputed once an hour per array.
@@ -226,8 +226,8 @@ function Get-ActiveSpikes {
     }
 }
 
-# One array's performance over 24 hours (every 5-minute sample) or 7 days (30-minute averages) for the detail
-# panel chart, with that array's normal for each point (same hour of day) and which points meet the spike rule.
+# One array's performance over 24 hours (every 5-minute sample), 7 days (30-minute averages) or 30 days (2-hour
+# averages) for the detail panel chart, with that array's normal for each point (same hour of day) and which points meet the spike rule.
 # Point: [unix s, read IOPS, write IOPS, read bytes/s, write bytes/s, read latency us, write latency us]
 # (latency $null when that direction had no I/O). Cached per array and range until the next round.
 $perfSeriesCache = @{}
@@ -236,7 +236,7 @@ function Get-PerfSeries {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [string]$Name,
-        [ValidateSet(24, 168)] [int]$Hours
+        [ValidateSet(24, 168, 720)] [int]$Hours
     )
 
     # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
@@ -263,8 +263,8 @@ function Get-PerfSeries {
         }
     }
     else {
-        # 30-minute averages; latency weighted by that direction's IOPS.
-        $slot = 1800
+        # 30-minute (7 days) or 2-hour (30 days) averages; latency weighted by that direction's IOPS.
+        $slot = if ($Hours -eq 168) { 1800 } else { 7200 }
         $acc  = [ordered]@{}
         foreach ($p in $source) {
             if ($p[$iAt] -lt $since) { continue }
@@ -307,7 +307,7 @@ function Get-PerfSeries {
 
     $result = [ordered]@{
         name = $Name; hours = $Hours; start = $since; end = $now
-        interval = $(if ($Hours -eq 24) { 300 } else { 1800 }); spikeFactor = $SpikeFactor
+        interval = $(switch ($Hours) { 24 { 300 } 168 { 1800 } default { 7200 } }); spikeFactor = $SpikeFactor
         points = $points; normals = $normals; flags = $flags
     } | ConvertTo-Json -Depth 4 -Compress
     $script:perfSeriesCache[$cacheKey] = @{ Version = $script:perfVersion; Value = $result }
@@ -374,7 +374,7 @@ function Get-RowSparks {
 }
 
 # Heatmap data for one metric: each array's values in time slots (15 minutes over 24 hours, 1 hour over 7
-# days), plus that array's normal level (median over the 7 days kept) so the page can color each slot by how
+# days, 4 hours over 30 days), plus that array's normal level (median over the history kept) so the page can color each slot by how
 # far it is from what's usual for that array. Latency is IOPS-weighted within a slot and leaves out samples
 # with no I/O. Cached until the next round.
 $perfMapCache = @{}
@@ -383,7 +383,7 @@ function Get-PerfMap {
     [CmdletBinding()]
     param(
         [ValidateSet('latency', 'iops', 'throughput')] [string]$Metric,
-        [ValidateSet(24, 168)] [int]$Hours
+        [ValidateSet(24, 168, 720)] [int]$Hours
     )
 
     # Sample layout: see $ArraySample in PerfHistory.ps1 (copied to locals: fast in loops).
@@ -395,7 +395,7 @@ function Get-PerfMap {
         return $script:perfMapCache[$cacheKey].Value
     }
 
-    $slot    = if ($Hours -eq 24) { 900 } else { 3600 }
+    $slot    = switch ($Hours) { 24 { 900 } 168 { 3600 } default { 14400 } }
     $now     = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $first   = [long][math]::Floor(($now - $Hours * 3600) / $slot) + 1
     $last    = [long][math]::Floor($now / $slot)
@@ -465,11 +465,17 @@ function Get-PerfMap {
                 }
             }
             for ($c = 0; $c -lt $columns; $c++) {
-                $normal = Get-NormalAt -Baseline $baseline -Metric $Metric -Time (($first + $c) * $slot)
-                if ($null -eq $normal) { continue }
-                $baselines[$c] = [math]::Round($normal.Value, 1)
+                # A slot longer than an hour (30 days) compares with the average of its hours' normals.
+                $nSum = 0.0; $nCount = 0
+                for ($t = ($first + $c) * $slot; $t -lt ($first + $c + 1) * $slot; $t += 3600) {
+                    $normal = Get-NormalAt -Baseline $baseline -Metric $Metric -Time $t
+                    if ($null -ne $normal) { $nSum += $normal.Value; $nCount++ }
+                }
+                if ($nCount -eq 0) { continue }
+                $normalValue = $nSum / $nCount
+                $baselines[$c] = [math]::Round($normalValue, 1)
                 $iopsHere = if ($slotCount[$c]) { $slotIops[$c] / $slotCount[$c] } else { 0 }
-                if ($null -ne $values[$c] -and (Test-Spike -Metric $Metric -Value $values[$c] -Normal $normal.Value -Iops $(if ($isLatency) { $iopsHere } else { 0 }))) { $flags[$c] = 1 }
+                if ($null -ne $values[$c] -and (Test-Spike -Metric $Metric -Value $values[$c] -Normal $normalValue -Iops $(if ($isLatency) { $iopsHere } else { 0 }))) { $flags[$c] = 1 }
             }
         }
         $normal = $null; $p95 = $null

@@ -3,14 +3,17 @@
 # and shares its $script: state, so files load in the order listed there.
 
 # ----- Performance history ---------------------------------------------------------------------------------
-# Kept 7 days in -PerfHistoryFile:
+# Kept -PerfHistoryDays (30 by default) in -PerfHistoryFile, every sample (no thinning), so a monthly summary's
+# peaks and percentiles are as exact as last week's:
 #   fleet:  one sample per round, [unix s, IOPS, throughput bytes/s, IOPS-weighted latency us or -1 with no I/O].
 #           A round where any array that was read didn't return performance is skipped, so a failed lookup
 #           never shows up as a dip in the fleet total.
 #   arrays: one sample per array per round it was read, [unix s, read IOPS, write IOPS, read bytes/s,
 #           write bytes/s, read latency us, write latency us] (latency -1 when that direction had no I/O).
-# Written by hand rather than with ConvertTo-Json: 20 arrays x 7 days is ~40,000 samples, and building that
-# through ConvertTo-Json every round would stall the web server for seconds.
+# Written by hand rather than with ConvertTo-Json: 20 arrays x 30 days is ~170,000 samples (~9 MB), and building
+# that through ConvertTo-Json every round would stall the web server for many seconds. Each sample's JSON text is
+# made once, when it's added, and kept in $perfText beside it (same order), so a save only joins strings: about
+# 20 ms instead of a second of formatting numbers.
 #
 # Samples stay plain double[] (small, and quick to loop over and write). $ArraySample and $FleetSample name where
 # each value sits. A function that reads samples copies the indexes it needs into locals first
@@ -21,21 +24,33 @@ $FleetSample = @{ At = 0; Iops = 1; Bps = 2; Latency = 3 }
 
 $perfHistory  = [System.Collections.Generic.List[double[]]]::new()
 $arrayPerf    = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[double[]]]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$perfText     = @{
+    Fleet  = [System.Collections.Generic.List[string]]::new()
+    Arrays = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]]::new([System.StringComparer]::OrdinalIgnoreCase)
+}
 $perfVersion  = 0
 if ($PerfHistoryFile -and (Test-Path -LiteralPath $PerfHistoryFile -PathType Leaf)) {
     try {
         $savedPerf = Get-Content -LiteralPath $PerfHistoryFile -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
         # version 1 files had only the fleet samples, under 'samples'
         $fleetSaved = if ($savedPerf.ContainsKey('fleet')) { $savedPerf['fleet'] } else { $savedPerf['samples'] }
-        foreach ($sample in @($fleetSaved)) { if ($null -ne $sample) { $perfHistory.Add([double[]]@($sample[0], $sample[1], $sample[2], $sample[3])) } }
+        foreach ($sample in @($fleetSaved)) {
+            if ($null -eq $sample) { continue }
+            $p = [double[]]@($sample[0], $sample[1], $sample[2], $sample[3])
+            $perfHistory.Add($p); $perfText.Fleet.Add('[' + ($p -join ',') + ']')
+        }
         $arraySamples = 0
         if ($savedPerf.ContainsKey('arrays') -and $null -ne $savedPerf['arrays']) {
             foreach ($name in $savedPerf['arrays'].Keys) {
                 $list = [System.Collections.Generic.List[double[]]]::new()
+                $text = [System.Collections.Generic.List[string]]::new()
                 foreach ($sample in @($savedPerf['arrays'][$name])) {
-                    if ($null -ne $sample) { $list.Add([double[]]@($sample[0], $sample[1], $sample[2], $sample[3], $sample[4], $sample[5], $sample[6])) }
+                    if ($null -eq $sample) { continue }
+                    $p = [double[]]@($sample[0], $sample[1], $sample[2], $sample[3], $sample[4], $sample[5], $sample[6])
+                    $list.Add($p); $text.Add('[' + ($p -join ',') + ']')
                 }
                 $arrayPerf[$name] = $list
+                $perfText.Arrays[$name] = $text
                 $arraySamples += $list.Count
             }
         }
@@ -54,7 +69,7 @@ function Update-PerfHistory {
     )
 
     $now    = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $cutoff = $now - 7 * 86400
+    $cutoff = $now - $PerfHistoryDays * 86400
     $num    = { param($v) if ($null -eq $v) { -1.0 } else { [double]$v } }
     $iAt    = $ArraySample.At
 
@@ -65,23 +80,28 @@ function Update-PerfHistory {
     # Per array: every array that returned performance this round.
     foreach ($row in $withPerf) {
         $perf = $row.Perf
-        if (-not $script:arrayPerf.ContainsKey($row.Name)) { $script:arrayPerf[$row.Name] = [System.Collections.Generic.List[double[]]]::new() }
+        if (-not $script:arrayPerf.ContainsKey($row.Name)) {
+            $script:arrayPerf[$row.Name] = [System.Collections.Generic.List[double[]]]::new()
+            $script:perfText.Arrays[$row.Name] = [System.Collections.Generic.List[string]]::new()
+        }
         $list = $script:arrayPerf[$row.Name]
-        # In $ArraySample order. Rounded here so the file stays compact and saving needs no per-number work.
-        $list.Add([double[]]@(
+        $text = $script:perfText.Arrays[$row.Name]
+        # In $ArraySample order. Rounded here so the file stays compact.
+        $p = [double[]]@(
             $now,
             [math]::Round([double](Get-FieldValue -Object $perf -Name 'ReadIops'), 1),
             [math]::Round([double](Get-FieldValue -Object $perf -Name 'WriteIops'), 1),
             [math]::Round([double](Get-FieldValue -Object $perf -Name 'ReadThroughput')),
             [math]::Round([double](Get-FieldValue -Object $perf -Name 'WriteThroughput')),
             [math]::Round((& $num (Get-FieldValue -Object $perf -Name 'ReadLatency')), 1),
-            [math]::Round((& $num (Get-FieldValue -Object $perf -Name 'WriteLatency')), 1)))
-        while ($list.Count -and $list[0][$iAt] -lt $cutoff) { $list.RemoveAt(0) }
+            [math]::Round((& $num (Get-FieldValue -Object $perf -Name 'WriteLatency')), 1))
+        $list.Add($p); $text.Add('[' + ($p -join ',') + ']')
     }
     foreach ($name in @($script:arrayPerf.Keys)) {
         $list = $script:arrayPerf[$name]
-        while ($list.Count -and $list[0][$iAt] -lt $cutoff) { $list.RemoveAt(0) }
-        if ($list.Count -eq 0) { [void]$script:arrayPerf.Remove($name) }
+        $text = $script:perfText.Arrays[$name]
+        while ($list.Count -and $list[0][$iAt] -lt $cutoff) { $list.RemoveAt(0); $text.RemoveAt(0) }
+        if ($list.Count -eq 0) { [void]$script:arrayPerf.Remove($name); [void]$script:perfText.Arrays.Remove($name) }
     }
 
     try { Update-SpikeState -Names @($withPerf | ForEach-Object -Process { [string]$_.Name }) }
@@ -97,34 +117,25 @@ function Update-PerfHistory {
             $throughput += [double](Get-FieldValue -Object $row.Perf -Name 'Throughput')
             if ($null -ne $latency) { $latencyWeighted += [double]$latency * $rowIops }
         }
-        $script:perfHistory.Add([double[]]@($now, [math]::Round($iops, 1), [math]::Round($throughput),
-            $(if ($iops -gt 0) { [math]::Round($latencyWeighted / $iops, 1) } else { -1 })))
+        $p = [double[]]@($now, [math]::Round($iops, 1), [math]::Round($throughput),
+            $(if ($iops -gt 0) { [math]::Round($latencyWeighted / $iops, 1) } else { -1 }))
+        $script:perfHistory.Add($p); $script:perfText.Fleet.Add('[' + ($p -join ',') + ']')
     }
-    while ($script:perfHistory.Count -and $script:perfHistory[0][$FleetSample.At] -lt $cutoff) { $script:perfHistory.RemoveAt(0) }
+    while ($script:perfHistory.Count -and $script:perfHistory[0][$FleetSample.At] -lt $cutoff) {
+        $script:perfHistory.RemoveAt(0); $script:perfText.Fleet.RemoveAt(0)
+    }
     $script:perfVersion++
 
     if (-not $PerfHistoryFile) { return }
     $null = Save-FileAtomic -Path $PerfHistoryFile -Description 'performance history' -Text {
         $sb = [System.Text.StringBuilder]::new()
-        $writeList = {
-            param($List)
-            $firstSample = $true
-            foreach ($p in $List) {
-                if (-not $firstSample) { [void]$sb.Append(',') }
-                $firstSample = $false
-                [void]$sb.Append('[').Append($p -join ',').Append(']')
-            }
-        }
-        [void]$sb.Append('{"version":2,"fleet":[')
-        & $writeList $script:perfHistory
-        [void]$sb.Append('],"arrays":{')
+        [void]$sb.Append('{"version":2,"fleet":[').Append([string]::Join(',', $script:perfText.Fleet)).Append('],"arrays":{')
         $first = $true
         foreach ($name in $script:arrayPerf.Keys) {
             if (-not $first) { [void]$sb.Append(',') }
             $first = $false
             [void]$sb.Append((ConvertTo-Json -InputObject $name -Compress)).Append(':[')
-            & $writeList $script:arrayPerf[$name]
-            [void]$sb.Append(']')
+            [void]$sb.Append([string]::Join(',', $script:perfText.Arrays[$name])).Append(']')
         }
         [void]$sb.Append('}}')
         $sb.ToString()

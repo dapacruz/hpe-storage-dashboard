@@ -141,8 +141,13 @@ empty string to keep them in memory only (recollected after a restart).
 
 .PARAMETER PerfHistoryFile
 Where performance samples are saved: the fleet total and each array's figures, one per collection round,
-kept 7 days. They drive the fleet sparklines and the Performance heatmap.
+kept -PerfHistoryDays. They drive the fleet sparklines, the Performance heatmap, the detail panel's charts and
+the executive summaries' performance. About 9 MB for 20 arrays over 30 days.
 Defaults to perf.json next to this script. Pass an empty string to keep them in memory only.
+
+.PARAMETER PerfHistoryDays
+How long performance history is kept, every sample: arrays (-PerfHistoryFile) and volumes' hourly figures
+(-VolumeHistoryFile). The heatmap and charts offer 24 hours, 7 days and 30 days. Defaults to 30.
 
 .PARAMETER VolumePerfFile
 Where each volume's last 24 hours of performance is saved (20-minute averages of IOPS, throughput and
@@ -150,14 +155,14 @@ latency), for the sparklines in the table's Volumes view. Rewritten every round;
 Defaults to volperf.json next to this script. Pass an empty string to keep it in memory only.
 
 .PARAMETER VolumeHistoryFile
-Where each volume's last 7 days of read and write performance is saved (15-minute averages), for the charts in
-a volume's expanded details. Binary, about 30 MB for 1,600 volumes; written every 15 minutes and when the
-dashboard stops, so a restart loses at most the 15 minutes in progress. Defaults to volhist.bin next to this script. Pass an
+Where each volume's read and write performance is saved, for the charts in a volume's expanded details:
+15-minute averages for 7 days and hourly averages for -PerfHistoryDays. Binary, about 60 MB for 1,600 volumes;
+written every 15 minutes and when the dashboard stops, so a restart loses at most the 15 minutes in progress. Defaults to volhist.bin next to this script. Pass an
 empty string to keep it in memory only.
 
 .PARAMETER SpikeFactor
 How many times its normal level an array's latency, IOPS or throughput must reach to be flagged as a spike.
-Normal is that array's median for the same hour of day over the last 7 days. Defaults to 3. A spike also needs
+Normal is that array's median for the same hour of day over the history kept (-PerfHistoryDays). Defaults to 3. A spike also needs
 a meaningful absolute level: latency of at least 2 ms with at least 100 IOPS, IOPS at least 1,000 above
 normal, or throughput at least 100 MiB/s above normal.
 
@@ -209,6 +214,24 @@ string to keep events in memory only (lost on restart).
 Where the notes typed in on executive summary pages are kept (support cases, InfoSight's recommendation,
 controller CPU, comments). Defaults to summary-notes.json next to this script. Pass an empty string to keep them
 in memory only.
+
+.PARAMETER SummaryDays
+How many days of performance an executive summary covers (weekdays, 5 AM to 5 PM Pacific Time). Defaults to 30,
+for a monthly report; at most -PerfHistoryDays.
+
+.PARAMETER SummaryEmailDay
+Day of the month (1-28) to email every array's executive summary, as one email. 0 (the default) turns it off.
+Needs email set up (-SmtpServer, -MailTo). If the dashboard isn't running at the time, the email goes out when it
+next starts, up to 3 days late.
+
+.PARAMETER SummaryEmailTime
+Time of day for -SummaryEmailDay, on this server's clock, as H:mm (24-hour). Defaults to 07:00.
+
+.PARAMETER SummaryEmailFormat
+Pdf (the default) or Word. PDF needs Edge or Chrome on this server (-PdfBrowserPath); without one, Word is sent.
+
+.PARAMETER SummaryMailTo
+Recipients of the monthly email, separated by commas or semicolons. Defaults to -MailTo.
 
 .PARAMETER PdfBrowserPath
 The Microsoft Edge or Google Chrome that prints executive summaries as PDFs for email (headless, from this
@@ -338,6 +361,9 @@ param(
     [AllowEmptyString()]
     [string]$PerfHistoryFile = (Join-Path -Path $PSScriptRoot -ChildPath 'perf.json'),
 
+    [ValidateRange(30, 90)]
+    [int]$PerfHistoryDays = 30,
+
     [string]$VolumePerfFile = (Join-Path -Path $PSScriptRoot -ChildPath 'volperf.json'),
 
     [AllowEmptyString()]
@@ -378,6 +404,20 @@ param(
     [string]$SummaryNotesFile = (Join-Path -Path $PSScriptRoot -ChildPath 'summary-notes.json'),
 
     [string]$PdfBrowserPath,
+
+    [ValidateRange(1, 90)]
+    [int]$SummaryDays = 30,
+
+    [ValidateRange(0, 28)]
+    [int]$SummaryEmailDay = 0,
+
+    [ValidatePattern('^([01]?\d|2[0-3]):[0-5]\d$')]
+    [string]$SummaryEmailTime = '07:00',
+
+    [ValidateSet('Pdf', 'Word')]
+    [string]$SummaryEmailFormat = 'Pdf',
+
+    [string[]]$SummaryMailTo,
 
     [ValidateRange(1, 365)]
     [int]$EventDays = 30,
@@ -446,6 +486,9 @@ if ($null -eq $Credential) {
 }
 if ($CriticalPercent -ge $WarningPercent) {
     throw "-CriticalPercent ($CriticalPercent) must be lower than -WarningPercent ($WarningPercent)."
+}
+if ($SummaryDays -gt $PerfHistoryDays) {
+    throw "-SummaryDays ($SummaryDays) can't be more than -PerfHistoryDays ($PerfHistoryDays): there would be no data for the rest."
 }
 
 # Prefer the shared copy in $HOME\Scripts\HPEStorage: a background task doesn't get your interactive PATH.

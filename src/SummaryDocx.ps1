@@ -509,7 +509,7 @@ function New-SummaryDocx {
         [void]$body.Append((& $line 'Throughput' ('{0} average, {1} peak' -f (Format-SummaryRate $perf.avgThroughput), (Format-SummaryRate $perf.peakThroughput))))
         [void]$body.Append((& $line 'Latency' ('{0} average, {1} at the 95th percentile' -f (Format-SummaryLatency $perf.avgLatencyUs), (Format-SummaryLatency $perf.p95LatencyUs))))
         [void]$body.Append((& $line 'Queue depth' ('{0} average, {1} peak' -f (Format-SummaryQueueDepth $perf.avgQueueDepth), (Format-SummaryQueueDepth $perf.peakQueueDepth))))
-        [void]$body.Append((& $line 'Performance spikes' ('{0} in the last 7 days' -f $perf.spikes)))
+        [void]$body.Append((& $line 'Performance spikes' ('{0} in the {1}' -f $perf.spikes, (Format-SummaryPeriod $perf.spikeDays))))
     }
     else {
         [void]$body.Append((& $muted "No performance samples on $($perf.window) yet."))

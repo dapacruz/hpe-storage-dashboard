@@ -282,19 +282,33 @@ function Get-VolumesJson {
 }
 
 # ----- Volume detail history -------------------------------------------------------------------------------
-# For a volume's expanded details: read and write IOPS, throughput and latency over the last 7 days in 15-minute
-# slots, so its charts can show read, write and total lines over 24 hours or 7 days like an array's. Each slot
-# keeps sums ([float], to halve the memory): the number of rounds, read and write IOPS and throughput, and read
-# and write latency times their IOPS (so averages weight latency by IOPS). One volume is 7 x 672 numbers in a
-# ring indexed by slot mod 672; about 30 MB for 1,600 volumes. Saved as binary (one block copy per volume, not
-# a number at a time) once per 15-minute slot and when the dashboard stops.
+# For a volume's expanded details: read and write IOPS, throughput and latency, so its charts can show read,
+# write and total lines over 24 hours, 7 days or 30 days like an array's. Two rings per volume, both filled every
+# round:
+#   short: 15-minute slots for 7 days (672 slots), for the 24-hour and 7-day charts.
+#   long:  1-hour slots for -PerfHistoryDays (720 slots for 30 days), for the 30-day chart. Where the short ring
+#          still covers a point, the 30-day chart uses it instead, so after an upgrade from a dashboard that had
+#          only the short ring the 30-day chart still shows the week already collected.
+# Each slot keeps sums ([float], to halve the memory): the number of rounds, read and write IOPS and throughput,
+# and read and write latency times their IOPS (so averages weight latency by IOPS). A ring is indexed by slot mod
+# its length. About 30 MB per ring for 1,600 volumes. Saved as binary (one block copy per ring, not a number at a
+# time) once per 15-minute slot and when the dashboard stops.
 
-$VolumeDetailSlotSeconds = 900
-$VolumeDetailSlots       = 672
-$VolumeDetailFields      = 7     # rounds, read IOPS, write IOPS, read and write throughput, read and write latency x IOPS
-$volumeDetail            = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
-$volumeDetailSaved       = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-$VolumeDetailMagic       = 'HPEVOLHIST1'
+$VolumeDetailRings  = @(
+    [pscustomobject]@{ Seconds = 900; Slots = 672 }
+    [pscustomobject]@{ Seconds = 3600; Slots = $PerfHistoryDays * 24 }
+)
+$VolumeDetailFields = 7     # rounds, read IOPS, write IOPS, read and write throughput, read and write latency x IOPS
+$volumeDetail       = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$volumeDetailSaved  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$VolumeDetailMagic  = 'HPEVOLHIST2'
+$VolumeDetailMagic1 = 'HPEVOLHIST1'    # the short ring only (before 30-day history); still read
+
+# An empty ring whose current slot is the one before -Slot.
+function New-VolumeDetailRing {
+    param([pscustomobject]$Definition, [long]$Slot)
+    [pscustomobject]@{ Last = $Slot - 1; Data = [float[]]::new($VolumeDetailFields * $Definition.Slots) }
+}
 
 function Update-VolumeDetailHistory {
     [CmdletBinding()]
@@ -303,97 +317,108 @@ function Update-VolumeDetailHistory {
         [Parameter(Mandatory)] [long]$Now
     )
 
-    $slot   = [long][math]::Floor($Now / $VolumeDetailSlotSeconds)
-    $idx    = [int]($slot % $VolumeDetailSlots)
-    $stride = $VolumeDetailSlots
+    $ringCount = $VolumeDetailRings.Count
+    $slots     = [long[]]::new($ringCount)
+    for ($r = 0; $r -lt $ringCount; $r++) { $slots[$r] = [long][math]::Floor($Now / $VolumeDetailRings[$r].Seconds) }
     foreach ($array in $Lists.Keys) {
         foreach ($v in $Lists[$array]) {
             if ($null -eq $v.ReadIops) { continue }
             $key = Get-VolumeKey -Array $array -Name $v.Name
             $h = $null
             if (-not $script:volumeDetail.TryGetValue($key, [ref]$h)) {
-                $h = [pscustomobject]@{ Last = $slot - 1; Data = [float[]]::new($VolumeDetailFields * $VolumeDetailSlots) }
+                $h = [pscustomobject]@{ Rings = @(for ($r = 0; $r -lt $ringCount; $r++) { New-VolumeDetailRing -Definition $VolumeDetailRings[$r] -Slot $slots[$r] }) }
                 $script:volumeDetail[$key] = $h
             }
-            # Clear the slots since the volume was last seen (at most the whole ring), then make $slot current.
-            if ($slot - $h.Last -ge $VolumeDetailSlots) {
-                # Away longer than the ring: start it again rather than clearing 4,704 numbers one by one.
-                $h.Data = [float[]]::new($VolumeDetailFields * $VolumeDetailSlots)
-                $h.Last = $slot
-            }
-            elseif ($h.Last -lt $slot) {
-                $from = $h.Last + 1
-                for ($s = $from; $s -le $slot; $s++) {
-                    $i = [int]($s % $VolumeDetailSlots)
-                    for ($f = 0; $f -lt $VolumeDetailFields; $f++) { $h.Data[$f * $stride + $i] = 0 }
-                }
-                $h.Last = $slot
-            }
-            $d  = $h.Data
             $ri = [double]$v.ReadIops
             $wi = [double]$v.WriteIops
-            $d[$idx] += 1
-            $d[$stride + $idx] += $ri
-            $d[2 * $stride + $idx] += $wi
-            $d[3 * $stride + $idx] += [double]$v.ReadThroughput
-            $d[4 * $stride + $idx] += [double]$v.WriteThroughput
-            if ($null -ne $v.ReadLatency) { $d[5 * $stride + $idx] += [double]$v.ReadLatency * $ri }
-            if ($null -ne $v.WriteLatency) { $d[6 * $stride + $idx] += [double]$v.WriteLatency * $wi }
+            for ($r = 0; $r -lt $ringCount; $r++) {
+                $ring   = $h.Rings[$r]
+                $slot   = $slots[$r]
+                $stride = $VolumeDetailRings[$r].Slots
+                # Clear the slots since the volume was last seen (at most the whole ring), then make $slot current.
+                if ($slot - $ring.Last -ge $stride) {
+                    # Away longer than the ring: start it again rather than clearing it number by number.
+                    $ring.Data = [float[]]::new($VolumeDetailFields * $stride)
+                    $ring.Last = $slot
+                }
+                elseif ($ring.Last -lt $slot) {
+                    for ($s = $ring.Last + 1; $s -le $slot; $s++) {
+                        $i = [int]($s % $stride)
+                        for ($f = 0; $f -lt $VolumeDetailFields; $f++) { $ring.Data[$f * $stride + $i] = 0 }
+                    }
+                    $ring.Last = $slot
+                }
+                $d   = $ring.Data
+                $idx = [int]($slot % $stride)
+                $d[$idx] += 1
+                $d[$stride + $idx] += $ri
+                $d[2 * $stride + $idx] += $wi
+                $d[3 * $stride + $idx] += [double]$v.ReadThroughput
+                $d[4 * $stride + $idx] += [double]$v.WriteThroughput
+                if ($null -ne $v.ReadLatency) { $d[5 * $stride + $idx] += [double]$v.ReadLatency * $ri }
+                if ($null -ne $v.WriteLatency) { $d[6 * $stride + $idx] += [double]$v.WriteLatency * $wi }
+            }
         }
     }
+    # A volume not seen for as long as the longest ring holds is dropped.
+    $long = $ringCount - 1
     foreach ($key in @($script:volumeDetail.Keys)) {
-        if ($script:volumeDetail[$key].Last -le $slot - $VolumeDetailSlots) { [void]$script:volumeDetail.Remove($key) }
+        if ($script:volumeDetail[$key].Rings[$long].Last -le $slots[$long] - $VolumeDetailRings[$long].Slots) { [void]$script:volumeDetail.Remove($key) }
     }
     # Saved once per 15-minute slot (on the first round of a new one), so a restart that skips the shutdown save
     # (stopping the scheduled task ends the process) loses at most the slot in progress.
-    if ([long][math]::Floor($script:volumeDetailSaved / $VolumeDetailSlotSeconds) -lt $slot) { Save-VolumeDetailHistory }
+    if ([long][math]::Floor($script:volumeDetailSaved / $VolumeDetailRings[0].Seconds) -lt $slots[0]) { Save-VolumeDetailHistory }
 }
 
 # One volume's chart data as JSON, in the same shape as an array's /api/perfseries: points of
 # [time, read IOPS, write IOPS, read throughput, write throughput, read latency, write latency], 15-minute points
-# for 24 hours and 30-minute points for 7 days. $null when the volume has no history.
+# for 24 hours, 30-minute points for 7 days and 2-hour points for 30 days. $null when the volume has no history.
 function Get-VolumeSeriesJson {
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [string]$Key,
-        [ValidateSet(24, 168)] [int]$Hours
+        [ValidateSet(24, 168, 720)] [int]$Hours
     )
 
     $h = $null
     if (-not $script:volumeDetail.TryGetValue($Key, [ref]$h)) { return $null }
-    $now    = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $slot   = [long][math]::Floor($now / $VolumeDetailSlotSeconds)
-    $group  = if ($Hours -eq 24) { 1 } else { 2 }
-    $count  = [int]($Hours * 3600 / $VolumeDetailSlotSeconds)
-    $stride = $VolumeDetailSlots
-    $d      = $h.Data
-    $lat    = { param($sum, $w) if ($w -gt 0) { [math]::Round($sum / $w, 1) } else { $null } }
-    $points = [System.Collections.Generic.List[object]]::new()
-    # Start on a group boundary so 7-day points are whole half hours.
-    $first = $slot - $count + 1
-    $first -= (($first % $group) + $group) % $group
-    for ($s = $first; $s -le $slot; $s += $group) {
+    $now      = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $step     = switch ($Hours) { 24 { 900 } 168 { 1800 } default { 7200 } }    # seconds per point
+    $short    = $VolumeDetailRings[0]
+    $shortOld = ($h.Rings[0].Last - $short.Slots + 1) * $short.Seconds    # where the short ring's data starts
+    $lat      = { param($sum, $w) if ($w -gt 0) { [math]::Round($sum / $w, 1) } else { $null } }
+    $points   = [System.Collections.Generic.List[object]]::new()
+    # Points start on a step boundary, so 7-day points are whole half hours and 30-day points whole 2 hours.
+    $last  = [long][math]::Floor($now / $step)
+    $first = [long][math]::Floor(($now - $Hours * 3600) / $step) + 1
+    for ($p = $first; $p -le $last; $p++) {
+        $from = $p * $step
+        # The short ring where it covers the whole point, else the long ring.
+        $r    = if ($from -ge $shortOld -or $Hours -ne 720) { 0 } else { $VolumeDetailRings.Count - 1 }
+        $def  = $VolumeDetailRings[$r]
+        $ring = $h.Rings[$r]
+        $d    = $ring.Data
+        $stride = $def.Slots
         $n = 0.0; $ri = 0.0; $wi = 0.0; $rt = 0.0; $wt = 0.0; $rl = 0.0; $wl = 0.0
-        for ($g = 0; $g -lt $group; $g++) {
-            $s2 = $s + $g
+        for ($s = [long][math]::Floor($from / $def.Seconds); $s * $def.Seconds -lt $from + $step; $s++) {
             # Only slots the ring still holds for this volume: none after it was last seen, none overwritten.
-            if ($s2 -gt $h.Last -or $s2 -le $h.Last - $VolumeDetailSlots) { continue }
-            $i = [int]($s2 % $VolumeDetailSlots)
+            if ($s -gt $ring.Last -or $s -le $ring.Last - $stride) { continue }
+            $i = [int]($s % $stride)
             if ($d[$i] -le 0) { continue }
             $n += $d[$i]; $ri += $d[$stride + $i]; $wi += $d[2 * $stride + $i]
             $rt += $d[3 * $stride + $i]; $wt += $d[4 * $stride + $i]
             $rl += $d[5 * $stride + $i]; $wl += $d[6 * $stride + $i]
         }
         if ($n -eq 0) { continue }
-        # Placed mid-slot; the slot in progress is placed at now, not in the future.
-        $points.Add(@([math]::Min([long]$s * $VolumeDetailSlotSeconds + $group * $VolumeDetailSlotSeconds / 2, $now),
+        # Placed mid-point; the point in progress is placed at now, not in the future.
+        $points.Add(@([math]::Min([long]($from + $step / 2), $now),
                 [math]::Round($ri / $n, 1), [math]::Round($wi / $n, 1), [math]::Round($rt / $n), [math]::Round($wt / $n),
                 (& $lat $rl $ri), (& $lat $wl $wi)))
     }
     [ordered]@{
         name = $Key; hours = $Hours; start = $now - $Hours * 3600; end = $now
-        interval = $group * $VolumeDetailSlotSeconds; spikeFactor = $SpikeFactor
+        interval = $step; spikeFactor = $SpikeFactor
         points = $points; normals = @{}; flags = @{}
     } | ConvertTo-Json -Depth 4 -Compress
 }
@@ -409,17 +434,19 @@ function Save-VolumeDetailHistory {
         $writer = [System.IO.BinaryWriter]::new($File, [System.Text.Encoding]::UTF8, $true)
         try {
             $writer.Write([string]$VolumeDetailMagic)
-            $writer.Write([int]$VolumeDetailSlotSeconds)
-            $writer.Write([int]$VolumeDetailSlots)
             $writer.Write([int]$VolumeDetailFields)
+            $writer.Write([int]$VolumeDetailRings.Count)
+            foreach ($def in $VolumeDetailRings) { $writer.Write([int]$def.Seconds); $writer.Write([int]$def.Slots) }
             $writer.Write([int]$script:volumeDetail.Count)
-            $bytes = [byte[]]::new($VolumeDetailFields * $VolumeDetailSlots * 4)
+            $buffers = @(foreach ($def in $VolumeDetailRings) { , [byte[]]::new($VolumeDetailFields * $def.Slots * 4) })
             foreach ($key in $script:volumeDetail.Keys) {
                 $h = $script:volumeDetail[$key]
                 $writer.Write([string]$key)
-                $writer.Write([long]$h.Last)
-                [System.Buffer]::BlockCopy($h.Data, 0, $bytes, 0, $bytes.Length)
-                $writer.Write($bytes)
+                for ($r = 0; $r -lt $VolumeDetailRings.Count; $r++) {
+                    $writer.Write([long]$h.Rings[$r].Last)
+                    [System.Buffer]::BlockCopy($h.Rings[$r].Data, 0, $buffers[$r], 0, $buffers[$r].Length)
+                    $writer.Write($buffers[$r])
+                }
             }
         }
         finally {
@@ -428,26 +455,50 @@ function Save-VolumeDetailHistory {
     }
 }
 
+# Loading: a ring saved with the layout in use now is kept; one saved with a different layout (another
+# -PerfHistoryDays) starts empty. A file from before the long ring (HPEVOLHIST1) gives the short ring.
 if ($VolumeHistoryFile -and (Test-Path -LiteralPath $VolumeHistoryFile -PathType Leaf)) {
     try {
         $stream = [System.IO.File]::OpenRead($VolumeHistoryFile)
         $reader = [System.IO.BinaryReader]::new($stream)
+        $resetRings = [System.Collections.Generic.List[string]]::new()
         try {
-            # A file written with a different layout is ignored rather than misread.
-            if ($reader.ReadString() -ne $VolumeDetailMagic -or $reader.ReadInt32() -ne $VolumeDetailSlotSeconds -or
-                $reader.ReadInt32() -ne $VolumeDetailSlots -or $reader.ReadInt32() -ne $VolumeDetailFields) {
-                throw 'it was written with a different layout'
+            $magic = $reader.ReadString()
+            if ($magic -eq $VolumeDetailMagic1) {
+                $savedRings = @([pscustomobject]@{ Seconds = $reader.ReadInt32(); Slots = $reader.ReadInt32() })
+                if ($reader.ReadInt32() -ne $VolumeDetailFields) { throw 'it was written with a different layout' }
             }
+            elseif ($magic -eq $VolumeDetailMagic) {
+                if ($reader.ReadInt32() -ne $VolumeDetailFields) { throw 'it was written with a different layout' }
+                $savedRings = @(for ($r = $reader.ReadInt32(); $r -gt 0; $r--) { [pscustomobject]@{ Seconds = $reader.ReadInt32(); Slots = $reader.ReadInt32() } })
+            }
+            else { throw 'it was written with a different layout' }
+            # Which ring now each saved ring fills ($null: read past and dropped).
+            $target = @(foreach ($saved in $savedRings) {
+                    $match = $null
+                    for ($r = 0; $r -lt $VolumeDetailRings.Count; $r++) {
+                        if ($VolumeDetailRings[$r].Seconds -eq $saved.Seconds -and $VolumeDetailRings[$r].Slots -eq $saved.Slots) { $match = $r }
+                    }
+                    if ($null -eq $match) { $resetRings.Add(('{0}-minute x {1}' -f ($saved.Seconds / 60), $saved.Slots)) }
+                    $match
+                })
             $volumeCount = $reader.ReadInt32()
-            $length      = $VolumeDetailFields * $VolumeDetailSlots * 4
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             for ($n = 0; $n -lt $volumeCount; $n++) {
                 $key   = $reader.ReadString()
-                $last  = $reader.ReadInt64()
-                $bytes = $reader.ReadBytes($length)
-                if ($bytes.Length -ne $length) { throw 'it ends early' }
-                $data = [float[]]::new($VolumeDetailFields * $VolumeDetailSlots)
-                [System.Buffer]::BlockCopy($bytes, 0, $data, 0, $length)
-                $volumeDetail[$key] = [pscustomobject]@{ Last = $last; Data = $data }
+                $rings = @(for ($r = 0; $r -lt $VolumeDetailRings.Count; $r++) {
+                        New-VolumeDetailRing -Definition $VolumeDetailRings[$r] -Slot ([long][math]::Floor($now / $VolumeDetailRings[$r].Seconds))
+                    })
+                for ($k = 0; $k -lt $savedRings.Count; $k++) {
+                    $last   = $reader.ReadInt64()
+                    $length = $VolumeDetailFields * $savedRings[$k].Slots * 4
+                    $bytes  = $reader.ReadBytes($length)
+                    if ($bytes.Length -ne $length) { throw 'it ends early' }
+                    if ($null -eq $target[$k]) { continue }
+                    $rings[$target[$k]].Last = $last
+                    [System.Buffer]::BlockCopy($bytes, 0, $rings[$target[$k]].Data, 0, $length)
+                }
+                $volumeDetail[$key] = [pscustomobject]@{ Rings = $rings }
             }
         }
         finally {
@@ -455,10 +506,10 @@ if ($VolumeHistoryFile -and (Test-Path -LiteralPath $VolumeHistoryFile -PathType
             $stream.Dispose()
         }
         Write-DashboardLog -Message "Loaded volume detail history from $VolumeHistoryFile ($($volumeDetail.Count) volumes)."
+        if ($resetRings.Count) { Write-DashboardLog -Message "Volume detail history: the saved $($resetRings -join ', ') slots don't match the current layout; that part starts again." }
     }
     catch {
         $volumeDetail.Clear()
         Write-DashboardLog -Level Warning -Message "Ignoring volume detail history $VolumeHistoryFile : $($_.Exception.Message)"
     }
 }
-

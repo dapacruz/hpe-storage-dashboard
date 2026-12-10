@@ -11,6 +11,9 @@ export const PILL_CLASS   = { Up: 'up', Stale: 'stale', Down: 'down', LoginFaile
 
 export const REACHABLE    = new Set(['Up', 'Stale']);
 
+// A chart range in words: 24 -> "24 hours", 168 -> "7 days", 720 -> "30 days".
+export const rangeText = hours => hours === 24 ? '24 hours' : `${Math.round(hours / 24)} days`;
+
 export const FAILED       = new Set(['Down', 'LoginFailed', 'Error']);
 
 export const tib = b => (b === null || b === undefined) ? '—' : (b / TIB).toFixed(2);

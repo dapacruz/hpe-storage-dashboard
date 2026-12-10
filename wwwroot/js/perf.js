@@ -1,9 +1,9 @@
 // Performance panel: heatmap and line charts.
-// One row per array, one cell per time slot (15 min over 24 h, 1 h over 7 d). "vs normal" colors each cell by
-// how far it is above that array's own normal (median of its last 7 days), so a spike stands out even on a
+// One row per array, one cell per time slot (15 min over 24 h, 1 h over 7 d, 4 h over 30 d). "vs normal" colors
+// each cell by how far it is above that array's own normal (median of the history kept), so a spike stands out even on a
 // quiet array; values under a floor (1 ms, 200 IOPS, 20 MiB/s) never count as spikes, so a jump from 0.2 to
 // 0.6 ms on an idle array stays calm. "absolute" uses one scale for every array.
-import { $, el, iopsText, latText, rate, shortName, svgEl } from './format.js';
+import { $, el, iopsText, latText, rangeText, rate, shortName, svgEl } from './format.js';
 import { state } from './state.js';
 import { compileFilter, inScope, passes } from './filters.js';
 import { spikesFor } from './tiles.js';
@@ -143,13 +143,16 @@ export function renderPerfMap() {
       grid.append(c);
     });
   }
-  // Time axis: a label every 3 hours (24 h) or every day at midnight (7 d).
+  // Time axis: a label every 3 hours (24 h), every day at midnight (7 d) or every Monday (30 d; its first slot,
+  // which starts at midnight or 1 AM depending on daylight saving time).
   grid.append(el('div', 'axis', ''));
   for (let i = 0; i < d.columns; i++) {
     const t = new Date((d.start + i * d.slotSeconds) * 1000);
     const label = d.hours === 24
       ? (t.getMinutes() === 0 && t.getHours() % 3 === 0 ? t.toLocaleTimeString([], { hour: 'numeric' }) : '')
-      : (t.getHours() === 0 ? t.toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : '');
+      : d.hours === 168
+        ? (t.getHours() === 0 ? t.toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : '')
+        : (t.getDay() === 1 && t.getHours() < d.slotSeconds / 3600 ? t.toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
     grid.append(el('div', 'axis', label));
   }
   box.append(grid);
@@ -161,7 +164,8 @@ export function renderPerfMap() {
     legend.append(item(calm(0.2), 'at or below normal (shade = level)'),
       ...[...SPIKE_LEVELS].reverse().map(([, color, text]) => item(color, text)),
       flag, item('var(--track)', 'no data'),
-      el('span', 'lnote', `Normal = that array's median ${m.label} for the same hour of day over the last 7 days (all-day median until there's enough history).`));
+      el('span', 'lnote', `Normal = that array's median ${m.label} for the same hour of day over the history kept (all-day median until there's enough history).` +
+        (d.slotSeconds > 3600 ? ' A 4-hour cell compares with the average of its hours\' normals.' : '')));
   } else {
     const grad = el('span', 'sw'); grad.style.width = '120px';
     grad.style.background = `linear-gradient(to right, ${calm(0.08)}, ${calm(0.95)})`;
@@ -240,7 +244,7 @@ export function renderPerfLines() {
   }
 
   const svg = svgEl('svg', { class: 'plines', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img',
-    'aria-label': `${m.label} per array, last ${d.hours === 24 ? '24 hours' : '7 days'}. Current values are listed below the chart.` });
+    'aria-label': `${m.label} per array, last ${rangeText(d.hours)}. Current values are listed below the chart.` });
   for (const v of ticks) svg.append(svgEl('line', { class: 'grid', x1: 0, x2: W, y1: y(v), y2: y(v), 'vector-effect': 'non-scaling-stroke' }));
   const pathOf = vals => {
     let dstr = '', on = false;
@@ -370,7 +374,7 @@ export function renderPerfLines() {
   const note = el('span', 'lnote',
     (split ? 'Highlighted arrays: read solid, write dashed. ' : one ? `Dashed: ${shortName(one.name)}'s normal for the hour. ` : 'Highlight one array to see its normal. ') +
     (p.split && !lit.size ? 'Highlight an array to split it into read and write. ' : '') +
-    `Red dots: spikes. ${p.log ? 'Log scale. ' : ''}${d.hours === 24 ? '15-minute' : '1-hour'} averages. Double-click a name to open its details.`);
+    `Red dots: spikes. ${p.log ? 'Log scale. ' : ''}${{ 24: '15-minute', 168: '1-hour' }[d.hours] || '4-hour'} averages. Double-click a name to open its details.`);
   legend.append(note);
 
   const hot = rows.filter(a => (a.flags || []).slice(-Math.max(1, Math.round(3600 / d.slotSeconds))).some(Boolean)).map(a => a.name);

@@ -131,7 +131,7 @@ function Get-QueryDays {
     1
 }
 
-# A ?hours= value from the query string: 168 (7 days) when asked for, otherwise 24.
+# A ?hours= value from the query string: 168 (7 days) or 720 (30 days) when asked for, otherwise 24.
 function Get-QueryHours {
     [CmdletBinding()]
     [OutputType([int])]
@@ -140,7 +140,7 @@ function Get-QueryHours {
         [System.Net.HttpListenerRequest]$Request
     )
 
-    if ([string]$Request.QueryString['hours'] -eq '168') { return 168 }
+    switch ([string]$Request.QueryString['hours']) { '168' { return 168 } '720' { return 720 } }
     24
 }
 
@@ -162,7 +162,7 @@ function Get-EventsJson {
 }
 
 # One array's detail panel data as the /api/detail JSON: details, alarms, logs, capacity history and its
-# events from the last week. $null when the array isn't in the snapshot.
+# events from the last -EventDays (at most 20). $null when the array isn't in the snapshot.
 function Get-ArrayDetailJson {
     [CmdletBinding()]
     param(
@@ -185,10 +185,10 @@ function Get-ArrayDetailJson {
         }
     }
 
-    $weekAgo     = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 7 * 86400
+    $eventsSince = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $EventDays * 86400
     $arrayEvents = [System.Collections.Generic.List[object]]::new()
     for ($i = $script:events.Count - 1; $i -ge 0 -and $arrayEvents.Count -lt 20; $i--) {
-        if ([long]$script:events[$i].t -lt $weekAgo) { break }
+        if ([long]$script:events[$i].t -lt $eventsSince) { break }
         if ($script:events[$i].array -eq $Name) { $arrayEvents.Add($script:events[$i]) }
     }
 
@@ -200,6 +200,7 @@ function Get-ArrayDetailJson {
         logsCollecting = $script:logRuns.Count -gt 0
         history = $points
         events  = $arrayEvents
+        eventDays = $EventDays
     } | ConvertTo-Json -Depth 8 -Compress
 }
 

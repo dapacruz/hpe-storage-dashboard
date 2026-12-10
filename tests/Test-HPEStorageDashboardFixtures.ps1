@@ -122,6 +122,37 @@ $seeded     = @(foreach ($seed in @($seedSource.events) | Sort-Object -Property 
     })
 Set-Content -LiteralPath (Join-Path -Path $work -ChildPath 'events.json') -Value (ConvertTo-Json -InputObject ([ordered]@{ version = 1; events = $seeded }) -Depth 4)
 
+# Older history for the first target, to check the 30-day views and that the dashboard keeps more than 7 days:
+#   perf.json: an hourly sample from 20 days ago to 8 days ago.
+#   volhist.bin: the layout from before 30-day history (HPEVOLHIST1, 15-minute slots for 7 days), with one volume
+#   filled for the last 6 days; it should still show in the volume's 30-day chart.
+$oldTarget = $scenarios[0].Target
+$oldPerf   = [System.Text.StringBuilder]::new()
+for ($t = $now - 20 * 86400; $t -le $now - 8 * 86400; $t += 3600) {
+    if ($oldPerf.Length) { [void]$oldPerf.Append(',') }
+    [void]$oldPerf.Append("[$t,1000,500,40000000,20000000,400,800]")
+}
+Set-Content -LiteralPath (Join-Path -Path $work -ChildPath 'perf.json') -Value ('{"version":2,"fleet":[],"arrays":{' + (ConvertTo-Json -InputObject $oldTarget) + ':[' + $oldPerf + ']}}')
+$oldVolume = (Read-Json -Path (Join-Path -Path (Join-Path -Path $FixturePath -ChildPath $scenarios[0].Fixture) -ChildPath 'volumes.json'))[0].name
+$volFile   = [System.IO.File]::Create((Join-Path -Path $work -ChildPath 'volhist.bin'))
+$volWriter = [System.IO.BinaryWriter]::new($volFile)
+try {
+    $volWriter.Write('HPEVOLHIST1'); $volWriter.Write([int]900); $volWriter.Write([int]672); $volWriter.Write([int]7); $volWriter.Write([int]1)
+    $volWriter.Write("$oldTarget|$oldVolume")
+    $lastSlot = [long][math]::Floor($now / 900)
+    $volWriter.Write($lastSlot)
+    $ring = [float[]]::new(7 * 672)
+    for ($s = $lastSlot - 6 * 96; $s -le $lastSlot; $s++) {
+        $i = [int]($s % 672)
+        $ring[$i] = 1; $ring[672 + $i] = 50; $ring[2 * 672 + $i] = 25; $ring[3 * 672 + $i] = 1MB; $ring[4 * 672 + $i] = 512KB
+        $ring[5 * 672 + $i] = 50 * 300; $ring[6 * 672 + $i] = 25 * 600
+    }
+    $bytes = [byte[]]::new($ring.Length * 4)
+    [System.Buffer]::BlockCopy($ring, 0, $bytes, 0, $bytes.Length)
+    $volWriter.Write($bytes)
+}
+finally { $volWriter.Dispose(); $volFile.Dispose() }
+
 # The dashboard requires the HPEStorage module. Where the toolkit isn't installed, an empty stand-in satisfies
 # that; the commands themselves come from the fixture connect script either way.
 if (-not (Get-Module -Name HPEStorage -ListAvailable)) {
@@ -297,6 +328,30 @@ try {
         Assert-That -Condition ($series.StatusCode -eq 200) -Message "/api/volumeseries answered $($series.StatusCode) for $($first.a)|$($first.n)"
     }
 
+    # ----- 30-day history ---------------------------------------------------------------------------------
+
+    $weekAgo = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 7 * 86400
+    $month   = Get-Api -Path ('/api/perfseries?hours=720&name=' + [uri]::EscapeDataString($oldTarget))
+    $older   = @($month.points | Where-Object -FilterScript { $_[0] -lt $weekAgo })
+    Assert-That -Condition ($month.hours -eq 720 -and $month.interval -eq 7200) -Message "/api/perfseries?hours=720 answered for $($month.hours) hours at $($month.interval) s"
+    Assert-That -Condition ($older.Count -ge 100) -Message "/api/perfseries?hours=720 has $($older.Count) points older than 7 days for $oldTarget; the seeded history has ~144"
+    $week = Get-Api -Path ('/api/perfseries?hours=168&name=' + [uri]::EscapeDataString($oldTarget))
+    Assert-That -Condition (-not @($week.points | Where-Object -FilterScript { $_[0] -lt $weekAgo - 1800 }).Count) -Message '/api/perfseries?hours=168 has points older than 7 days'
+    $savedPerf = Get-Content -LiteralPath (Join-Path -Path $work -ChildPath 'perf.json') -Raw | ConvertFrom-Json -AsHashtable
+    $kept      = @($savedPerf['arrays'][$oldTarget] | Where-Object -FilterScript { $_[0] -lt $weekAgo })
+    Assert-That -Condition ($kept.Count -ge 280) -Message "perf.json keeps $($kept.Count) of $oldTarget's samples older than 7 days after a round; expected all ~289"
+    $map30 = Get-Api -Path '/api/perfmap?metric=iops&hours=720'
+    $row30 = @($map30.arrays | Where-Object -FilterScript { $_.name -eq $oldTarget }) | Select-Object -First 1
+    Assert-That -Condition ($map30.slotSeconds -eq 14400 -and $map30.columns -ge 180) -Message "/api/perfmap?hours=720 has $($map30.columns) columns of $($map30.slotSeconds) s"
+    Assert-That -Condition ($null -ne $row30 -and @($row30.values[66..126] | Where-Object -FilterScript { $null -ne $_ }).Count -ge 55) -Message "/api/perfmap?hours=720 doesn't show $oldTarget's history from 8-20 days ago"
+    $oldSummary = Get-Api -Path ('/api/summary?array=' + [uri]::EscapeDataString($oldTarget))
+    Assert-That -Condition ($oldSummary.performance.days -ge 19 -and $oldSummary.performance.spikeDays -eq 30) -Message "The summary for $oldTarget covers $($oldSummary.performance.days) days (spikes over $($oldSummary.performance.spikeDays)); expected ~20 of 30"
+    $volMonth = Get-Api -Path ('/api/volumeseries?hours=720&array={0}&name={1}' -f [uri]::EscapeDataString($oldTarget), [uri]::EscapeDataString($oldVolume))
+    $volOld   = @($volMonth.points | Where-Object -FilterScript { $_[0] -lt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 3 * 86400 })
+    Assert-That -Condition ($volMonth.interval -eq 7200 -and $volOld.Count -ge 30) -Message "/api/volumeseries?hours=720 has $($volOld.Count) points older than 3 days from the old-layout volhist.bin; expected ~36"
+    $detail = Get-Api -Path ('/api/detail?name=' + [uri]::EscapeDataString($oldTarget))
+    Assert-That -Condition ($detail.eventDays -eq 30) -Message "/api/detail says its events cover $($detail.eventDays) days, expected -EventDays (30)"
+
     $logs = Get-Api -Path '/api/logs?days=30'
     Assert-That -Condition (@($logs.entries).Count -gt 0) -Message '/api/logs has no entries'
     foreach ($scenario in $up) {
@@ -348,7 +403,7 @@ try {
                 $want = if ($fw.offered) { 'A newer NimbleOS release is available.' } else { 'NimbleOS is up to date.' }
                 Assert-That -Condition (@($leads -eq $want).Count -eq 1 -or $fw.mixedMembers.Count) -Message "$label has no '$want' finding"
                 if ($fw.offered -and -not $summary.notes.recommendation) {
-                    Assert-That -Condition ($summary.recommendation.kind -in 'software', 'both' -and $summary.recommendation.detail -like "*→ $($fw.offered) ($($fw.offeredState))*") -Message "$label recommendation '$($summary.recommendation.headline)' / '$($summary.recommendation.detail)' doesn't name the offered release"
+                    Assert-That -Condition ($summary.recommendation.kind -in 'software', 'both' -and $summary.recommendation.detail -like "* $($fw.offered) ($($fw.offeredState))*") -Message "$label recommendation '$($summary.recommendation.headline)' / '$($summary.recommendation.detail)' doesn't name the offered release"
                 }
             }
         }
@@ -419,6 +474,7 @@ try {
     Assert-That -Condition ($one.StatusCode -eq 400 -and $one.Content -notmatch 'Count') -Message "Emailing one array answered $($one.StatusCode): $($one.Content)"
     $mailStatus = Get-Api -Path '/api/summary/mail'
     Assert-That -Condition (-not $mailStatus.enabled -and $mailStatus.why) -Message '/api/summary/mail says email is on without -SmtpServer'
+    Assert-That -Condition ($null -eq $mailStatus.schedule) -Message '/api/summary/mail shows a monthly email without -SummaryEmailDay'
     Assert-That -Condition ($mailStatus.PSObject.Properties.Name -contains 'pdf' -and ($mailStatus.pdf -or $mailStatus.pdfWhy)) -Message '/api/summary/mail does not say whether PDF is available'
 
     # ----- Pages, files and refusals -----------------------------------------------------------------------

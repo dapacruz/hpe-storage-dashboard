@@ -56,6 +56,7 @@ async function loadMail() {
     mail = null;
   }
   if (mail && !$('sumTo').value) $('sumTo').value = mail.recipients || '';
+  renderSchedule(mail && mail.schedule);
   if (mail && !mail.sending) setFormats($('sumFormat'), mail);
   if (!mail) setStatus('Could not reach the server.', 'bad');
   else if (!mail.enabled) setStatus(mail.why, 'bad');
@@ -64,6 +65,16 @@ async function loadMail() {
   else setStatus('');
   renderCount();
   return mail;
+}
+
+// The monthly email (-SummaryEmailDay), when it's set up.
+function renderSchedule(s) {
+  const p = $('sumSched');
+  p.hidden = !s;
+  if (!s) return;
+  const next = new Date(s.next).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  p.textContent = `Monthly: every array's summary is emailed on day ${s.day} of the month at ${s.time} (server time) as ` +
+    `${s.format === 'pdf' ? 'PDF' : 'Word'} to ${s.recipients}. Next: ${next}.`;
 }
 
 async function send(all) {

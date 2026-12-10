@@ -213,6 +213,7 @@ function Invoke-CollectionSchedule {
     Receive-LogCollection
     Send-PendingNotification
     Receive-SummaryEmail
+    Invoke-SummarySchedule
     if ($null -eq $script:collectJob -and ((Get-Date) - $script:lastStart).TotalMinutes -ge $RefreshMinutes) {
         Start-ArrayCollection
     }

@@ -1,7 +1,7 @@
 // A volume's expanded details in the Volumes view: everything the columns show (so a hidden column's value is
 // still here) and more: where it lives and its settings, capacity, the last 5 minutes' performance and its
 // history (the same stacked charts as an array's: IOPS, throughput, latency and queue depth, read and write,
-// 24 hours or 7 days, from /api/volumeseries).
+// 24 hours, 7 days or 30 days, from /api/volumeseries).
 import { el, iopsText, latText, onOff, qdOf, qdText, rate, size, stamp } from './format.js';
 import { state } from './state.js';
 import { COLUMNS, volEncryption, volFree, volFreePct, volFreeSev, volReplication, volStale, volUsed } from './columns.js';
@@ -103,7 +103,7 @@ export function volumeDetailRow(v) {
     hours: state.vdetailHours,
     setHours: h => { state.vdetailHours = h; loadVolumeSeries(v, h); },
     cached: withLatest(seriesCache.get(seriesKey(v, state.vdetailHours)), v),
-    empty: 'Collecting: the volume\'s history fills in as rounds run (15-minute points for 24 hours, 30-minute for 7 days).'
+    empty: 'Collecting: the volume\'s history fills in as rounds run (15-minute points for 24 hours, 30-minute for 7 days, 2-hour for 30 days).'
   });
   // The latest reading, as in the table's IOPS, Throughput, Latency and Queue depth columns, read and write apart.
   const rw = (fmt, all, r, w) => all == null ? null : `${fmt(all)} · R ${fmt(r)} · W ${fmt(w)}`;

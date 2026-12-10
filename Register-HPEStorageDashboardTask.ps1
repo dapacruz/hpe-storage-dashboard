@@ -65,6 +65,22 @@ Passed to -NotifyKinds, for example status, hardware. Defaults to all kinds.
 .PARAMETER DashboardUrl
 Passed to -DashboardUrl, the address the emails link to.
 
+.PARAMETER PdfBrowserPath
+Passed to -PdfBrowserPath: the Edge or Chrome that prints executive summaries as PDFs.
+
+.PARAMETER SummaryEmailDay
+Passed to -SummaryEmailDay: the day of the month (1-28) every array's executive summary is emailed. Needs
+-SmtpServer and -MailTo.
+
+.PARAMETER SummaryEmailTime
+Passed to -SummaryEmailTime (H:mm, 24-hour). Defaults to 07:00.
+
+.PARAMETER SummaryEmailFormat
+Passed to -SummaryEmailFormat: Pdf (default) or Word.
+
+.PARAMETER SummaryMailTo
+Passed to -SummaryMailTo, the monthly email's recipients. Defaults to -MailTo.
+
 .PARAMETER TaskName
 Defaults to HPEStorageDashboard.
 
@@ -76,6 +92,9 @@ Register-HPEStorageDashboardTask.ps1 -Start
 
 .EXAMPLE
 Register-HPEStorageDashboardTask.ps1 -ListenAddress storage.domain.com -Port 8091 -SmtpServer smtp.domain.com -MailTo storage-team@domain.com -Start
+
+.EXAMPLE
+Register-HPEStorageDashboardTask.ps1 -SmtpServer smtp.domain.com -MailTo storage-team@domain.com -SummaryEmailDay 1 -SummaryMailTo it-managers@domain.com -Start
 
 .EXAMPLE
 Register-HPEStorageDashboardTask.ps1 -ScriptDirectory C:\Users\user\Apps\HPEStorageDashboard -Port 8090 -WhatIf
@@ -121,6 +140,19 @@ param(
 
     [string]$DashboardUrl,
 
+    [string]$PdfBrowserPath,
+
+    [ValidateRange(0, 28)]
+    [int]$SummaryEmailDay = 0,
+
+    [ValidatePattern('^([01]?\d|2[0-3]):[0-5]\d$')]
+    [string]$SummaryEmailTime = '07:00',
+
+    [ValidateSet('Pdf', 'Word')]
+    [string]$SummaryEmailFormat = 'Pdf',
+
+    [string[]]$SummaryMailTo,
+
     [ValidateNotNullOrEmpty()]
     [string]$TaskName = 'HPEStorageDashboard',
 
@@ -165,6 +197,14 @@ if ($SmtpServer -or $MailTo) {
     if ($MailFrom) { $argumentLine += ' -MailFrom "{0}"' -f $MailFrom }
     if ($NotifyKinds) { $argumentLine += ' -NotifyKinds "{0}"' -f ($NotifyKinds -join ',') }
     if ($DashboardUrl) { $argumentLine += ' -DashboardUrl "{0}"' -f $DashboardUrl }
+}
+if ($PdfBrowserPath) { $argumentLine += ' -PdfBrowserPath "{0}"' -f $PdfBrowserPath }
+
+# The monthly executive summary email.
+if ($SummaryEmailDay) {
+    if (-not ($SmtpServer -and $MailTo)) { throw 'The monthly summary email (-SummaryEmailDay) needs -SmtpServer and -MailTo.' }
+    $argumentLine += ' -SummaryEmailDay {0} -SummaryEmailTime {1} -SummaryEmailFormat {2}' -f $SummaryEmailDay, $SummaryEmailTime, $SummaryEmailFormat
+    if ($SummaryMailTo) { $argumentLine += ' -SummaryMailTo "{0}"' -f ($SummaryMailTo -join ',') }
 }
 
 $action = New-ScheduledTaskAction -Execute $pwsh -Argument $argumentLine -WorkingDirectory $ScriptDirectory
