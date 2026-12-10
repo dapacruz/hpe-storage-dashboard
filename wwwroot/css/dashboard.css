@@ -747,6 +747,9 @@ button.kvsearch:hover { background: var(--hover); color: var(--text); }
 .sumto input { flex: 1; }
 .sumto input:focus-visible, .sumto select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .sumdlg-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
+/* Two lines, broken only after "Generate all". */
+#sumSendAll { flex-direction: column; gap: 0; line-height: 1.25; }
+#sumSendAll span { white-space: nowrap; }
 .sumstatus { margin-right: auto; font-size: 12px; color: var(--muted); }
 .sumstatus.good { color: var(--ok); }
 .sumstatus.bad { color: var(--crit); }
