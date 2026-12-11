@@ -1217,7 +1217,7 @@ function Invoke-SummaryMailSend {
         [void]$html.Append(('<p style="margin:0 0 6px"><b>{0}</b></p>' -f (& $enc $head)))
         [void]$text.AppendLine($head)
         if ($items.Count) {
-            [void]$html.Append('<ul style="margin:0 0 14px;padding-left:20px">')
+            [void]$html.Append('<ul style="margin:0;padding-left:20px">')
             foreach ($a in $items) {
                 $who = @($a.arrays | ForEach-Object -Process { $_.group }) -join ', '
                 $dot = if ($a.level -eq 'crit') { '#c0392b' } else { '#d68910' }
@@ -1226,6 +1226,8 @@ function Invoke-SummaryMailSend {
             }
             [void]$html.Append('</ul>')
         }
+        # A gap before the table. Outlook ignores a list's margins, so an empty block of fixed height makes it.
+        [void]$html.Append('<div style="height:14px;line-height:14px;font-size:14px">&nbsp;</div>')
         [void]$text.AppendLine()
     }
     else {
