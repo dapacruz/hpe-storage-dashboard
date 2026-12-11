@@ -147,6 +147,7 @@ function Get-FleetArrayStatus {
             peakIops       = $perf.peakIops
             avgThroughput  = $perf.avgThroughput
             avgLatencyUs   = $perf.avgLatencyUs
+            avgQueueDepth  = $perf.avgQueueDepth
             p95LatencyUs   = $perf.p95LatencyUs
             spikes         = $perf.spikes
             cpuPercent     = $cpu
@@ -590,17 +591,17 @@ function New-FleetSummaryDocx {
     [void]$body.Append((& $muted ('{0}{1}, {2}. Ranked by average IOPS.' -f $period.Substring(0, 1).ToUpper(), $period.Substring(1), $f.perfWindow)))
     $perf = @(& $rowsOf { $null -ne $_.avgIops } | Sort-Object -Property { [double]$_.avgIops } -Descending)
     if ($perf.Count) {
-        $w = @(2100, 1200, 1200, 1500, 1200, 1200, 1248)
+        $w = @(1900, 1150, 1150, 1450, 1200, 1500, 1298)
         $mk = { param($t, $align) New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 8.5 -NoProof) -Align $align -After 0 -Tight }
         $trows = @((& $head 'Array' $w[0]) + (& $head 'Avg IOPS' $w[1] 'right') + (& $head 'Peak IOPS' $w[2] 'right') + (& $head 'Avg throughput' $w[3] 'right') +
-                   (& $head 'Avg latency' $w[4] 'right') + (& $head 'p95 latency' $w[5] 'right') + (& $head 'Spikes' $w[6] 'right'))
+                   (& $head 'Avg latency' $w[4] 'right') + (& $head 'Avg queue depth' $w[5] 'right') + (& $head 'Spikes' $w[6] 'right'))
         foreach ($r in $perf) {
             $trows += (New-DocxCell -Width $w[0] -Paragraphs (New-DocxParagraph -Runs (& $nameRun ([ordered]@{ name = $r.array; group = $r.group }) -Size 8.5) -After 0 -Tight)) +
                       (New-DocxCell -Width $w[1] -Paragraphs (& $mk (Format-SummaryNumber $r.avgIops) 'right')) +
                       (New-DocxCell -Width $w[2] -Paragraphs (& $mk (Format-SummaryNumber $r.peakIops) 'right')) +
                       (New-DocxCell -Width $w[3] -Paragraphs (& $mk (Format-SummaryRate $r.avgThroughput) 'right')) +
                       (New-DocxCell -Width $w[4] -Fill $(if ($null -ne $r.avgLatencyUs -and $r.avgLatencyUs -ge $f.thresholds.latencyAvgUs) { $script:FleetLevelFill.warn }) -Paragraphs (& $mk (Format-SummaryLatency $r.avgLatencyUs) 'right')) +
-                      (New-DocxCell -Width $w[5] -Fill $(if ($null -ne $r.p95LatencyUs -and $r.p95LatencyUs -ge $f.thresholds.latencyP95Us) { $script:FleetLevelFill.warn }) -Paragraphs (& $mk (Format-SummaryLatency $r.p95LatencyUs) 'right')) +
+                      (New-DocxCell -Width $w[5] -Paragraphs (& $mk (Format-SummaryQueueDepth $r.avgQueueDepth) 'right')) +
                       (New-DocxCell -Width $w[6] -Paragraphs (& $mk ([string]$r.spikes) 'right'))
         }
         [void]$body.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))

@@ -567,7 +567,7 @@ function renderFleet(f, hrefOf, combined) {
   const perf = f.rows.filter(r => r.avgIops != null).sort((a, b) => b.avgIops - a.avgIops);
   if (perf.length) {
     const pt = el('table', 'savings perf');
-    pt.innerHTML = '<thead><tr><th>Array</th><th class="num">Avg IOPS</th><th class="num">Peak IOPS</th><th class="num">Avg throughput</th><th class="num">Avg latency</th><th class="num">p95 latency</th><th class="num">Spikes</th></tr></thead>';
+    pt.innerHTML = '<thead><tr><th>Array</th><th class="num">Avg IOPS</th><th class="num">Peak IOPS</th><th class="num">Avg throughput</th><th class="num">Avg latency</th><th class="num">Avg queue depth</th><th class="num">Spikes</th></tr></thead>';
     const pb = el('tbody');
     for (const r of perf) {
       const tr = el('tr');
@@ -575,7 +575,7 @@ function renderFleet(f, hrefOf, combined) {
       name.append(arrayLink({ name: r.array, group: r.group }, hrefOf));
       tr.append(name, el('td', 'num', num(r.avgIops)), el('td', 'num', num(r.peakIops)), el('td', 'num', rate(r.avgThroughput)),
         el('td', 'num' + (r.avgLatencyUs >= th.latencyAvgUs ? ' hot' : ''), lat(r.avgLatencyUs)),
-        el('td', 'num' + (r.p95LatencyUs >= th.latencyP95Us ? ' hot' : ''), lat(r.p95LatencyUs)), el('td', 'num', String(r.spikes)));
+        el('td', 'num', qd(r.avgQueueDepth)), el('td', 'num', String(r.spikes)));
       pb.append(tr);
     }
     pt.append(pb);
