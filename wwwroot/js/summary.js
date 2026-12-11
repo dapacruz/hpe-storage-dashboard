@@ -630,11 +630,30 @@ function renderFleet(f, hrefOf, combined) {
 
 const listText = items => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 
+// The width of a bar label (.chart .rowlabel: 10.5px Arial) in chart units, and the label shortened with "…" to fit
+// a width.
+let measure = null;
+function textWidth(text) {
+  measure ??= document.createElement('canvas').getContext('2d');
+  measure.font = '10.5px Arial, Helvetica, sans-serif';
+  return measure.measureText(text).width;
+}
+function fitText(text, width) {
+  if (textWidth(text) <= width) return text;
+  let t = text;
+  while (t.length > 1 && textWidth(`${t}…`) > width) t = t.slice(0, -1);
+  return `${t}…`;
+}
+
 // Horizontal bars, one row per array (each its own color, or the series' color), values at the bar ends, dashed
 // reference lines. rows: [{ label, values: [one per series], colors?, text? }].
 function hbars({ title, subtitle, rows, series, max, fmt, refs = [] }) {
   const n = series.length, barH = 13, pad = n > 1 ? 8 : 5, groupH = barH * n + pad;
-  const W = 700, x0 = 130, x1 = W - 60, top = 6 + refs.length * 13, yEnd = top + rows.length * groupH;
+  // The label column fits the longest array name (up to 260 of the 700 units; longer names are shortened).
+  const LABEL_MAX = 260;
+  const names = rows.map(r => fitText(r.label, LABEL_MAX));
+  const labelW = Math.max(60, ...names.map(t => textWidth(t)));
+  const W = 700, x0 = Math.ceil(labelW) + 14, x1 = W - 60, top = 6 + refs.length * 13, yEnd = top + rows.length * groupH;
   const H = yEnd + 22 + (n > 1 ? 18 : 0);
   const { fig, s } = chartFrame(title, subtitle, W, H);
   const x = v => x0 + Math.max(0, Math.min(v, max)) / max * (x1 - x0);
@@ -648,7 +667,7 @@ function hbars({ title, subtitle, rows, series, max, fmt, refs = [] }) {
   }
   rows.forEach((r, i) => {
     const gy = top + i * groupH + pad / 2;
-    const name = r.label.length > 20 ? `${r.label.slice(0, 19)}…` : r.label;
+    const name = names[i];
     const label = svg('text', { x: x0 - 8, y: gy + barH * n / 2 + 3.5, 'text-anchor': 'end', class: 'rowlabel' }, name);
     if (name !== r.label) label.append(svg('title', {}, r.label));
     s.append(label);
