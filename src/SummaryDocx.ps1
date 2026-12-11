@@ -109,6 +109,24 @@ function New-DocxTable {
     $sb.ToString()
 }
 
+# A link to a bookmark in the same document (New-DocxBookmark), underlined.
+function New-DocxLink {
+    param([string]$Text, [string]$Anchor, [switch]$Bold, [double]$Size, [string]$Color)
+    if (-not $Color) { $Color = $script:DocxColor.Blue }
+    $props = ''
+    if ($Bold) { $props += '<w:b/>' }
+    $props += "<w:color w:val=""$Color""/>"
+    if ($Size) { $props += '<w:sz w:val="{0}"/>' -f [math]::Round($Size * 2) }
+    $props += '<w:u w:val="single"/>'
+    '<w:hyperlink w:anchor="{0}" w:history="1"><w:r><w:rPr>{1}</w:rPr><w:t xml:space="preserve">{2}</w:t></w:r></w:hyperlink>' -f $Anchor, $props, (ConvertTo-DocxText $Text)
+}
+
+# A bookmark (a link target) at this point of a paragraph. Ids are unique within the document.
+function New-DocxBookmark {
+    param([string]$Name, [int]$Id)
+    '<w:bookmarkStart w:id="{0}" w:name="{1}"/><w:bookmarkEnd w:id="{0}"/>' -f $Id, $Name
+}
+
 # A finding or note as a bullet: bold lead, then the rest.
 function New-DocxBullet {
     param($Item)
@@ -441,14 +459,31 @@ function New-SummaryDocx {
     [OutputType([byte[]])]
     param([Parameter(Mandatory)] $Summary)
 
+    $charts = [System.Collections.Generic.List[string]]::new()
+    $part = New-SummaryDocxBody -Summary $Summary -Charts $charts
+    New-DocxPackage -Body $part.Body -FinalSection $part.Final -Charts $charts -Title "$($Summary.title) - $($Summary.group)" -Subject $Summary.array -Footer "$($Summary.group) executive summary"
+}
+
+# An array's summary as document body XML (Body), ending before its last section's properties (Final, a
+# <w:sectPr>), so summaries can follow one another in one document. Charts are added to -Charts (chart1.xml ...).
+# -Anchor puts a bookmark of that name on the title; -BackAnchor adds a link back to that bookmark.
+function New-SummaryDocxBody {
+    param(
+        [Parameter(Mandatory)] $Summary,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.List[string]]$Charts,
+        [string]$Anchor, [int]$BookmarkId, [string]$BackAnchor, [string]$BackText = 'Back to the fleet overview'
+    )
+
     $s = $Summary; $c = $script:DocxColor
     $body   = [System.Text.StringBuilder]::new()
-    $charts = [System.Collections.Generic.List[string]]::new()    # chart part XML, chart1.xml ...
+    $charts = $Charts
     $muted  = { param($t) New-DocxParagraph -Runs (New-DocxRun -Text $t -Color $c.Muted -Size 9.5) }
     $when   = [datetime]::Parse($s.generatedAt, $script:invariant)
 
     # Title and source line
-    [void]$body.Append((New-DocxParagraph -Style 'Title' -Runs (New-DocxRun -Text $s.title)))
+    $titleRuns = @(New-DocxRun -Text $s.title)
+    if ($Anchor) { $titleRuns = @(New-DocxBookmark -Name $Anchor -Id $BookmarkId) + $titleRuns }
+    [void]$body.Append((New-DocxParagraph -Style 'Title' -Runs $titleRuns))
     $details = "Array group: $($s.group)"
     if ($s.group -ne $s.array) { $details += " ($($s.array))" }
     if ($s.model) { $details += "  ·  $($s.model)" }
@@ -456,6 +491,7 @@ function New-SummaryDocx {
     [void]$body.Append((New-DocxParagraph -After 0 -Runs (New-DocxRun -Text $details -Color $c.Muted -Size 9.5)))
     $source = 'Source: HPE Storage Dashboard, generated {0}' -f $when.ToString('d MMMM yyyy', $script:invariant)
     [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxRun -Text $source -Color $c.Muted -Size 9.5)))
+    if ($BackAnchor) { [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxLink -Text "$([char]0x2191) $BackText" -Anchor $BackAnchor -Size 9))) }
     if ($s.stale) {
         $last = if ($s.collectedAt) { ([datetime]::Parse($s.collectedAt, $script:invariant)).ToString('d MMMM yyyy HH:mm', $script:invariant) } else { 'never' }
         [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxRun -Text "The array could not be read in the last collection ($($s.status)); figures are from the last successful read ($last)." -Bold -Color 'B45309' -Size 9.5)))
@@ -611,13 +647,27 @@ function New-SummaryDocx {
         $finalSection = '<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="1008" w:right="1008" w:bottom="1008" w:left="1008" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:space="720"/></w:sectPr>'
     }
     else {
-        $finalSection = '<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1152" w:right="1296" w:bottom="1152" w:left="1296" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:space="720"/></w:sectPr>'
+        $finalSection = $script:DocxPortraitSection
     }
+    @{ Body = $body.ToString(); Final = $finalSection }
+}
 
+$DocxPortraitSection = '<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1152" w:right="1296" w:bottom="1152" w:left="1296" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:space="720"/></w:sectPr>'
+
+# The .docx package (a zip of OpenXML parts) around a body: styles, bullets, the footer (-Footer, with page
+# numbers) and the charts. Returns its bytes.
+function New-DocxPackage {
+    [OutputType([byte[]])]
+    param(
+        [string]$Body, [string]$FinalSection,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.List[string]]$Charts,
+        [string]$Title, [string]$Subject, [string]$Footer
+    )
+    $charts = $Charts
     $document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
         'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
-        'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body>{0}{1}</w:body></w:document>') -f $body.ToString(), $finalSection
+        'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body>{0}{1}</w:body></w:document>') -f $Body, $FinalSection
 
     $rels = [System.Text.StringBuilder]::new()
     [void]$rels.Append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">')
@@ -643,7 +693,7 @@ function New-SummaryDocx {
     $core = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" ' +
         'xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>{0}</dc:title><dc:subject>{1}</dc:subject><dc:creator>HPE Storage Dashboard</dc:creator>' +
         '<dcterms:created xsi:type="dcterms:W3CDTF">{2}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">{2}</dcterms:modified></cp:coreProperties>') -f
-        (ConvertTo-DocxText "$($s.title) - $($s.group)"), (ConvertTo-DocxText $s.array), $created
+        (ConvertTo-DocxText $Title), (ConvertTo-DocxText $Subject), $created
     $packageRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
         '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>'
@@ -656,7 +706,7 @@ function New-SummaryDocx {
         'word/_rels/document.xml.rels' = $rels.ToString()
         'word/styles.xml'              = New-DocxStyles
         'word/numbering.xml'           = $script:DocxNumbering
-        'word/footer1.xml'             = New-DocxFooter -Text "$($s.group) executive summary"
+        'word/footer1.xml'             = New-DocxFooter -Text $Footer
     }
     for ($i = 1; $i -le $charts.Count; $i++) { $parts["word/charts/chart$i.xml"] = $charts[$i - 1] }
 

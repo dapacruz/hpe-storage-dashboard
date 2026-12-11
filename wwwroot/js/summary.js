@@ -1,6 +1,9 @@
 // The executive summary page (summary.html?array=<name>): one array's summary from /api/summary, laid out like
 // the Word document the server writes (SummaryDocx.ps1), with charts drawn as SVG. Also edits the array's notes
 // (what the arrays can't report) and emails the summary as PDF or Word.
+// Without an array (summary.html?fleet=1), the fleet summary from /api/summary/fleet (FleetSummary.ps1): the
+// overview of every array, with links to each array's summary. &all=1 puts every array's summary after it, as one
+// document (what the server prints to PDF), the links then jumping within the page.
 
 import { setFormats } from './summaryformat.js';
 
@@ -51,13 +54,17 @@ const SERIES = ['#2E7DD7', '#F05A7E', '#8CBD22', '#808080', '#3F3F46', '#2A9090'
 
 const params = new URLSearchParams(location.search);
 let arrayName = params.get('array') || '';
+const fleetMode = !arrayName;
+const allArrays = fleetMode && params.get('all') === '1';
 /** @type {any} */
 let summary = null;
+/** @type {any} */
+let fleet = null;
 
 function showError(msg) { const e = $('error'); e.textContent = msg || ''; e.hidden = !msg; }
 
 async function load() {
-  if (!arrayName) { $('doc').replaceChildren(el('p', 'loading', 'Choose an array.')); return; }
+  if (fleetMode) { loadFleet(); return; }
   try {
     const r = await fetch(`api/summary?array=${encodeURIComponent(arrayName)}`, { cache: 'no-store' });
     if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
@@ -75,12 +82,14 @@ async function loadArrays() {
     const d = await r.json();
     const pick = $('arrayPick');
     pick.replaceChildren();
+    const top = el('option', '', 'Fleet overview');
+    top.value = '';
+    pick.append(top);
     for (const a of d.arrays) {
       const o = el('option', '', a.GroupName && a.GroupName !== a.Name ? `${a.GroupName} (${a.Name})` : a.Name);
       o.value = a.Name;
       pick.append(o);
     }
-    if (!arrayName && d.arrays.length) { arrayName = d.arrays[0].Name; history.replaceState(null, '', `?array=${encodeURIComponent(arrayName)}`); load(); }
     pick.value = arrayName;
   } catch { /* the select stays empty; the summary still loads from the URL */ }
 }
@@ -94,28 +103,44 @@ function bullet(item) {
   return li;
 }
 
+function setMail(mail, what) {
+  $('mailBtn').disabled = !mail.enabled;
+  $('mailBtn').title = mail.enabled ? `Email ${what} as a PDF or Word document` : mail.why;
+  if (!$('mailTo').value) $('mailTo').value = mail.recipients || '';
+  setFormats($('mailFormat'), mail);
+}
+
 function render() {
   const s = summary;
   document.title = `${s.group} · Executive summary`;
   $('docxLink').href = `api/summary/docx?array=${encodeURIComponent(s.array)}`;
   fillNotes(s.notes);
-  const mail = s.mail || {};
-  $('mailBtn').disabled = !mail.enabled;
-  $('mailBtn').title = mail.enabled ? 'Email this summary as a PDF or Word document' : mail.why;
-  if (!$('mailTo').value) $('mailTo').value = mail.recipients || '';
-  setFormats($('mailFormat'), mail);
+  setMail(s.mail || {}, 'this summary');
+  $('doc').replaceChildren(...renderArray(s, { edit: true }));
+}
 
-  const doc = $('doc');
-  doc.replaceChildren();
-  const page = el('section', 'page');
-  doc.append(page);
+// One array's summary: its page, and the appendix page of charts when there's anything to chart. edit: the
+// support cases can be changed in place; id: the title's anchor, with a link back to the fleet overview.
+function renderArray(s, { edit = false, id = '' } = {}) {
+  const sections = [];
+  const page = el('section', 'page' + (id ? ' arraydoc' : ''));
+  sections.push(page);
 
-  page.append(el('h1', 'title', s.title));
+  const title = el('h1', 'title', s.title);
+  if (id) title.id = id;
+  page.append(title);
   let details = `Array group: ${s.group}`;
   if (s.group !== s.array) details += ` (${s.array})`;
   if (s.model) details += `  ·  ${s.model}`;
   if (s.version) details += `  ·  NimbleOS ${s.version}`;
   page.append(el('p', 'source details', details), el('p', 'source', `Source: HPE Storage Dashboard, generated ${longDate(s.generatedAt)}`));
+  if (id) {
+    const back = el('a', 'back-link', '↑ Back to the fleet overview');
+    back.href = '#fleet';
+    const row = el('p', 'backrow');
+    row.append(back);
+    page.append(row);
+  }
   if (s.stale) {
     page.append(el('p', 'stale', `The array could not be read in the last collection (${s.status}); figures are from the last successful read (${s.collectedAt ? new Date(s.collectedAt).toLocaleString() : 'never'}).`));
   }
@@ -127,11 +152,13 @@ function render() {
   tile(sv.available && sv.ratio ? `${num(sv.ratio, 2)}x` : '—', 'Data reduction', 'Compression + deduplication');
   tile(sv.available ? size(sv.totalBytes, true) : '—', 'Capacity saved', sv.available ? `${Math.round(sv.totalPct)}% of pre-savings data` : 'Not collected yet');
   const casesValue = tile(String(s.support.cases), 'Open support cases', 'Tracked with HPE support');
-  editable(casesValue, { label: 'Open support cases (a number)', single: true }, text => {
-    const n = Number(text);
-    if (!/^\d+$/.test(text) || n < 0) throw new Error('Open support cases must be a whole number.');
-    return { supportCases: n };
-  });
+  if (edit) {
+    editable(casesValue, { label: 'Open support cases (a number)', single: true }, text => {
+      const n = Number(text);
+      if (!/^\d+$/.test(text) || n < 0) throw new Error('Open support cases must be a whole number.');
+      return { supportCases: n };
+    });
+  }
   tile(rec.headline, rec.label, rec.detail || '');
   page.append(tiles);
 
@@ -175,7 +202,7 @@ function render() {
   // 2. Open support cases: the text can be changed in place ("No open support cases." unless typed in).
   page.append(el('h2', '', '2. Open support cases'));
   const support = el('div', 'support', s.support.text);
-  editable(support, { label: 'Open support cases text' }, text => ({ supportNotes: text === s.support.defaultText ? '' : text }));
+  if (edit) editable(support, { label: 'Open support cases text' }, text => ({ supportNotes: text === s.support.defaultText ? '' : text }));
   page.append(support);
 
   // 3. Space savings
@@ -241,8 +268,9 @@ function render() {
       ap.append(grouped('Local retention configuration', 'Snapshot schedule retention period', prot.retainColumns.map(c => c.label), apps, a => a.retain));
       ap.append(grouped('Disaster recovery', '', ['Unprotected', 'Local only', 'Replicated'], apps, a => [a.unprotected, a.local, a.replicated]));
     }
-    doc.append(ap);
+    sections.push(ap);
   }
+  return sections;
 }
 
 // Application, Volumes, then the frequency, retention and disaster recovery groups: each labeled over a thin dark
@@ -391,6 +419,265 @@ function grouped(title, axisTitle, cats, apps, valuesOf) {
   return fig;
 }
 
+// ----- The fleet summary ----------------------------------------------------------------------------------------
+
+async function loadFleet() {
+  try {
+    const r = await fetch(`api/summary/fleet${allArrays ? '?arrays=1' : ''}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
+    fleet = await r.json();
+    showError('');
+    renderFleetDoc();
+  } catch (e) {
+    showError(`Could not load the fleet summary: ${e.message}`);
+  }
+}
+
+function renderFleetDoc() {
+  const f = fleet;
+  document.title = 'Fleet · Executive summary';
+  $('docxLink').href = 'api/summary/fleet/docx';
+  $('docxLink').title = 'Download the fleet summary, with every array\'s summary after it, as one Word document';
+  setMail(f.mail || {}, 'the fleet summary, with every array\'s summary after it,');
+  // With every array's summary on the page, names jump to them; otherwise they open them.
+  const anchors = new Map((f.summaries || []).map((s, i) => [s.array, `a-${i + 1}`]));
+  const hrefOf = a => anchors.has(a.name) ? `#${anchors.get(a.name)}` : `summary.html?array=${encodeURIComponent(a.name)}`;
+  const sections = renderFleet(f, hrefOf, anchors.size > 0);
+  (f.summaries || []).forEach((s, i) => sections.push(...renderArray(s, { id: `a-${i + 1}` })));
+  $('doc').replaceChildren(...sections);
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}
+
+const LEVEL_TEXT = { crit: 'act now', warn: 'plan', ok: 'fine', na: 'not known yet' };
+
+function arrayLink(a, hrefOf, cls = '') {
+  const link = el('a', cls, a.group);
+  link.href = hrefOf(a);
+  if (a.group !== a.name) link.title = a.name;
+  return link;
+}
+
+function renderFleet(f, hrefOf, combined) {
+  const page = el('section', 'page fleet');
+  const title = el('h1', 'title', f.title);
+  title.id = 'fleet';
+  page.append(title);
+  let details = plural(f.arrays, 'array');
+  if (f.reachable < f.arrays) details += ` (${f.arrays - f.reachable} not read in the last collection)`;
+  details += `  ·  Performance: ${period(f.perfDays)}, ${f.perfWindow}`;
+  page.append(el('p', 'source details', details), el('p', 'source', `Source: HPE Storage Dashboard, generated ${longDate(f.generatedAt)}`));
+  if (combined) page.append(el('p', 'muted', 'Each array\'s own summary follows this overview; click an array\'s name to go to it.'));
+
+  const tiles = el('div', 'tiles');
+  for (const t of f.tiles) {
+    const d = el('div', 'tile');
+    d.append(el('div', 'v', t.value), el('div', 'l', t.label), el('div', 's', t.sub));
+    tiles.append(d);
+  }
+  page.append(tiles);
+
+  // Needs attention
+  page.append(el('h2', '', 'Needs attention'));
+  const items = f.attention.items || [];
+  if (!items.length) page.append(el('p', '', 'Nothing needs attention.'));
+  const ul = el('ul', 'attn');
+  for (const a of items) {
+    const li = el('li', a.level);
+    const dot = el('span', `dot ${a.level}`, '●');
+    dot.title = LEVEL_TEXT[a.level];
+    li.append(dot);
+    a.arrays.forEach((x, i) => { if (i) li.append(el('b', '', ', ')); li.append(arrayLink(x, hrefOf, 'name')); });
+    li.append(`: ${a.issue} `, el('b', 'act', `→ ${a.action}`));
+    ul.append(li);
+  }
+  if (items.length) page.append(ul);
+  const quiet = f.attention.quiet || [];
+  if (quiet.length) page.append(el('p', 'muted', `Nothing to do on ${quiet.length === 1 ? '1 array' : `${quiet.length} arrays`}: ${listText(quiet)}.`));
+  const key = el('p', 'legend');
+  key.append(el('span', 'dot crit', '●'), 'act now', el('span', 'dot warn', '●'), 'plan within 6 months');
+  page.append(key);
+
+  // The status grid
+  page.append(el('h2', '', 'Arrays'));
+  const t = el('table', 'grid');
+  t.innerHTML = '<thead><tr><th>Array</th><th>Capacity</th><th>Performance</th><th>Protection</th><th>NimbleOS</th><th>Health</th><th class="num">Cases</th><th>Action</th></tr></thead>';
+  const tb = el('tbody');
+  for (const r of f.rows) {
+    const tr = el('tr');
+    const name = el('td', 'name');
+    name.append(arrayLink({ name: r.array, group: r.group }, hrefOf));
+    tr.append(name);
+    for (const k of ['capacity', 'performance', 'protection', 'software', 'health']) {
+      const td = el('td', `lvl ${r[k].level}`, r[k].text);
+      td.title = LEVEL_TEXT[r[k].level];
+      tr.append(td);
+    }
+    tr.append(el('td', 'num', String(r.cases)), el('td', 'rec', r.recommendation));
+    tb.append(tr);
+  }
+  t.append(tb);
+  page.append(t, el('p', 'legend', f.legend));
+
+  // Page 2: month over month, and the figures behind the grid
+  const p2 = el('section', 'page fleet2');
+  p2.append(el('h2', '', 'Month over month'));
+  if (f.changeRows && f.changeRows.length) {
+    const ct = el('table', 'savings change');
+    const since = new Date(`${f.change.since}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    ct.innerHTML = `<thead><tr><th>Measure</th><th class="num">${since}</th><th class="num">Now</th><th class="num">Change</th></tr></thead>`;
+    const cb = el('tbody');
+    for (const r of f.changeRows) {
+      const tr = el('tr');
+      tr.append(el('td', '', r.label), el('td', 'num', r.before), el('td', 'num', r.now), el('td', 'num delta', r.change));
+      cb.append(tr);
+    }
+    ct.append(cb);
+    p2.append(ct);
+  } else {
+    p2.append(el('p', 'muted', f.changeNote));
+  }
+
+  const th = f.thresholds, cap = f.capacity;
+  const levelColor = { ok: '#3C9D5D', warn: '#D99A1E', crit: '#C8392F', na: '#B8C2CC' };
+  p2.append(el('h2', '', 'Capacity'));
+  const used = f.rows.filter(r => r.usedPct != null);
+  if (used.length) {
+    p2.append(hbars({
+      title: 'Capacity used', subtitle: '% of each array\'s capacity',
+      rows: used.map(r => ({ label: r.group, values: [r.usedPct], colors: [levelColor[r.capacity.level]] })),
+      series: [{ name: 'Used', color: '#2F6DB5' }], max: 100, fmt: v => `${Math.round(v)}%`,
+      refs: [{ v: 100 - cap.warningPct, label: `Warning ${100 - cap.warningPct}%` }, { v: 100 - cap.criticalPct, label: `Critical ${100 - cap.criticalPct}%` }]
+    }));
+  }
+  const runway = f.rows.filter(r => r.daysToFull != null).sort((a, b) => a.daysToFull - b.daysToFull);
+  if (runway.length) {
+    p2.append(hbars({
+      title: 'Capacity runway', subtitle: `Days until full at the last ${cap.windowDays} days' growth`,
+      rows: runway.map(r => ({ label: r.group, values: [Math.max(0, Math.min(365, r.daysToFull))], colors: [levelColor[r.capacity.level]], text: [r.daysToFull > 365 ? '> 1 year' : `${Math.round(Math.max(0, r.daysToFull))} days`] })),
+      series: [{ name: 'Days', color: '#2F6DB5' }], max: 365, fmt: v => String(Math.round(v)),
+      refs: [{ v: th.runwayCritDays, label: `${th.runwayCritDays} days` }, { v: th.runwayWarnDays, label: `${th.runwayWarnDays} days` }]
+    }));
+  }
+  const flat = f.rows.length - runway.length;
+  p2.append(el('p', 'muted', runway.length ? `${flat} of ${f.rows.length} arrays aren't growing (or have too little history) and are left out of the runway chart.` : 'No array is growing, so there\'s no runway to show.'));
+
+  p2.append(el('h2', '', 'Performance'));
+  const per = period(f.perfDays);
+  p2.append(el('p', 'muted', `${per[0].toUpperCase()}${per.slice(1)}, ${f.perfWindow}. Ranked by average IOPS.`));
+  const perf = f.rows.filter(r => r.avgIops != null).sort((a, b) => b.avgIops - a.avgIops);
+  if (perf.length) {
+    const pt = el('table', 'savings perf');
+    pt.innerHTML = '<thead><tr><th>Array</th><th class="num">Avg IOPS</th><th class="num">Peak IOPS</th><th class="num">Avg throughput</th><th class="num">Avg latency</th><th class="num">p95 latency</th><th class="num">Spikes</th></tr></thead>';
+    const pb = el('tbody');
+    for (const r of perf) {
+      const tr = el('tr');
+      const name = el('td');
+      name.append(arrayLink({ name: r.array, group: r.group }, hrefOf));
+      tr.append(name, el('td', 'num', num(r.avgIops)), el('td', 'num', num(r.peakIops)), el('td', 'num', rate(r.avgThroughput)),
+        el('td', 'num' + (r.avgLatencyUs >= th.latencyAvgUs ? ' hot' : ''), lat(r.avgLatencyUs)),
+        el('td', 'num' + (r.p95LatencyUs >= th.latencyP95Us ? ' hot' : ''), lat(r.p95LatencyUs)), el('td', 'num', String(r.spikes)));
+      pb.append(tr);
+    }
+    pt.append(pb);
+    p2.append(pt);
+    const latRows = perf.filter(r => r.avgLatencyUs != null).sort((a, b) => (b.p95LatencyUs || 0) - (a.p95LatencyUs || 0));
+    if (latRows.length) {
+      const top = Math.max(...latRows.map(r => Math.max(r.avgLatencyUs, r.p95LatencyUs || 0))) / 1000;
+      p2.append(hbars({
+        title: 'Latency', subtitle: `Milliseconds  ·  a concern from ${th.latencyAvgUs / 1000} ms average or ${th.latencyP95Us / 1000} ms at the 95th percentile`,
+        rows: latRows.map(r => ({ label: r.group, values: [r.avgLatencyUs / 1000, r.p95LatencyUs == null ? null : r.p95LatencyUs / 1000] })),
+        series: [{ name: 'Average', color: '#2E7DD7' }, { name: '95th percentile', color: '#F05A7E' }],
+        max: niceMax(Math.max(top, th.latencyAvgUs / 1000 * 1.1)), fmt: v => num(v, v < 10 ? 2 : 1),
+        refs: [{ v: th.latencyAvgUs / 1000, label: `${th.latencyAvgUs / 1000} ms average` }, { v: th.latencyP95Us / 1000, label: `${th.latencyP95Us / 1000} ms p95` }]
+      }));
+    }
+  } else {
+    p2.append(el('p', 'muted', 'No performance samples yet.'));
+  }
+
+  p2.append(el('h2', '', 'Data reduction'));
+  const dr = f.rows.filter(r => r.ratio != null).sort((a, b) => b.ratio - a.ratio);
+  if (dr.length) {
+    const sv = f.savings;
+    p2.append(el('p', 'muted', `${size(sv.preBytes, true)} written takes ${size(sv.postBytes, true)} on disk across the fleet (${num(sv.ratio, 2)}x).`));
+    p2.append(hbars({
+      title: 'Data reduction by array', subtitle: 'Compression and deduplication: data written ÷ space it takes',
+      rows: dr.map(r => ({ label: r.group, values: [r.ratio] })),
+      series: [{ name: 'Ratio', color: '#01876A' }], max: niceMax(dr[0].ratio), fmt: v => `${num(v, v >= 10 ? 1 : 2)}x`
+    }));
+  } else {
+    p2.append(el('p', 'muted', 'Not collected yet.'));
+  }
+
+  p2.append(el('h2', '', 'NimbleOS'));
+  const versions = f.software.versions || [];
+  if (versions.length) {
+    const vt = el('table', 'savings versions');
+    vt.innerHTML = '<thead><tr><th>Version</th><th class="num">Arrays</th><th>Arrays running it</th></tr></thead>';
+    const vb = el('tbody');
+    for (const v of versions) {
+      const tr = el('tr');
+      tr.append(el('td', 'ver', v.version), el('td', 'num', String(v.arrays.length)), el('td', '', v.arrays.join(', ')));
+      vb.append(tr);
+    }
+    vt.append(vb);
+    p2.append(vt, el('p', 'muted', `${f.software.behind} of ${f.arrays} arrays have a newer release offered (or group members on different versions). Releases on HPE's denied list for an array are not counted.`));
+  } else {
+    p2.append(el('p', 'muted', 'Not read yet.'));
+  }
+  return [page, p2];
+}
+
+const listText = items => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+// Horizontal bars, one row per array (each its own color, or the series' color), values at the bar ends, dashed
+// reference lines. rows: [{ label, values: [one per series], colors?, text? }].
+function hbars({ title, subtitle, rows, series, max, fmt, refs = [] }) {
+  const n = series.length, barH = 13, pad = n > 1 ? 8 : 5, groupH = barH * n + pad;
+  const W = 700, x0 = 130, x1 = W - 60, top = 6 + refs.length * 13, yEnd = top + rows.length * groupH;
+  const H = yEnd + 22 + (n > 1 ? 18 : 0);
+  const { fig, s } = chartFrame(title, subtitle, W, H);
+  const x = v => x0 + Math.max(0, Math.min(v, max)) / max * (x1 - x0);
+  // 4 gridlines, or 5 when that gives rounder steps (2.5 → 0.5 steps rather than 0.625).
+  const round = t => Math.abs(max / t * 10 - Math.round(max / t * 10)) < 1e-9;
+  const ticks = round(4) ? 4 : round(5) ? 5 : 4;
+  for (let i = 0; i <= ticks; i++) {
+    const v = max * i / ticks;
+    s.append(svg('line', { x1: x(v), x2: x(v), y1: top, y2: yEnd, stroke: i ? '#E1E6EB' : '#B8C2CC' }));
+    s.append(svg('text', { x: x(v), y: yEnd + 14, 'text-anchor': 'middle', class: 'tick' }, fmt(v)));
+  }
+  rows.forEach((r, i) => {
+    const gy = top + i * groupH + pad / 2;
+    const name = r.label.length > 20 ? `${r.label.slice(0, 19)}…` : r.label;
+    const label = svg('text', { x: x0 - 8, y: gy + barH * n / 2 + 3.5, 'text-anchor': 'end', class: 'rowlabel' }, name);
+    if (name !== r.label) label.append(svg('title', {}, r.label));
+    s.append(label);
+    series.forEach((se, k) => {
+      const v = r.values[k];
+      if (v == null) return;
+      const y = gy + k * barH;
+      s.append(svg('rect', { x: x0, y, width: Math.max(1, x(v) - x0), height: barH - 2, fill: (r.colors && r.colors[k]) || se.color }));
+      s.append(svg('text', { x: x(v) + 4, y: y + barH / 2 + 2.5, class: 'tick val' }, (r.text && r.text[k]) || fmt(v)));
+    });
+  });
+  // Each reference line's label on its own line above the bars, so close lines don't overlap.
+  refs.forEach((ref, j) => {
+    if (ref.v > max) return;
+    const ly = 9 + j * 13;
+    s.append(svg('line', { x1: x(ref.v), x2: x(ref.v), y1: ly + 3, y2: yEnd, stroke: '#5F6B76', 'stroke-dasharray': '4 3' }));
+    s.append(svg('text', { x: x(ref.v) - 4, y: ly, 'text-anchor': 'end', class: 'tick' }, ref.label));
+  });
+  if (n > 1) {
+    let lx = x0;
+    series.forEach(se => {
+      s.append(svg('rect', { x: lx, y: H - 12, width: 10, height: 10, fill: se.color }));
+      s.append(svg('text', { x: lx + 14, y: H - 3, class: 'legend' }, se.name));
+      lx += 24 + se.name.length * 6.4;
+    });
+  }
+  return fig;
+}
+
 // ----- Editing in place ---------------------------------------------------------------------------------------
 
 // Saves some of the array's notes, keeping the rest, and reloads the summary.
@@ -468,11 +755,17 @@ async function watchMail() {
   $('mailSend').disabled = false;
 }
 
+$('editBtn').hidden = fleetMode;
+$('allLabel').hidden = !fleetMode;
+$('allBox').checked = allArrays;
+$('allBox').addEventListener('change', e => { location.search = e.target.checked ? '?fleet=1&all=1' : '?fleet=1'; });
 $('editBtn').addEventListener('click', () => toggle($('editBtn'), $('notes')));
 $('mailBtn').addEventListener('click', () => toggle($('mailBtn'), $('mailForm')));
 $('printBtn').addEventListener('click', () => window.print());
 $('arrayPick').addEventListener('change', e => {
-  arrayName = e.target.value;
+  const name = e.target.value;
+  if (!name || fleetMode) { location.search = name ? `?array=${encodeURIComponent(name)}` : '?fleet=1'; return; }
+  arrayName = name;
   history.replaceState(null, '', `?array=${encodeURIComponent(arrayName)}`);
   $('notes').reset();
   load();
@@ -498,7 +791,8 @@ $('mailForm').addEventListener('submit', async e => {
   $('mailSend').disabled = true;
   status.textContent = $('mailFormat').value === 'pdf' ? 'Printing the PDF and sending…' : 'Sending…'; status.className = 'status';
   try {
-    await post('api/summary/email', { arrays: [arrayName], to: $('mailTo').value, format: $('mailFormat').value });
+    const target = fleetMode ? { fleet: true } : { arrays: [arrayName] };
+    await post('api/summary/email', { ...target, to: $('mailTo').value, format: $('mailFormat').value });
     watchMail();
   } catch (err) {
     status.textContent = err.message; status.className = 'status bad';

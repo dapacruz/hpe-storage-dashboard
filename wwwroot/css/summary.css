@@ -91,6 +91,36 @@ table.prot tr.all td:not(.gap) { border-top: 1px solid var(--head); font-weight:
 .chart .legend { font-size: 10.5px; font-weight: 700; fill: var(--text); }
 .chart .barlabel { font-size: 10.5px; font-weight: 700; fill: #fff; }
 .chart .big { font-size: 28px; fill: #6cbf3a; }
+.chart .rowlabel { font-size: 10.5px; fill: var(--text); }
+.chart .val { fill: var(--text); }
+
+/* The fleet summary */
+.pick input[type=checkbox] { margin: 0; accent-color: var(--accent); }
+.backrow { margin: -12px 0 14px; font-size: 12px; }
+.back-link, table.grid a, table.perf a, .attn a { color: #2f6db5; }
+.attn { margin: 0; padding: 0; list-style: none; }
+.attn li { margin-bottom: 5px; padding-left: 16px; text-indent: -16px; }
+.attn .name { font-weight: 700; }
+.attn .act { color: var(--accent); }
+.dot { font-size: 13px; margin-right: 4px; }
+.dot.crit { color: #c8392f; }
+.dot.warn { color: #d99a1e; }
+.legend .dot { margin-left: 10px; }
+.legend .dot:first-child { margin-left: 0; }
+table.grid { font-size: 11px; border-collapse: separate; border-spacing: 2px; }
+table.grid th { background: var(--head); color: #fff; text-align: left; padding: 5px 6px; font-weight: 700; }
+table.grid td { padding: 5px 6px; vertical-align: top; }
+table.grid td.name { font-weight: 700; }
+table.grid td.lvl.ok { background: #e5f3ea; }
+table.grid td.lvl.warn { background: #fcefd6; }
+table.grid td.lvl.crit { background: #fadcd9; }
+table.grid td.lvl.na { background: #f3f5f7; color: var(--muted); }
+table.grid tr { break-inside: avoid; }
+table.savings td.delta { font-weight: 700; }
+table.savings td.hot { background: #fcefd6; }
+table.savings td.ver { font-weight: 700; }
+table.perf, table.versions { margin-bottom: 14px; }
+.fleet2 h2:first-child { margin-top: 0; }
 
 @page { size: letter portrait; margin: 0.6in; }
 @page landscape { size: letter landscape; margin: 0.5in; }
@@ -101,6 +131,9 @@ table.prot tr.all td:not(.gap) { border-top: 1px solid var(--head); font-weight:
   .doc { padding: 0; }
   .page { width: auto; margin: 0; padding: 0; box-shadow: none; }
   .appendix { page: landscape; break-before: page; }
+  /* The fleet summary's second page, and each array's summary after it, start on a new page. */
+  .fleet2, .arraydoc { break-before: page; }
+  table.grid { break-inside: auto; }
   /* A heading and its lead-in line stay with what follows them. */
   h2, h3, h4, h2 + p, h3 + p { break-after: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

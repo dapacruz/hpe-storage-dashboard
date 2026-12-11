@@ -313,6 +313,17 @@ function Invoke-DashboardRequest {
                 Send-HttpResponse -Context $Context -ContentType 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' `
                     -Data (New-SummaryDocx -Summary $summary) -FileName (Get-SummaryFileName -Summary $summary)
             }
+            '/api/summary/fleet' {
+                # ?arrays=1 adds every array's summary, for the combined document.
+                $fleet = Get-FleetExecutiveSummary -IncludeArrays:($request.QueryString['arrays'] -eq '1')
+                $fleet['mail'] = Get-SummaryMailStatus
+                Send-HttpResponse -Context $Context -ContentType $json -Body ($fleet | ConvertTo-Json -Depth 10 -Compress)
+            }
+            '/api/summary/fleet/docx' {
+                $fleet = Get-FleetExecutiveSummary -IncludeArrays
+                Send-HttpResponse -Context $Context -ContentType 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' `
+                    -Data (New-FleetSummaryDocx -Fleet $fleet -Summaries $fleet.summaries) -FileName (Get-FleetFileName)
+            }
             '/api/summary/mail' {
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-SummaryMailStatus | ConvertTo-Json -Depth 4 -Compress)
             }
@@ -335,10 +346,12 @@ function Invoke-DashboardRequest {
             '/api/summary/email' {
                 try {
                     $body  = Read-JsonBody -Request $request
-                    $names = @(if ($body['all']) { $inventory.Name } else { $body['arrays'] | Where-Object -FilterScript { $inventory.Name -contains $_ } })
+                    # fleet: one document, the fleet summary then every array's summary.
+                    $fleet = [bool]$body['fleet']
+                    $names = @(if ($body['all'] -or $fleet) { $inventory.Name } else { $body['arrays'] | Where-Object -FilterScript { $inventory.Name -contains $_ } })
                     if ($names.Count -eq 0) { throw [System.ArgumentException]::new('No arrays chosen.') }
                     $format = if ([string]$body['format'] -eq 'pdf') { 'pdf' } else { 'docx' }
-                    $status = Send-SummaryEmail -Names $names -To ([string]$body['to']) -Format $format
+                    $status = Send-SummaryEmail -Names $names -To ([string]$body['to']) -Format $format -Fleet:$fleet
                 }
                 catch {
                     Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message

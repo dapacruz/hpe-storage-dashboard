@@ -212,15 +212,17 @@ string to keep events in memory only (lost on restart).
 
 .PARAMETER SummaryNotesFile
 Where the notes typed in on executive summary pages are kept (support cases, InfoSight's recommendation,
-controller CPU, comments). Defaults to summary-notes.json next to this script. Pass an empty string to keep them
-in memory only.
+controller CPU, comments), with the month the monthly email last went out and the fleet's daily figures (for the
+fleet summary's month over month). Defaults to summary-notes.json next to this script. Pass an empty string to
+keep them in memory only.
 
 .PARAMETER SummaryDays
 How many days of performance an executive summary covers (weekdays, 5 AM to 5 PM Pacific Time). Defaults to 30,
 for a monthly report; at most -PerfHistoryDays.
 
 .PARAMETER SummaryEmailDay
-Day of the month (1-28) to email every array's executive summary, as one email. 0 (the default) turns it off.
+Day of the month (1-28) to email the fleet executive summary, with every array's summary after it, as one
+document. 0 (the default) turns it off.
 Needs email set up (-SmtpServer, -MailTo). If the dashboard isn't running at the time, the email goes out when it
 next starts, up to 3 days late.
 
@@ -548,6 +550,7 @@ if ($inventory.Count -eq 0) {
 . (Join-Path -Path $dashboardSource -ChildPath 'Events.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Summary.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'SummaryDocx.ps1')
+. (Join-Path -Path $dashboardSource -ChildPath 'FleetSummary.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Http.ps1')
 
 # ----- Server loop -----------------------------------------------------------------------------------------

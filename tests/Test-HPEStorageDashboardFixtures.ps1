@@ -153,6 +153,14 @@ try {
 }
 finally { $volWriter.Dispose(); $volFile.Dispose() }
 
+# The fleet's figures from 30 days ago, for the fleet summary's month over month.
+$monthAgo = (Get-Date).AddDays(-30).ToString('yyyy-MM-dd')
+Set-Content -LiteralPath (Join-Path -Path $work -ChildPath 'summary-notes.json') -Value (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
+            version = 1; arrays = @{}
+            fleet   = @([ordered]@{ date = $monthAgo; arrays = 1; capacityBytes = 100TB; usedBytes = 40TB; savedBytes = 10TB; ratio = 1.5; iops = 1000
+                    throughput = 1e8; unprotectedPct = 5; attentionNow = 0; attentionPlan = 1; behind = 0; supportCases = 3 })
+        }))
+
 # The dashboard requires the HPEStorage module. Where the toolkit isn't installed, an empty stand-in satisfies
 # that; the commands themselves come from the fixture connect script either way.
 if (-not (Get-Module -Name HPEStorage -ListAvailable)) {
@@ -476,6 +484,63 @@ try {
     Assert-That -Condition (-not $mailStatus.enabled -and $mailStatus.why) -Message '/api/summary/mail says email is on without -SmtpServer'
     Assert-That -Condition ($null -eq $mailStatus.schedule) -Message '/api/summary/mail shows a monthly email without -SummaryEmailDay'
     Assert-That -Condition ($mailStatus.PSObject.Properties.Name -contains 'pdf' -and ($mailStatus.pdf -or $mailStatus.pdfWhy)) -Message '/api/summary/mail does not say whether PDF is available'
+
+    # ----- Fleet summary -----------------------------------------------------------------------------------
+
+    $statusNow  = Get-Api -Path '/api/status'
+    $arrayCount = @($statusNow.arrays).Count
+    # (The dashboard's fleet totals and the fleet summary are different things.)
+    Assert-That -Condition ($statusNow.fleet.PSObject.Properties.Name -contains 'reductionSaved' -and $null -eq $statusNow.fleet.PSObject.Properties['attention']) -Message '/api/status has the fleet summary in place of the fleet totals'
+    $fleet = Get-Api -Path '/api/summary/fleet'
+    Assert-That -Condition ($fleet.arrays -eq $arrayCount -and @($fleet.rows).Count -eq $arrayCount) -Message "The fleet summary covers $($fleet.arrays) arrays ($(@($fleet.rows).Count) rows), expected $arrayCount"
+    Assert-That -Condition (@($fleet.tiles).Count -eq 4 -and $fleet.legend) -Message 'The fleet summary has no tiles or legend'
+    Assert-That -Condition ($null -eq $fleet.PSObject.Properties['summaries']) -Message 'The fleet summary includes every array''s summary without ?arrays=1'
+    foreach ($row in @($fleet.rows)) {
+        foreach ($area in 'capacity', 'performance', 'protection', 'software', 'health') {
+            Assert-That -Condition ($row.$area.level -in 'ok', 'warn', 'crit', 'na' -and $row.$area.text) -Message "Fleet summary row $($row.array): $area is '$($row.$area.level)' / '$($row.$area.text)'"
+        }
+    }
+    foreach ($item in @($fleet.attention.items)) {
+        Assert-That -Condition ($item.level -in 'warn', 'crit' -and @($item.arrays).Count -ge 1 -and $item.issue -and $item.action) -Message "A fleet attention item is incomplete: $($item | ConvertTo-Json -Compress -Depth 4)"
+    }
+    Assert-That -Condition ($fleet.attention.now -eq @($fleet.attention.items | Where-Object -FilterScript { $_.level -eq 'crit' }).Count) -Message 'The fleet summary''s act-now count doesn''t match its items'
+    $noteItem = @($fleet.attention.items | Where-Object -FilterScript { @($_.arrays.name) -contains $noteTarget -and $_.action -like 'Add capacity*' })
+    Assert-That -Condition ($noteItem.Count -ge 1) -Message "The typed-in 'Add capacity' for $noteTarget isn't in the fleet summary's attention list"
+    Assert-That -Condition ($fleet.change.since -eq $monthAgo -and @($fleet.changeRows).Count -ge 10) -Message "The fleet summary compares with $($fleet.change.since) ($(@($fleet.changeRows).Count) rows), expected the seeded $monthAgo"
+    $casesRow = @($fleet.changeRows | Where-Object -FilterScript { $_.label -eq 'Open support cases' }) | Select-Object -First 1
+    Assert-That -Condition ($casesRow -and $casesRow.before -eq '3') -Message "Month over month open support cases: $($casesRow | ConvertTo-Json -Compress)"
+    $kept = Get-Content -LiteralPath (Join-Path -Path $work -ChildPath 'summary-notes.json') -Raw | ConvertFrom-Json
+    Assert-That -Condition (@($kept.fleet.date) -contains (Get-Date).ToString('yyyy-MM-dd') -and @($kept.fleet.date) -contains $monthAgo) -Message "summary-notes.json keeps the fleet's figures for $(@($kept.fleet.date) -join ', '); expected $monthAgo and today"
+    $withArrays = Get-Api -Path '/api/summary/fleet?arrays=1'
+    Assert-That -Condition (@($withArrays.summaries).Count -eq $arrayCount) -Message "/api/summary/fleet?arrays=1 has $(@($withArrays.summaries).Count) array summaries, expected $arrayCount"
+
+    # The Word document: the overview, then every array's summary, linked by bookmarks.
+    $fleetDocx = Get-Page -Path '/api/summary/fleet/docx'
+    Assert-That -Condition ($fleetDocx.StatusCode -eq 200 -and [string]$fleetDocx.Headers['Content-Disposition'] -like 'attachment; filename=*Fleet*.docx*') -Message "The fleet .docx answered $($fleetDocx.StatusCode)"
+    if ($fleetDocx.StatusCode -eq 200) {
+        try {
+            $zip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new([byte[]]$fleetDocx.Content), [System.IO.Compression.ZipArchiveMode]::Read)
+            $documentXml = $null
+            foreach ($entry in $zip.Entries) {
+                $reader = [System.IO.StreamReader]::new($entry.Open())
+                try { $xml = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+                if ($entry.FullName -eq 'word/document.xml') { $documentXml = $xml.OuterXml }
+            }
+            $zip.Dispose()
+            $bookmarks = @([regex]::Matches($documentXml, 'w:bookmarkStart w:id="\d+" w:name="([^"]+)"') | ForEach-Object -Process { $_.Groups[1].Value })
+            $anchors   = @([regex]::Matches($documentXml, 'w:hyperlink w:anchor="([^"]+)"') | ForEach-Object -Process { $_.Groups[1].Value } | Sort-Object -Unique)
+            Assert-That -Condition ($bookmarks -contains 'fleet' -and $bookmarks.Count -eq $arrayCount + 1) -Message "The fleet .docx has bookmarks $($bookmarks -join ', '); expected fleet and one per array"
+            Assert-That -Condition (-not @($anchors | Where-Object -FilterScript { $bookmarks -notcontains $_ }).Count -and $anchors -contains 'fleet') -Message "The fleet .docx links to $($anchors -join ', '), not all of them bookmarks ($($bookmarks -join ', '))"
+            foreach ($s in @($withArrays.summaries)) {
+                Assert-That -Condition ($documentXml -match [regex]::Escape([System.Security.SecurityElement]::Escape($s.group))) -Message "The fleet .docx doesn't name $($s.group)"
+            }
+        }
+        catch {
+            Assert-That -Condition $false -Message "The fleet .docx is not a valid package: $($_.Exception.Message)"
+        }
+    }
+    $fleetMail = Invoke-WebRequest -Uri "$base/api/summary/email" -Method POST -ContentType 'application/json' -Body '{"fleet":true}' -SkipHttpErrorCheck -TimeoutSec 30
+    Assert-That -Condition ($fleetMail.StatusCode -eq 400 -and $fleetMail.Content -match 'SmtpServer') -Message "Emailing the fleet summary without -SmtpServer answered $($fleetMail.StatusCode): $($fleetMail.Content)"
 
     # ----- Pages, files and refusals -----------------------------------------------------------------------
 

@@ -222,8 +222,10 @@
     <h2 id="sumTitle">Executive Summaries</h2>
     <button type="button" class="ghost" id="sumClose" aria-label="Close">✕</button>
   </div>
-  <p class="sumdlg-hint">Open an array's summary to view or print it and to type in its notes (support cases, InfoSight's
-    recommendation). Or tick arrays and email their summaries as PDF or Word documents, one email with a document per array.</p>
+  <p class="sumdlg-hint">Start with the fleet summary: what needs attention across the arrays, linking to each array's
+    summary. Open an array's summary to view or print it and to type in its notes (support cases, InfoSight's
+    recommendation). Email the fleet summary as one PDF or Word document (the overview, then every array's summary), or
+    tick arrays and email their summaries, one email with a document per array.</p>
   <p class="sumdlg-hint" id="sumSched" hidden></p>
   <div class="sumdlg-tools">
     <button type="button" class="ghost" id="sumAll">Select all</button>
@@ -238,7 +240,8 @@
   <div class="sumdlg-foot">
     <span class="sumstatus" id="sumStatus" role="status"></span>
     <button type="button" class="ghost" id="sumSendSel"><span>Email</span><span>selected</span></button>
-    <button type="button" id="sumSendAll" title="Generate a summary for every array and email them"><span>Generate all</span><span>and email</span></button>
+    <button type="button" class="ghost" id="sumSendAll" title="Generate a summary for every array and email them, a document per array"><span>Generate all</span><span>and email</span></button>
+    <button type="button" id="sumSendFleet" title="Email one document: the fleet overview, then every array's summary"><span>Email fleet</span><span>summary</span></button>
   </div>
 </dialog>
 <script type="module" src="js/main.js"></script>

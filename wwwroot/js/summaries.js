@@ -1,5 +1,5 @@
-// The Executive Summaries dialog: a link to each array's summary page (summary.html), and emailing the summaries
-// of the ticked arrays (or all of them) as PDF or Word documents.
+// The Executive Summaries dialog: links to the fleet summary and each array's summary page (summary.html), and
+// emailing the fleet summary (one document) or the summaries of the ticked arrays (or all of them) as PDF or Word.
 import { $, el } from './format.js';
 import { state } from './state.js';
 import { setFormats } from './summaryformat.js';
@@ -21,6 +21,16 @@ function renderList() {
   list.replaceChildren();
   const rows = [...state.rows].sort((a, b) => (a.GroupName || a.Name).localeCompare(b.GroupName || b.Name));
   for (const name of [...selected]) if (!rows.some(r => r.Name === name)) selected.delete(name);
+  const fleet = el('li', 'sumfleet');
+  const fleetLabel = el('label');
+  fleetLabel.append(el('span', 'sumbox'), el('span', 'sumname', 'Fleet overview'), el('span', 'sumstate', `${rows.length} array${rows.length === 1 ? '' : 's'}`));
+  const fleetOpen = /** @type {HTMLAnchorElement} */ (el('a', 'sumopen', 'Open ↗'));
+  fleetOpen.href = 'summary.html?fleet=1';
+  fleetOpen.target = '_blank';
+  fleetOpen.rel = 'noopener';
+  fleetOpen.title = 'View or print the fleet summary: what needs attention across the arrays, with links to each array\'s summary';
+  fleet.append(fleetLabel, fleetOpen);
+  list.append(fleet);
   for (const r of rows) {
     const li = el('li');
     const label = el('label');
@@ -47,6 +57,7 @@ function renderCount() {
   const can = mail && mail.enabled && !mail.sending;
   $('sumSendSel').disabled = !can || selected.size === 0;
   $('sumSendAll').disabled = !can;
+  $('sumSendFleet').disabled = !can || state.rows.length === 0;
 }
 
 async function loadMail() {
@@ -73,16 +84,19 @@ function renderSchedule(s) {
   p.hidden = !s;
   if (!s) return;
   const next = new Date(s.next).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-  p.textContent = `Monthly: every array's summary is emailed on day ${s.day} of the month at ${s.time} (server time) as ` +
-    `${s.format === 'pdf' ? 'PDF' : 'Word'} to ${s.recipients}. Next: ${next}.`;
+  p.textContent = `Monthly: the fleet summary (with every array's summary) is emailed on day ${s.day} of the month at ${s.time} ` +
+    `(server time) as ${s.format === 'pdf' ? 'PDF' : 'Word'} to ${s.recipients}. Next: ${next}.`;
 }
 
-async function send(all) {
+// which: 'selected', 'all' (a document per array) or 'fleet' (one document).
+async function send(which) {
   const format = $('sumFormat').value;
-  const body = all ? { all: true, to: $('sumTo').value, format } : { arrays: [...selected], to: $('sumTo').value, format };
-  const count = all ? state.rows.length : selected.size;
-  setStatus(`${format === 'pdf' ? 'Printing' : 'Generating'} ${count} summar${count === 1 ? 'y' : 'ies'} and sending…`);
-  $('sumSendSel').disabled = $('sumSendAll').disabled = true;
+  const to = $('sumTo').value;
+  const body = which === 'fleet' ? { fleet: true, to, format } : which === 'all' ? { all: true, to, format } : { arrays: [...selected], to, format };
+  const count = which === 'selected' ? selected.size : state.rows.length;
+  setStatus(which === 'fleet' ? `${format === 'pdf' ? 'Printing' : 'Generating'} the fleet summary and sending…`
+    : `${format === 'pdf' ? 'Printing' : 'Generating'} ${count} summar${count === 1 ? 'y' : 'ies'} and sending…`);
+  $('sumSendSel').disabled = $('sumSendAll').disabled = $('sumSendFleet').disabled = true;
   try {
     const r = await fetch('api/summary/email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
@@ -114,6 +128,7 @@ export function initSummaries() {
   });
   $('sumAll').addEventListener('click', () => { for (const r of state.rows) selected.add(r.Name); renderList(); });
   $('sumNone').addEventListener('click', () => { selected.clear(); renderList(); });
-  $('sumSendSel').addEventListener('click', () => send(false));
-  $('sumSendAll').addEventListener('click', () => send(true));
+  $('sumSendSel').addEventListener('click', () => send('selected'));
+  $('sumSendAll').addEventListener('click', () => send('all'));
+  $('sumSendFleet').addEventListener('click', () => send('fleet'));
 }

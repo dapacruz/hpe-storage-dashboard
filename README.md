@@ -18,7 +18,8 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   once and keeps its history: `cache.json`, `history.json` (capacity, 90 days), `perf.json` (array performance,
   30 days, every sample; `-PerfHistoryDays`), `volperf.json` (volume sparklines, 24 hours), `volhist.bin` (volume
   charts: 15-minute figures for 7 days, hourly for 30), `logs.json`,
-  `events.json` (30 days), `summary-notes.json` (executive summary notes).
+  `events.json` (30 days), `summary-notes.json` (executive summary notes, and the fleet's daily figures for the fleet
+  summary's month over month).
 
 ### Page
 
@@ -94,6 +95,33 @@ why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or mor
 
 ## Executive summaries
 
+### Fleet summary
+
+The place to start: the whole fleet on one page, to see which arrays need a closer look, then an array's summary for
+the detail. Open it from **Executive Summaries** (**Fleet overview**) or the **Summary** picker on any summary page
+(`summary.html?fleet=1`).
+
+* **Page 1**: tiles (capacity used, data reduction, items to act on, open support cases), **Needs attention** (red:
+  act now, amber: plan within 6 months; each line names the arrays, the issue and what to do; NimbleOS updates are
+  grouped by the release offered) and a status grid of every array: capacity, performance, protection, NimbleOS,
+  health, support cases and the recommendation. Array names link to their summaries.
+* **Page 2**: month over month (see below), capacity used and capacity runway (days to full) per array, a
+  performance table and latency chart, data reduction per array, and the NimbleOS versions in use.
+* **Levels**: capacity is red when an array is full within 90 days or at `-CriticalPercent`, amber within 180 days or
+  at `-WarningPercent`; performance amber from 3 ms average or 10 ms p95 latency or 80% CPU (red from 5 ms, 20 ms or
+  90%); protection (share of data with no snapshot schedule) amber from 10%, red from 50%; NimbleOS amber when a
+  newer release is offered (not counting releases on HPE's denied list); health red when the array couldn't be read,
+  has a critical alarm or a hardware problem. An InfoSight recommendation typed into an array's notes is listed too.
+* **Month over month**: once a day the fleet's headline figures (capacity, used, saved, IOPS, throughput, unprotected
+  data, attention items, arrays behind on NimbleOS, support cases) are kept in `summary-notes.json` for 400 days. The
+  summary compares today with the day nearest 30 days ago (at least 21 days ago), so the comparison starts three
+  weeks after upgrading.
+* **One document**: **Include each array's summary** puts every array's summary after the overview, and the names
+  jump to them (each links back). **Word (.docx)** downloads that document, and **Email fleet summary** in Executive
+  Summaries (or **Email…** on the fleet page) sends it as one PDF or Word attachment; the PDF keeps the links.
+
+### Array summaries
+
 One summary per array, in the layout of the InfoSight executive summary: headline tiles (data reduction, capacity
 saved, open support cases, recommendation), key findings, then numbered sections: 1. capacity and performance,
 2. open support cases, 3. space savings, 4. data protection by application; and an appendix of charts.
@@ -110,7 +138,8 @@ saved, open support cases, recommendation), key findings, then numbered sections
   either, PDF is unavailable and Word is used. Emailing uses the alert settings
   (`-SmtpServer`, `-SmtpPort`, `-SmtpUseSsl`, `-SmtpCredentialPath`, `-MailFrom`), so it needs email alerts set up;
   the recipients default to `-MailTo` and can be changed before sending.
-* **Monthly email**: `-SummaryEmailDay 1` (1-28) emails every array's summary once a month, on that day at
+* **Monthly email**: `-SummaryEmailDay 1` (1-28) emails the fleet summary, with every array's summary after it as one
+  document, once a month, on that day at
   `-SummaryEmailTime` (server clock, default 07:00), as `-SummaryEmailFormat` (Pdf, the default, or Word), to
   `-SummaryMailTo` or else `-MailTo`. If the dashboard isn't running then, it goes out when it next starts, up to 3 days
   late (after that the month is skipped); a failed send is retried every 30 minutes in that time. The month sent is
@@ -239,7 +268,7 @@ hour over the history kept (30 days).
 | `wwwroot\js\volumedetail.js` | A volume's expanded details (Volumes view). |
 | `wwwroot\js\summaries.js` | The Executive Summaries dialog: open, select and email. |
 | `wwwroot\js\summaryformat.js` | The PDF / Word choice for emailing summaries. |
-| `wwwroot\summary.html`, `js\summary.js`, `css\summary.css` | The printable executive summary page and its notes. |
+| `wwwroot\summary.html`, `js\summary.js`, `css\summary.css` | The printable fleet and array summary pages, and an array's notes. |
 | `wwwroot\img\` | HPE logo layers. |
 
 `Connect-HPEGroup.ps1` and `HPEArrayMap.psd1` are shared with other HPE scripts and live in
@@ -280,6 +309,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | `Events.ps1` | The event timeline and email notifications. |
 | `Summary.ps1` | Executive summaries: the figures and findings, the typed-in notes, emailing them. |
 | `SummaryDocx.ps1` | An executive summary as a Word document (OpenXML, with native charts). |
+| `FleetSummary.ps1` | The fleet summary: every array's summary rolled up, month over month, and its Word document. |
 | `Http.ps1` | HTTP responses, serving `wwwroot`, and request routing (`Invoke-DashboardRequest`). |
 
 ## Checking changes

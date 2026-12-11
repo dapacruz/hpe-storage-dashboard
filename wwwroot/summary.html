@@ -10,9 +10,11 @@
 <body>
 <div class="toolbar" id="toolbar">
   <a href="./" class="back" title="Back to the dashboard">← Dashboard</a>
-  <label class="pick">Array
-    <select id="arrayPick" aria-label="Array"></select>
+  <label class="pick">Summary
+    <select id="arrayPick" aria-label="Summary: the fleet overview or an array"></select>
   </label>
+  <label class="pick" id="allLabel" hidden title="Put every array's summary after the overview, as one document to print or save as PDF">
+    <input type="checkbox" id="allBox"> Include each array's summary</label>
   <span class="grow"></span>
   <button type="button" id="editBtn" class="ghost" aria-expanded="false" aria-controls="notes"
           title="Type in what the arrays can't report: support cases, InfoSight's recommendation, controller CPU, extra findings">Edit notes</button>

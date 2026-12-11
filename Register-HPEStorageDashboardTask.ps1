@@ -69,7 +69,7 @@ Passed to -DashboardUrl, the address the emails link to.
 Passed to -PdfBrowserPath: the Edge or Chrome that prints executive summaries as PDFs.
 
 .PARAMETER SummaryEmailDay
-Passed to -SummaryEmailDay: the day of the month (1-28) every array's executive summary is emailed. Needs
+Passed to -SummaryEmailDay: the day of the month (1-28) the fleet executive summary is emailed. Needs
 -SmtpServer and -MailTo.
 
 .PARAMETER SummaryEmailTime

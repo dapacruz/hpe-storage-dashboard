@@ -18,12 +18,17 @@ $SummaryNoteFields = @{
 $summaryNotes = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
 # The monthly email's state (see Invoke-SummarySchedule): LastMonth ("2026-12") is kept in the notes file too.
 $summarySchedule = [pscustomobject]@{ LastMonth = $null; NextTry = [datetime]::MinValue; StartedAt = Get-Date }
+# The fleet's headline figures, one per day, for the fleet summary's month over month (FleetSummary.ps1).
+$fleetHistory = [System.Collections.Generic.List[object]]::new()
 if ($SummaryNotesFile -and (Test-Path -LiteralPath $SummaryNotesFile -PathType Leaf)) {
     try {
         $savedNotes = Get-Content -LiteralPath $SummaryNotesFile -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
         foreach ($noteArray in $savedNotes['arrays'].Keys) { $summaryNotes[$noteArray] = $savedNotes['arrays'][$noteArray] }
         if ($savedNotes.ContainsKey('schedule') -and $savedNotes['schedule'] -is [hashtable] -and $savedNotes['schedule'].ContainsKey('lastMonth')) {
             $summarySchedule.LastMonth = [string]$savedNotes['schedule']['lastMonth']
+        }
+        if ($savedNotes.ContainsKey('fleet')) {
+            foreach ($day in @($savedNotes['fleet'])) { if ($day -is [hashtable] -and $day.ContainsKey('date')) { $fleetHistory.Add($day) } }
         }
         Write-DashboardLog -Message "Loaded executive summary notes for $($summaryNotes.Count) arrays from $SummaryNotesFile."
     }
@@ -81,11 +86,17 @@ function Set-SummaryNote {
     Get-SummaryNote -Name $Name
 }
 
-# Writes -SummaryNotesFile: every array's notes and the month the monthly email last went out.
+# Writes -SummaryNotesFile: every array's notes, the month the monthly email last went out and the fleet's daily
+# figures.
 function Save-SummaryNotesFile {
     if (-not $SummaryNotesFile) { return }
     $null = Save-FileAtomic -Path $SummaryNotesFile -Description 'summary notes file' -Text {
-        [ordered]@{ version = 1; arrays = $script:summaryNotes; schedule = @{ lastMonth = $script:summarySchedule.LastMonth } } | ConvertTo-Json -Depth 4
+        [ordered]@{
+            version  = 1
+            arrays   = $script:summaryNotes
+            schedule = @{ lastMonth = $script:summarySchedule.LastMonth }
+            fleet    = @($script:fleetHistory)
+        } | ConvertTo-Json -Depth 4
     }
 }
 
@@ -1086,16 +1097,19 @@ function Get-SummaryMailStatus {
     }
 }
 
-# The address the browser loads summary pages from: this server, on the name it listens on.
+# The address the browser loads summary pages from: this server, on the name it listens on. -Fleet: the fleet
+# summary with every array's summary after it (one document).
 function Get-SummaryPageUrl {
-    param([string]$Name)
+    param([string]$Name, [switch]$Fleet)
     $hostName = if ($ListenAddress -in '+', '*', '0.0.0.0', '') { 'localhost' } else { $ListenAddress }
+    if ($Fleet) { return 'http://{0}:{1}/summary.html?fleet=1&all=1' -f $hostName, $Port }
     'http://{0}:{1}/summary.html?array={2}' -f $hostName, $Port, [uri]::EscapeDataString($Name)
 }
 
-# Starts a headless browser printing one summary page to a PDF file; returns the process.
+# Starts a headless browser printing one summary page (an array's, or with -Fleet the fleet's) to a PDF file;
+# returns the process.
 function Invoke-SummaryPdf {
-    param([string]$Name, [string]$Path, [string]$ProfileDir)
+    param([string]$Name, [string]$Path, [string]$ProfileDir, [switch]$Fleet)
     $info = [System.Diagnostics.ProcessStartInfo]::new($script:summaryBrowser)
     foreach ($arg in @(
             '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
@@ -1105,7 +1119,7 @@ function Invoke-SummaryPdf {
             # Wait for the page's data to load and draw before printing; no browser header or footer.
             '--virtual-time-budget=20000', '--run-all-compositor-stages-before-draw',
             '--no-pdf-header-footer', '--print-to-pdf-no-header', "--print-to-pdf=$Path",
-            (Get-SummaryPageUrl -Name $Name))) { $info.ArgumentList.Add($arg) }
+            (Get-SummaryPageUrl -Name $Name -Fleet:$Fleet))) { $info.ArgumentList.Add($arg) }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -1117,15 +1131,16 @@ function Invoke-SummaryPdf {
 }
 
 # Starts emailing a summary document for each named array, as Word (built here) or PDF (printed in the
-# background). Throws when it can't start (email not set up, PDF unavailable, a send already in progress, bad
-# recipients, no arrays).
+# background); with -Fleet, one document instead: the fleet summary, then every array's summary. Throws when it
+# can't start (email not set up, PDF unavailable, a send already in progress, bad recipients, no arrays).
 function Send-SummaryEmail {
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)] [string[]]$Names,
         [string]$To,
         [ValidateSet('docx', 'pdf')] [string]$Format = 'docx',
-        [string]$Scheduled    # the month ("2026-12") when this is the monthly email
+        [string]$Scheduled,    # the month ("2026-12") when this is the monthly email
+        [switch]$Fleet
     )
 
     $n = $script:notify
@@ -1139,25 +1154,31 @@ function Send-SummaryEmail {
     }
     $summaries = @(foreach ($name in $Names) { $s = Get-ExecutiveSummary -Name $name; if ($null -ne $s) { $s } })
     if ($summaries.Count -eq 0) { throw 'None of those arrays are in the dashboard.' }
-    if (-not $PSCmdlet.ShouldProcess(($recipients -join ', '), "Email $($summaries.Count) executive summaries")) { return }
+    if ($Fleet) { $summaries = @($summaries | Sort-Object -Property { $_.group }) }
+    if (-not $PSCmdlet.ShouldProcess(($recipients -join ', '), $(if ($Fleet) { 'Email the fleet executive summary' } else { "Email $($summaries.Count) executive summaries" }))) { return }
 
     $pending = [pscustomobject]@{
         Format = $Format; Summaries = $summaries; Arrays = @($summaries.group); To = $recipients; Started = Get-Date
         Files = $null; Folder = $null; Task = $null; Client = $null; Message = $null; Scheduled = $Scheduled
+        Fleet = $(if ($Fleet) { Get-FleetExecutiveSummary -Summaries $summaries } else { $null })
     }
     if ($Format -eq 'pdf') {
         $pending.Folder = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('hpe-summary-' + [guid]::NewGuid().ToString('N'))
         [void](New-Item -ItemType Directory -Path $pending.Folder -Force)
         try {
             $i = 0
-            $pending.Files = @(foreach ($s in $summaries) {
+            $pending.Files = if ($Fleet) {
+                $path = Join-Path -Path $pending.Folder -ChildPath 'fleet.pdf'
+                @([pscustomobject]@{ Summary = $null; Path = $path; Process = Invoke-SummaryPdf -Fleet -Path $path -ProfileDir (Join-Path -Path $pending.Folder -ChildPath 'profile') })
+            }
+            else { @(foreach ($s in $summaries) {
                     $i++
                     $path = Join-Path -Path $pending.Folder -ChildPath "summary$i.pdf"
                     [pscustomobject]@{
                         Summary = $s; Path = $path
                         Process = Invoke-SummaryPdf -Name $s.array -Path $path -ProfileDir (Join-Path -Path $pending.Folder -ChildPath "profile$i")
                     }
-                })
+                }) }
         }
         catch {
             Close-SummaryMailWork -Pending $pending
@@ -1170,7 +1191,7 @@ function Send-SummaryEmail {
         try { Invoke-SummaryMailSend -Pending $pending }
         catch { $script:summaryMail.Pending = $null; throw }
     }
-    Write-DashboardLog -Message ('Emailing executive summaries ({0}) for {1} to {2}.' -f $Format.ToUpperInvariant(), ($pending.Arrays -join ', '), ($recipients -join ', '))
+    Write-DashboardLog -Message ('Emailing {0}executive summaries ({1}) for {2} to {3}.' -f $(if ($Fleet) { 'the fleet ' } else { '' }), $Format.ToUpperInvariant(), ($pending.Arrays -join ', '), ($recipients -join ', '))
     Get-SummaryMailStatus
 }
 
@@ -1184,13 +1205,48 @@ function Invoke-SummaryMailSend {
     $url  = Get-NotificationUrl
     $html = [System.Text.StringBuilder]::new()
     $text = [System.Text.StringBuilder]::new()
+    $fleet = $Pending.Fleet
     [void]$html.Append('<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933">')
-    [void]$html.Append(('<p style="margin:0 0 12px">Executive summaries for {0} array{1} are attached as {2} documents.</p>' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what))
+    if ($fleet) {
+        $intro = 'The fleet executive summary for {0} array{1} is attached as one {2} document: the fleet overview, then each array''s summary.' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what
+        [void]$html.Append(('<p style="margin:0 0 12px">{0}</p>' -f (& $enc $intro)))
+        [void]$text.AppendLine($intro).AppendLine()
+        # What needs attention, as on the summary's first page.
+        $items = @($fleet.attention.items)
+        $head = if ($items.Count) { 'Needs attention: {0} to act on now, {1} to plan' -f $fleet.attention.now, $fleet.attention.plan } else { 'Nothing needs attention.' }
+        [void]$html.Append(('<p style="margin:0 0 6px"><b>{0}</b></p>' -f (& $enc $head)))
+        [void]$text.AppendLine($head)
+        if ($items.Count) {
+            [void]$html.Append('<ul style="margin:0 0 14px;padding-left:20px">')
+            foreach ($a in $items) {
+                $who = @($a.arrays | ForEach-Object -Process { $_.group }) -join ', '
+                $dot = if ($a.level -eq 'crit') { '#c0392b' } else { '#d68910' }
+                [void]$html.Append(('<li style="margin-bottom:3px"><span style="color:{0}">&#9679;</span> <b>{1}</b>: {2} &rarr; {3}</li>' -f $dot, (& $enc $who), (& $enc $a.issue), (& $enc $a.action)))
+                [void]$text.AppendLine(('  {0} {1}: {2} -> {3}' -f $(if ($a.level -eq 'crit') { '[now]' } else { '[plan]' }), $who, $a.issue, $a.action))
+            }
+            [void]$html.Append('</ul>')
+        }
+        [void]$text.AppendLine()
+    }
+    else {
+        [void]$html.Append(('<p style="margin:0 0 12px">Executive summaries for {0} array{1} are attached as {2} documents.</p>' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what))
+        [void]$text.AppendLine("Executive summaries for $($summaries.Count) array(s) are attached as $what documents.").AppendLine()
+    }
     [void]$html.Append('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px">')
     [void]$html.Append('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th><th>Used</th><th>Data reduction</th><th>Recommendation</th><th>Unprotected data</th></tr>')
-    [void]$text.AppendLine("Executive summaries for $($summaries.Count) array(s) are attached as $what documents.").AppendLine()
     $message = [System.Net.Mail.MailMessage]::new()
     try {
+        if ($fleet) {
+            if ($Pending.Format -eq 'pdf') {
+                $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[0].Path)
+                $type  = 'application/pdf'
+            }
+            else {
+                $bytes = New-FleetSummaryDocx -Fleet $fleet -Summaries $summaries
+                $type  = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            }
+            $message.Attachments.Add([System.Net.Mail.Attachment]::new([System.IO.MemoryStream]::new($bytes), (Get-FleetFileName -Extension $Pending.Format), $type))
+        }
         for ($i = 0; $i -lt $summaries.Count; $i++) {
             $s = $summaries[$i]
             $used = if ($null -ne $s.capacity.usedPct) { '{0}%' -f [math]::Round($s.capacity.usedPct) } else { '—' }
@@ -1200,6 +1256,7 @@ function Invoke-SummaryMailSend {
             [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
                 (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $unp)))
             [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, unprotected {4}' -f $s.group, $used, $dr, $rec, $unp))
+            if ($fleet) { continue }
             if ($Pending.Format -eq 'pdf') {
                 $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[$i].Path)
                 $type  = 'application/pdf'
@@ -1215,7 +1272,7 @@ function Invoke-SummaryMailSend {
 
         $message.From = [System.Net.Mail.MailAddress]::new($n.From, 'HPE Storage Dashboard')
         foreach ($address in $Pending.To) { $message.To.Add($address) }
-        $message.Subject = if ($summaries.Count -eq 1) { "[HPE arrays] Executive summary - $($summaries[0].group)" } else { "[HPE arrays] Executive summaries - $($summaries.Count) arrays" }
+        $message.Subject = if ($fleet) { "[HPE arrays] Fleet executive summary - $($summaries.Count) arrays" } elseif ($summaries.Count -eq 1) { "[HPE arrays] Executive summary - $($summaries[0].group)" } else { "[HPE arrays] Executive summaries - $($summaries.Count) arrays" }
         $message.Body = $text.ToString()
         $message.AlternateViews.Add([System.Net.Mail.AlternateView]::CreateAlternateViewFromString($html.ToString(), [System.Text.Encoding]::UTF8, 'text/html'))
         $client = [System.Net.Mail.SmtpClient]::new($SmtpServer, $SmtpPort)
@@ -1264,7 +1321,10 @@ function Receive-SummaryEmail {
         }
         else {
             $missing = @($p.Files | Where-Object -FilterScript { -not (Test-Path -LiteralPath $_.Path) -or (Get-Item -LiteralPath $_.Path).Length -eq 0 })
-            if ($missing.Count) { $failure = "The browser wrote no PDF for $((@($missing.Summary.group)) -join ', ') (exit code $($missing[0].Process.ExitCode))" }
+            if ($missing.Count) {
+                $which = @($missing | ForEach-Object -Process { if ($_.Summary) { $_.Summary.group } else { 'the fleet summary' } }) -join ', '
+                $failure = "The browser wrote no PDF for $which (exit code $($missing[0].Process.ExitCode))"
+            }
             else {
                 try { Invoke-SummaryMailSend -Pending $p; Close-SummaryMailWork -Pending $p; $p.Files = $null; $p.Folder = $null; return }
                 catch { $failure = $_.Exception.Message }
@@ -1280,7 +1340,8 @@ function Receive-SummaryEmail {
         while ($null -ne $inner.InnerException) { $inner = $inner.InnerException }
         $failure = $inner.Message
     }
-    $what = '{0} summar{1} as {2} ({3}) to {4}' -f $p.Arrays.Count, $(if ($p.Arrays.Count -ne 1) { 'ies' } else { 'y' }), $(if ($p.Format -eq 'pdf') { 'PDF' } else { 'Word' }), ($p.Arrays -join ', '), ($p.To -join ', ')
+    $what = if ($p.Fleet) { 'the fleet summary ({0} arrays) as {1} to {2}' -f $p.Arrays.Count, $(if ($p.Format -eq 'pdf') { 'PDF' } else { 'Word' }), ($p.To -join ', ') }
+    else { '{0} summar{1} as {2} ({3}) to {4}' -f $p.Arrays.Count, $(if ($p.Arrays.Count -ne 1) { 'ies' } else { 'y' }), $(if ($p.Format -eq 'pdf') { 'PDF' } else { 'Word' }), ($p.Arrays -join ', '), ($p.To -join ', ') }
     $script:summaryMail.Last = [ordered]@{ at = (Get-Date).ToString('o'); ok = -not $failure; text = if ($failure) { "Could not email $what`: $failure" } else { "Emailed $what." } }
     if ($failure) { Write-DashboardLog -Level Warning -Message $script:summaryMail.Last.text } else { Write-DashboardLog -Message $script:summaryMail.Last.text }
     if ($p.Scheduled) {
@@ -1295,8 +1356,8 @@ function Receive-SummaryEmail {
 }
 
 # ----- Monthly email ----------------------------------------------------------------------------------------------
-# With -SummaryEmailDay set, every array's summary is emailed once a month: on that day at -SummaryEmailTime (this
-# server's clock), as -SummaryEmailFormat (Word when no browser can print PDFs), to -SummaryMailTo or else -MailTo.
+# With -SummaryEmailDay set, the fleet summary (with every array's summary after it, one document) is emailed once a
+# month: on that day at -SummaryEmailTime (this server's clock), as -SummaryEmailFormat (Word when no browser can print PDFs), to -SummaryMailTo or else -MailTo.
 # If the dashboard isn't running then, it goes out when it next is, up to 3 days late; after that the month is
 # skipped rather than sent long after anyone expects it. It waits for the first collection after a start, so the
 # summaries aren't built from the saved cache alone, and for any email already being sent. A failed send is tried
@@ -1312,7 +1373,7 @@ foreach ($address in $SummaryScheduleTo) {
     try { [void][System.Net.Mail.MailAddress]::new($address) } catch { throw "-SummaryMailTo: '$address' is not a valid email address." }
 }
 if ($SummaryEmailDay) {
-    Write-DashboardLog -Message ('Executive summaries are emailed monthly on day {0} at {1} to {2}.' -f $SummaryEmailDay, $SummaryEmailTime,
+    Write-DashboardLog -Message ('The fleet executive summary is emailed monthly on day {0} at {1} to {2}.' -f $SummaryEmailDay, $SummaryEmailTime,
         $(if ($SummaryScheduleTo.Count) { $SummaryScheduleTo -join ', ' } else { $notify.Recipients -join ', ' }))
 }
 
@@ -1359,7 +1420,7 @@ function Invoke-SummarySchedule {
     }
     try {
         Write-DashboardLog -Message "Monthly summary email for $month is due."
-        $null = Send-SummaryEmail -Names @($inventory.Name) -To ($SummaryScheduleTo -join ',') -Format $format -Scheduled $month -Confirm:$false
+        $null = Send-SummaryEmail -Names @($inventory.Name) -To ($SummaryScheduleTo -join ',') -Format $format -Scheduled $month -Fleet -Confirm:$false
     }
     catch {
         $script:summarySchedule.NextTry = $now.AddMinutes(30)
