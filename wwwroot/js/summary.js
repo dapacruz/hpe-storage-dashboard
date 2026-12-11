@@ -338,7 +338,7 @@ function axis(s, { x0, x1, y0, y1, max, ticks, fmt, label }) {
   const y = v => y0 - (v / max) * (y0 - y1);
   for (let i = 0; i <= ticks; i++) {
     const v = max * i / ticks, yy = y(v);
-    s.append(svg('line', { x1: x0, x2: x1, y1: yy, y2: yy, stroke: i ? '#E1E6EB' : '#B8C2CC' }));
+    s.append(svg('line', { x1: x0, x2: x1, y1: yy, y2: yy, class: i ? 'gl' : 'gl0' }));
     s.append(svg('text', { x: x0 - 6, y: yy + 3, 'text-anchor': 'end', class: 'tick' }, fmt(v)));
   }
   if (label) s.append(svg('text', { x: 12, y: (y0 + y1) / 2, transform: `rotate(-90 12 ${(y0 + y1) / 2})`, 'text-anchor': 'middle', class: 'tick' }, label));
@@ -662,7 +662,7 @@ function hbars({ title, subtitle, rows, series, max, fmt, refs = [] }) {
   const ticks = round(4) ? 4 : round(5) ? 5 : 4;
   for (let i = 0; i <= ticks; i++) {
     const v = max * i / ticks;
-    s.append(svg('line', { x1: x(v), x2: x(v), y1: top, y2: yEnd, stroke: i ? '#E1E6EB' : '#B8C2CC' }));
+    s.append(svg('line', { x1: x(v), x2: x(v), y1: top, y2: yEnd, class: i ? 'gl' : 'gl0' }));
     s.append(svg('text', { x: x(v), y: yEnd + 14, 'text-anchor': 'middle', class: 'tick' }, fmt(v)));
   }
   rows.forEach((r, i) => {
@@ -683,7 +683,7 @@ function hbars({ title, subtitle, rows, series, max, fmt, refs = [] }) {
   refs.forEach((ref, j) => {
     if (ref.v > max) return;
     const ly = 9 + j * 13;
-    s.append(svg('line', { x1: x(ref.v), x2: x(ref.v), y1: ly + 3, y2: yEnd, stroke: '#5F6B76', 'stroke-dasharray': '4 3' }));
+    s.append(svg('line', { x1: x(ref.v), x2: x(ref.v), y1: ly + 3, y2: yEnd, class: 'refl', 'stroke-dasharray': '4 3' }));
     s.append(svg('text', { x: x(ref.v) - 4, y: ly, 'text-anchor': 'end', class: 'tick' }, ref.label));
   });
   if (n > 1) {
@@ -774,6 +774,23 @@ async function watchMail() {
   $('mailSend').disabled = false;
 }
 
+// Light or dark on screen (printing is always light). The head of summary.html picks it from the dashboard's theme;
+// this switch overrides it in this browser, until it's switched back to what the theme gives.
+function showScheme() {
+  const dark = document.documentElement.dataset.scheme === 'dark';
+  $('schemeBtn').textContent = dark ? 'Light' : 'Dark';
+  $('schemeBtn').title = `Show the summary ${dark ? 'light' : 'dark'} (printing is always light)`;
+}
+$('schemeBtn').addEventListener('click', () => {
+  const next = document.documentElement.dataset.scheme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.scheme = next;
+  try {
+    if (next === /** @type {any} */ (window).summaryThemeScheme) localStorage.removeItem('hpeSummaryScheme');
+    else localStorage.setItem('hpeSummaryScheme', next);
+  } catch { /* storage unavailable */ }
+  showScheme();
+});
+showScheme();
 $('editBtn').hidden = fleetMode;
 $('allLabel').hidden = !fleetMode;
 $('allBox').checked = allArrays;

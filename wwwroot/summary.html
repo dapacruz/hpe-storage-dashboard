@@ -6,6 +6,18 @@
 <title>Executive summary</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/summary.css">
+<script>
+  // Light or dark on screen, before the page is drawn: the page's own Light/Dark switch (hpeSummaryScheme), else the
+  // dashboard's theme (hpeDashTheme: its light themes light, the others dark; Default follows the system, as the
+  // dashboard does). Printing is always light (summary.css).
+  try {
+    const light = ['vs-rose-pine-dawn', 'vs-cat-latte', 'tokyo-day'];
+    const theme = localStorage.getItem('hpeDashTheme');
+    window.summaryThemeScheme = theme ? (light.includes(theme) ? 'light' : 'dark') : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    const own = localStorage.getItem('hpeSummaryScheme');
+    document.documentElement.dataset.scheme = own === 'light' || own === 'dark' ? own : window.summaryThemeScheme;
+  } catch { /* storage unavailable: light */ }
+</script>
 </head>
 <body>
 <div class="toolbar" id="toolbar">
@@ -18,6 +30,7 @@
   <span class="grow"></span>
   <button type="button" id="editBtn" class="ghost" aria-expanded="false" aria-controls="notes"
           title="Type in what the arrays can't report: support cases, InfoSight's recommendation, controller CPU, extra findings">Edit notes</button>
+  <button type="button" id="schemeBtn" class="ghost">Dark</button>
   <button type="button" id="printBtn" class="ghost" title="Print, or save as PDF from the print dialog">Print / PDF</button>
   <a id="docxLink" class="btn ghost" href="#" title="Download this summary as a Word document">Word (.docx)</a>
   <button type="button" id="mailBtn" aria-expanded="false" aria-controls="mailForm" title="Email this summary as a PDF or Word document">Email…</button>
