@@ -607,7 +607,7 @@ function New-FleetSummaryDocx {
         $lat = @($perf | Where-Object -FilterScript { $null -ne $_.avgLatencyUs } | Sort-Object -Property { [double]$_.p95LatencyUs } -Descending)
         if ($lat.Count) {
             [void]$body.Append((New-DocxParagraph -After 0 -Runs ''))
-            $charts.Add((New-DocxHBarChart -Title 'Latency' -Subtitle ('Milliseconds  ·  a concern from {0} ms average or {1} ms at the 95th percentile' -f ($f.thresholds.latencyAvgUs / 1000), ($f.thresholds.latencyP95Us / 1000)) `
+            $charts.Add((New-DocxHBarChart -Title 'Latency' -Subtitle ('Milliseconds  ·  target: under {0} ms average and under {1} ms at the 95th percentile' -f ($f.thresholds.latencyAvgUs / 1000), ($f.thresholds.latencyP95Us / 1000)) `
                         -Categories @($lat | ForEach-Object -Process { $_.group }) -Format '0.0' -LabelFormat '0.00' `
                         -Series @(
                             @{ name = 'Average'; color = '2E7DD7'; values = [double[]]@($lat | ForEach-Object -Process { [double]$_.avgLatencyUs / 1000 }) },

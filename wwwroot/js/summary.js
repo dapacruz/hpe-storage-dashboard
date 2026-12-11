@@ -584,7 +584,7 @@ function renderFleet(f, hrefOf, combined) {
     if (latRows.length) {
       const top = Math.max(...latRows.map(r => Math.max(r.avgLatencyUs, r.p95LatencyUs || 0))) / 1000;
       p2.append(hbars({
-        title: 'Latency', subtitle: `Milliseconds  ·  a concern from ${th.latencyAvgUs / 1000} ms average or ${th.latencyP95Us / 1000} ms at the 95th percentile`,
+        title: 'Latency', subtitle: `Milliseconds  ·  target: under ${th.latencyAvgUs / 1000} ms average and under ${th.latencyP95Us / 1000} ms at the 95th percentile`,
         rows: latRows.map(r => ({ label: r.group, values: [r.avgLatencyUs / 1000, r.p95LatencyUs == null ? null : r.p95LatencyUs / 1000] })),
         series: [{ name: 'Average', color: '#2E7DD7' }, { name: '95th percentile', color: '#F05A7E' }],
         max: niceMax(Math.max(top, th.latencyAvgUs / 1000 * 1.1)), fmt: v => num(v, v < 10 ? 2 : 1),
