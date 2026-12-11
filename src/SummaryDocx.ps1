@@ -328,8 +328,8 @@ function New-DocxProtectionTable {
     param($Protection)
     $c = $script:DocxColor
     $groups = @(@(
-        @{ Label = 'Snapshot frequency (RPO)'; Columns = @(@($Protection.freqColumns).label); Values = { param($a) $a.freq } }
-        @{ Label = 'Local snapshot retention'; Columns = @(@($Protection.retainColumns).label); Values = { param($a) $a.retain } }
+        @{ Label = 'Snapshot frequency (RPO)'; Columns = @($Protection.freqColumns | ForEach-Object -Process { $_.label }); Values = { param($a) $a.freq } }
+        @{ Label = 'Local snapshot retention'; Columns = @($Protection.retainColumns | ForEach-Object -Process { $_.label }); Values = { param($a) $a.retain } }
         @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local only', 'Unprotected'); Values = { param($a) $a.replicated, $a.local, $a.unprotected }; Warm = 2; Unit = 1.1 }
     ) | Where-Object -FilterScript { $_.Columns.Count })
     $nData   = 0; foreach ($g in $groups) { $nData += $g.Columns.Count }
@@ -634,8 +634,8 @@ function New-SummaryDocxBody {
                 @(foreach ($a in $apps) { @{ name = $a.name; color = $script:DocxSeriesColors[$i++]; values = [double[]]@(& $ValuesOf $a) } })
             }
             $sets = @(
-                @{ title = 'RPO'; cats = @($prot.freqColumns.label); values = { param($a) $a.freq }; axis = 'Snapshot schedule intervals' },
-                @{ title = 'Local retention configuration'; cats = @($prot.retainColumns.label); values = { param($a) $a.retain }; axis = 'Snapshot schedule retention period' },
+                @{ title = 'RPO'; cats = @($prot.freqColumns | ForEach-Object -Process { $_.label }); values = { param($a) $a.freq }; axis = 'Snapshot schedule intervals' },
+                @{ title = 'Local retention configuration'; cats = @($prot.retainColumns | ForEach-Object -Process { $_.label }); values = { param($a) $a.retain }; axis = 'Snapshot schedule retention period' },
                 @{ title = 'Disaster recovery'; cats = @('Unprotected', 'Local only', 'Replicated'); values = { param($a) $a.unprotected, $a.local, $a.replicated }; axis = '' }
             )
             foreach ($set in $sets) {
