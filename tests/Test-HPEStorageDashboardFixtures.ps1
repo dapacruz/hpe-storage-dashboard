@@ -530,6 +530,8 @@ try {
                 continue
             }
             Assert-That -Condition ($c.level -eq 'ok' -and @($c.schedules).Count -and -not $c.stale) -Message "$label $($c.name) is $($c.level) with $(@($c.schedules).Count) schedule(s); expected on time"
+            $expected = if ($onTime[$scenario.Fixture] -contains $c.name) { 'replication' } else { 'snapshots' }
+            Assert-That -Condition ($c.problem -eq $expected) -Message "$label on-time $($c.name) reports its $($c.problem), expected its $expected"
             foreach ($sched in @($c.schedules)) {
                 Assert-That -Condition ($sched.snapshot.level -eq 'ok' -and $sched.snapshot.lag -ge 0 -and $sched.snapshot.lag -le $sched.snapshot.warnAt) -Message "$label $($c.name) $($sched.name) snapshots are $($sched.snapshot.level), $($sched.snapshot.lag) s old; expected on time"
                 if ($null -ne $sched.replication) {

@@ -107,7 +107,7 @@
       "startRow": 0,
       "endRow": 9,
       "totalRows": 9,
-      "note": "Written by hand, not captured: the three newest snapshot collections of each schedule, a period apart, the newest shortly before the capture (times are moved forward by the capture's age, as events are). On replicating schedules the newest is still replicating, the others completed. Every request is answered from this one page, filtered by its sched_id and repl_status."
+      "note": "Written by hand, not captured: the three newest snapshot collections of each schedule, a period apart, the newest shortly before the capture (times are moved forward by the capture's age, as events are). On replicating schedules all three have replicated (the newest too, so replication stays on time at any time of day). Every request is answered from this one page, filtered by its sched_id and repl_status."
     },
     {
       "file": "rest-events-critical-0.json",

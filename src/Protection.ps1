@@ -205,16 +205,28 @@ function Get-ArrayProtection {
         $synchronous = [string](Get-FieldValue -Object $collection -Name 'ReplicationType') -eq 'synchronous'
 
         $judged = @(foreach ($schedule in @($schedules | Where-Object -FilterScript { [string](Get-FieldValue -Object $_ -Name 'CollectionId') -eq $id })) {
-            $created  = & $asLong (Get-FieldValue -Object $schedule -Name 'Created')
-            $snapshot = & $judgement 'snapshots' (Get-ScheduleJudgement -Schedule $schedule -Snapshots -Created $created `
-                -Last (& $asLong (Get-FieldValue -Object $schedule -Name 'LastSnapshot')) @options)
-            $partner  = Get-FieldValue -Object $schedule -Name 'Partner'
-            $replication = if ($partner -and -not $synchronous) {
-                & $judgement 'replication' (Get-ScheduleJudgement -Schedule $schedule -Created $created `
-                    -Last (& $asLong (Get-FieldValue -Object $schedule -Name 'LastReplicated')) @options)
+            $created = & $asLong (Get-FieldValue -Object $schedule -Name 'Created')
+            $partner = Get-FieldValue -Object $schedule -Name 'Partner'
+            # Protection cached before schedules carried a creation time can't tell a new schedule from one that never
+            # ran, so its snapshots aren't judged until the next detail round reads them again.
+            $hasCreated = if ($schedule -is [System.Collections.IDictionary]) { $schedule.Contains('Created') } else { $null -ne $schedule.PSObject.Properties['Created'] }
+            # A schedule that can't be judged (no period) is left out rather than failing its whole array.
+            try {
+                $snapshot = if ($hasCreated) {
+                    & $judgement 'snapshots' (Get-ScheduleJudgement -Schedule $schedule -Snapshots -Created $created `
+                        -Last (& $asLong (Get-FieldValue -Object $schedule -Name 'LastSnapshot')) @options)
+                }
+                $replication = if ($partner -and -not $synchronous) {
+                    & $judgement 'replication' (Get-ScheduleJudgement -Schedule $schedule -Created $created `
+                        -Last (& $asLong (Get-FieldValue -Object $schedule -Name 'LastReplicated')) @options)
+                }
             }
-            # The worse of the two; on a tie, replication (what the panel's lag is about).
+            catch { continue }
+            if ($null -eq $snapshot -and $null -eq $replication) { continue }
+            # The worse of the two; when neither is amber or red, replication at the same level (what the panel's lag
+            # is about), so an on-time line doesn't switch between snapshot age and replication lag from round to round.
             $worst = @($replication, $snapshot) | Where-Object -FilterScript { $null -ne $_ } | Sort-Object -Property $script:ProtectionWorstFirst -Stable | Select-Object -First 1
+            if ($null -ne $replication -and $worst.level -notin 'critical', 'warning' -and $replication.level -eq $worst.level) { $worst = $replication }
             $row = [ordered]@{ name = Get-FieldValue -Object $schedule -Name 'Name'; partner = $partner }
             foreach ($key in $worst.Keys) { $row[$key] = $worst[$key] }
             $row.snapshot    = $snapshot
@@ -222,6 +234,12 @@ function Get-ArrayProtection {
             $row
         })
         $worst = $judged | Sort-Object -Property $script:ProtectionWorstFirst -Stable | Select-Object -First 1
+        # Likewise across schedules: when none is amber or red, the collection shows its replication.
+        if ($null -ne $worst -and $worst.level -notin 'critical', 'warning') {
+            $replicating = $judged | Where-Object -FilterScript { $_.problem -eq 'replication' -and $_.level -eq $worst.level } |
+                Sort-Object -Property $script:ProtectionWorstFirst -Stable | Select-Object -First 1
+            if ($null -ne $replicating) { $worst = $replicating }
+        }
         if ($null -eq $worst) { $worst = @{ level = 'none'; problem = $null; lag = $null; judgedLag = $null; interval = $null; warnAt = $null; critAt = $null } }
         $level = $worst.level
         if ($synchronous -and $level -notin 'critical', 'warning') { $level = 'synchronous' }
@@ -298,7 +316,10 @@ function Get-FleetProtection {
                 $collections.Add($collection)
             }
         }
-        catch { $errors.Add([ordered]@{ array = $item.Array; error = "Protection judgement failed: $($_.Exception.Message)" }) }
+        catch {
+            # An unread array is already listed, with the reason it couldn't be read.
+            if (-not $readError) { $errors.Add([ordered]@{ array = $item.Array; error = "Protection judgement failed: $($_.Exception.Message)" }) }
+        }
     }
     $value = [ordered]@{
         # A hash of what was judged, the same in every process, so a restart alone doesn't make the page refetch.

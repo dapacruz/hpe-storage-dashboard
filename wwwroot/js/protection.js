@@ -53,7 +53,8 @@ export function protectionText(c) {
     case 'synchronous': return `synchronous replication to ${c.partner || 'its partner'}, ${syncText(c)} (not judged on lag)`;
     case 'unread': return `protection couldn't be read; last ${(LEVEL[c.lastLevel] || LEVEL.none).word} (stale)`;
   }
-  const what = c.problem === 'snapshots' ? 'missed snapshots: ' : '';
+  const late = c.level === 'warning' || c.level === 'critical';
+  const what = late && c.problem === 'snapshots' ? 'missed snapshots: ' : '';
   return what + judgementText(c);
 }
 

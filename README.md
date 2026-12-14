@@ -83,7 +83,9 @@ time the clock skips has no run, and a time it repeats runs once, the first time
 Every schedule, replicating or not, is also judged for a **missed snapshot** by the same rule: the time since its
 newest snapshot collection was taken, against its period (replicate-every doesn't apply), counting only its days
 and hours. A schedule's level is the worse of the two, and a collection's level is its worst schedule's, so a
-failing daily schedule isn't hidden by a working hourly one. Judgements are as of the last detail round.
+failing daily schedule isn't hidden by a working hourly one. An on-time collection shows its replication lag where
+it replicates, its newest snapshot's age otherwise. A schedule with no period is left out. Judgements are as of
+the last detail round.
 
 | State | When |
 | --- | --- |
