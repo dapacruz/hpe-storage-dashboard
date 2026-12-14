@@ -357,6 +357,7 @@ function waterfall(sv) {
   const pre = sv.preBytes / TIB, comp = sv.compressionBytes / TIB, dd = sv.dedupeBytes / TIB, post = sv.postBytes / TIB;
   const max = niceMax(pre);
   const y = axis(s, { x0, x1, y0, y1, max, ticks: 4, fmt: v => num(v), label: 'Data (TiB)' });
+  /** @type {[string, number, number, string][]} label, base, value (TiB), color */
   const bars = [
     ['Capacity used (pre-savings)', 0, pre, '#808080'], ['Compression savings', pre - comp, comp, '#2F7ED8'],
     ['Deduplication savings', post, dd, '#2F7ED8'], ['Capacity used (post-savings)', 0, post, '#01876A']
@@ -381,6 +382,7 @@ function donut(sv) {
   s.append(svg('circle', { cx, cy, r, fill: 'none', stroke: '#AECDF2', 'stroke-width': sw, 'stroke-dasharray': `${saved * C} ${C}`, transform: `rotate(-90 ${cx} ${cy})` }));
   s.append(svg('text', { x: cx, y: cy + 4, 'text-anchor': 'middle', class: 'big' }, `${num(sv.ratio, 2)}x`));
   s.append(svg('text', { x: cx, y: cy + 24, 'text-anchor': 'middle', class: 'tick' }, 'Reduction'));
+  /** @type {[string, string, number][]} label, color, fraction */
   const lg = [['Stored', '#5B9BE0', 1 - saved], ['Saved', '#AECDF2', saved]];
   lg.forEach(([label, color, f], i) => {
     const lx = 30 + i * 100;
