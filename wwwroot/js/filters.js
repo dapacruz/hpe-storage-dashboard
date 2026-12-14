@@ -62,7 +62,7 @@ export function setGlobalFilter(text, fromInput) {
   renderScopebar();
   renderRows(); renderMeta();
   if (state.alarms.open) renderAlarmsList();
-  renderProtectionList();
+  if (state.protection.open) renderProtectionList();
   renderEventsList();
   if (state.alogs.open) renderLogsList();
   if (state.perf.open && state.perf.data) renderPerfMap();

@@ -76,7 +76,8 @@ Each replicating schedule is judged on its **replication lag**, the time since i
 collection was taken, against how often it replicates: its period × replicate-every (an hourly schedule that
 replicates every 4th snapshot replicates every 4 hours). Only the days and hours the schedule runs count, in the
 array's time zone: a schedule that runs 08:00 to 18:00 on weekdays isn't behind on Monday morning, and one whose
-hours run past midnight keeps its runs after midnight with the evening before.
+hours run past midnight keeps its runs after midnight with the evening before. On a daylight-saving change, a
+time the clock skips has no run, and a time it repeats runs once, the first time.
 
 A collection's level is its worst replicating schedule's; one with no replicating schedule is shown gray as not
 replicated. Judgements are as of the last detail round.
@@ -357,11 +358,13 @@ disk, a power supply fault, an open critical alarm, REST pages failing (and the 
 login. It then runs a second dashboard that emails a fake SMTP relay inside the test, forces detail rounds
 (as the Refresh button does) and switches faults on between them, checking that an alarm sends exactly one
 alert email, and a third that drives one array's replication from on time to warning to critical and back
-(fixture faults `replbehind` and `replcritical`). It takes a few seconds.
+(fixture faults `replbehind` and `replcritical`), checks that a failed snapshot collection request (`snaperror`)
+leaves that round's protection unread rather than reading every snapshot collection, and restarts it to check the
+protection version survives a restart. It takes a few seconds.
 
 Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judged. It calls the judgement with
-fixed times: a weekday schedule on Monday morning, hours past midnight, replicate-every, the threshold boundaries
-and the 24-hour cap.
+fixed times: a weekday schedule on Monday morning, hours past midnight, daylight-saving changes, replicate-every,
+the threshold boundaries and the 24- and 48-hour caps.
 
 ## Deploying from a zip
 

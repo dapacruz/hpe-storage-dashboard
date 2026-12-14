@@ -689,7 +689,8 @@ $collector = {
                         try {
                             $toolkit = (Get-Command -Name Get-NSVolume -ErrorAction Stop).Module
                             # The newest snapshot collection matching -Filter: one sorted row, or (on arrays that
-                            # refuse sorting or the field list) every matching row, newest kept.
+                            # refuse sorting or the field list, with a 400) every matching row, newest kept. Any other
+                            # failure isn't retried as a larger read: protection is left unread this round.
                             $readNewest = {
                                 param([hashtable]$Filter)
                                 $newest = [System.Collections.Generic.List[object]]::new()
@@ -697,6 +698,7 @@ $collector = {
                                 $query.sortBy = '-creation_time'; $query.pageSize = 1; $query.fields = @('id', 'creation_time')
                                 try { & $readRestPages $toolkit 'snapshot_collections/detail' $query { param($Rows) $newest.AddRange([object[]]$Rows); $true } }
                                 catch {
+                                    if ("$($_.Exception.Message)" -notmatch '\b400\b|Bad Request') { throw }
                                     $newest.Clear()
                                     & $readRestPages $toolkit 'snapshot_collections/detail' $Filter.Clone() { param($Rows) $newest.AddRange([object[]]$Rows); $false }
                                 }

@@ -100,10 +100,15 @@ function Get-ScheduleRun {
                else { @($dayList -split ',' | ForEach-Object -Process { $_.Trim().ToLowerInvariant() } | Where-Object -FilterScript { $_ }) }
 
     $localDate = { param([long]$Unix) [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds($Unix), $TimeZone).Date }
+    # A local run time as Unix seconds. At a daylight-saving change, a time the clock skips has no run ($null), and
+    # a time the clock repeats runs at its first occurrence (the larger offset).
     $toUnix    = {
         param([datetime]$Local)
         $Local = [datetime]::SpecifyKind($Local, [System.DateTimeKind]::Unspecified)
-        [DateTimeOffset]::new($Local, $TimeZone.GetUtcOffset($Local)).ToUnixTimeSeconds()
+        if ($TimeZone.IsInvalidTime($Local)) { return $null }
+        $offset = if ($TimeZone.IsAmbiguousTime($Local)) { ($TimeZone.GetAmbiguousTimeOffsets($Local) | Measure-Object -Property Ticks -Maximum).Maximum }
+                  else { $TimeZone.GetUtcOffset($Local).Ticks }
+        [DateTimeOffset]::new($Local, [timespan][long]$offset).ToUnixTimeSeconds()
     }
 
     # Windows that start the day before can run past midnight into the day of -After. Far back, at most a year.
@@ -117,7 +122,7 @@ function Get-ScheduleRun {
         $end   = if ($daily) { $start } elseif ($to -ge $from) { $day.AddSeconds($to) } else { $day.AddDays(1).AddSeconds($to) }
         for ($t = $start; $t -le $end; $t = $t.AddSeconds($period)) {
             $run = & $toUnix $t
-            if ($run -le $After) { continue }
+            if ($null -eq $run -or $run -le $After) { continue }
             if ($run -gt $Until) { return $null }
             $seen++
             if ($seen -eq $Count) { return $run }
@@ -134,6 +139,17 @@ function Get-ProtectionTimeZone {
     $zone = $null
     if ($Name -and [System.TimeZoneInfo]::TryFindSystemTimeZoneById($Name, [ref]$zone)) { return $zone }
     [System.TimeZoneInfo]::Local
+}
+
+# When a detail round read this protection (Details.Protection). A fresh round has it as text; one loaded from the
+# cache file has it as a DateTime.
+function Get-ProtectionCollectedAt {
+    [CmdletBinding()]
+    [OutputType([DateTimeOffset])]
+    param([Parameter(Mandatory)] [object]$Protection)
+    $collectedAt = Get-FieldValue -Object $Protection -Name 'CollectedAt'
+    if ($collectedAt -is [datetime]) { return [DateTimeOffset]::new($collectedAt) }
+    [DateTimeOffset]::Parse([string]$collectedAt, [cultureinfo]::InvariantCulture)
 }
 
 $ProtectionLevelRank = @{ critical = 0; warning = 1; ok = 2; none = 3 }
@@ -158,9 +174,7 @@ function Get-ArrayProtection {
         [double]$CritHours = 24
     )
 
-    $collectedAt = Get-FieldValue -Object $Protection -Name 'CollectedAt'
-    $now = if ($collectedAt -is [datetime]) { [DateTimeOffset]::new($collectedAt).ToUnixTimeSeconds() }
-           else { [DateTimeOffset]::Parse([string]$collectedAt, [cultureinfo]::InvariantCulture).ToUnixTimeSeconds() }
+    $now  = (Get-ProtectionCollectedAt -Protection $Protection).ToUnixTimeSeconds()
     $zone = Get-ProtectionTimeZone -Name ([string](Get-FieldValue -Object $Protection -Name 'TimeZone'))
     $schedules = @(Get-FieldValue -Object $Protection -Name 'Schedules') | Where-Object -FilterScript { $null -ne $_ }
 
@@ -219,7 +233,7 @@ function Get-FleetProtection {
         $protection = Get-FieldValue -Object (Get-FieldValue -Object $row -Name 'Details') -Name 'Protection'
         if ($null -ne $protection) { [pscustomobject]@{ Array = [string]$row.Name; Protection = $protection } }
     })
-    $key = ($read | ForEach-Object -Process { '{0}@{1}' -f $_.Array, (Get-FieldValue -Object $_.Protection -Name 'CollectedAt') }) -join '|'
+    $key = ($read | ForEach-Object -Process { '{0}@{1}' -f $_.Array, (Get-ProtectionCollectedAt -Protection $_.Protection).ToUnixTimeMilliseconds() }) -join '|'
     if ($script:fleetProtection.Key -eq $key -and $null -ne $script:fleetProtection.Value) { return $script:fleetProtection.Value }
 
     $collections = [System.Collections.Generic.List[object]]::new()
@@ -235,7 +249,8 @@ function Get-FleetProtection {
         catch { $errors.Add([ordered]@{ array = $item.Array; error = "Protection judgement failed: $($_.Exception.Message)" }) }
     }
     $value = [ordered]@{
-        version     = '{0:x8}' -f $key.GetHashCode()
+        # A hash of what was judged, the same in every process, so a restart alone doesn't make the page refetch.
+        version     = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($key)), 0, 8).ToLowerInvariant()
         thresholds  = [ordered]@{ warnFactor = $ProtectionWarnFactor; critFactor = $ProtectionCritFactor; critHours = $ProtectionCritHours }
         collections = @($collections | Sort-Object -Property ($script:ProtectionWorstFirst + @{ Expression = { $_.array } }, @{ Expression = { $_.name } }))
         errors      = $errors.ToArray()

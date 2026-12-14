@@ -26,6 +26,7 @@ Faults:
     alarm   an open critical alarm is present
     replbehind    the first replicating schedule's newest replicated snapshot collection is 14 hours old
     replcritical  the same, 30 hours old
+    snaperror     the first snapshot collection request fails (503 Service Unavailable)
 
 Event, alarm and snapshot collection times are moved forward by the age of the capture, so the newest recorded
 event always looks recent, entries don't fall out of the dashboard's -LogDays window as the fixtures get older,
@@ -65,6 +66,7 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
 
     $fixtureFolder = $Folder
     $activeFaults  = @($Faults)
+    $snapErrorSent = $false
     $manifest = Get-Content -LiteralPath (Join-Path -Path $Folder -ChildPath 'manifest.json') -Raw | ConvertFrom-Json
     $shift    = [long]([DateTimeOffset]::UtcNow - [DateTimeOffset]$manifest.captured).TotalSeconds
     $moveTime = [System.Text.RegularExpressions.MatchEvaluator] {
@@ -105,7 +107,13 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             throw 'The remote server returned an error: (400) Bad Request: sortBy is not supported (fixture fault).'
         }
 
-        if ($resource -eq 'snapshot_collections') { return Get-FixtureSnapshotCollection -RequestParams $RequestParams }
+        if ($resource -eq 'snapshot_collections') {
+            if ($script:activeFaults -contains 'snaperror' -and -not $script:snapErrorSent) {
+                $script:snapErrorSent = $true
+                throw 'The remote server returned an error: (503) Service Unavailable (fixture fault).'
+            }
+            return Get-FixtureSnapshotCollection -RequestParams $RequestParams
+        }
 
         $label = switch ($resource) {
             'events' { 'events-{0}' -f $RequestParams['severity'] }

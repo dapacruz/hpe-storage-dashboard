@@ -1,7 +1,8 @@
 // Protection panel.
 // Every volume collection the arrays judge (from /api/protection), worst first: its array, partner, replication lag
 // and level. The status payload carries the counts and a version; the list is fetched when the version changes.
-// The header counts the whole fleet (like the tiles); the list follows the global filter.
+// The header counts the whole fleet (like the tiles); the list follows the global filter, and is drawn only while
+// the panel is open (opening it draws it from what was already fetched).
 import { $, addReason, el } from './format.js';
 import { state } from './state.js';
 import { inScope } from './filters.js';
@@ -58,6 +59,7 @@ export function renderProtectionHead() {
     : parts.length ? `${parts.join(' · ')} of ${sum.total} volume collections` : `${sum.total} volume collections, replication on time`;
   $('prot').classList.toggle('open', state.protection.open);
   $('protToggle').setAttribute('aria-expanded', String(state.protection.open));
+  if (state.protection.open) renderProtectionList();
 }
 
 export function renderProtectionList() {
@@ -106,5 +108,5 @@ export async function loadProtection(force) {
     p.collections = []; p.errors = [];
     showError('Could not load protection: ' + e.message);
   }
-  renderProtectionList();
+  if (p.open) renderProtectionList();
 }
