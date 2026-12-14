@@ -233,7 +233,9 @@ function Get-FleetProtection {
         $protection = Get-FieldValue -Object (Get-FieldValue -Object $row -Name 'Details') -Name 'Protection'
         if ($null -ne $protection) { [pscustomobject]@{ Array = [string]$row.Name; Protection = $protection } }
     })
-    $key = ($read | ForEach-Object -Process { '{0}@{1}' -f $_.Array, (Get-ProtectionCollectedAt -Protection $_.Protection).ToUnixTimeMilliseconds() }) -join '|'
+    # What was read, and the thresholds it's judged by (a restart with new ones judges again).
+    $stamps = @($read | ForEach-Object -Process { '{0}@{1}' -f $_.Array, (Get-ProtectionCollectedAt -Protection $_.Protection).ToUnixTimeMilliseconds() })
+    $key = "$ProtectionWarnFactor/$ProtectionCritFactor/$ProtectionCritHours|" + ($stamps -join '|')
     if ($script:fleetProtection.Key -eq $key -and $null -ne $script:fleetProtection.Value) { return $script:fleetProtection.Value }
 
     $collections = [System.Collections.Generic.List[object]]::new()
