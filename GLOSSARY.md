@@ -1,0 +1,46 @@
+# HPE Storage Dashboard
+
+A read-only view of a fleet of HPE Nimble/Alletra arrays: their health, capacity, performance and data protection.
+
+## Data protection
+
+**Volume collection**:
+A group of volumes on one array that share snapshot and replication schedules. The unit that protection is judged and alerted on.
+_Avoid_: Protection group, consistency group, volcoll (except as the search field)
+
+**Upstream array**:
+The array that owns a volume collection and sends its snapshots to a replication partner. The one whose view decides protection status.
+_Avoid_: Source, primary
+
+**Replication partner**:
+The array a volume collection replicates to. It may or may not be monitored by the dashboard.
+_Avoid_: Target, destination, DR array
+
+**Replication lag**:
+The time since a schedule's last replicated snapshot was taken, judged against how often that schedule replicates. A volume collection's lag is its worst schedule's.
+_Avoid_: Replication delay, RPO (a target, not a measurement)
+
+**Missed snapshot**:
+A schedule whose newest snapshot is older than the schedule allows, given its days and hours.
+_Avoid_: Stale snapshot (Stale already means an array that answers ping but can't be read)
+
+**Impacted volume**:
+A volume in a volume collection that is behind on replication or has a missed snapshot.
+
+**Unprotected volume**:
+An online volume, not a downstream replica, with no snapshot schedule: in no volume collection, or in one without a schedule. Connected or not.
+_Avoid_: Unscheduled volume, orphan (that's an unconnected volume)
+
+**Protection level**:
+An array's protection judgement: the worse of its share of unprotected data and its worst volume collection's level.
+_Avoid_: Protection score, compliance
+
+## Alerting
+
+**Silence**:
+A time-limited, reasoned instruction not to email about one subject (for now, one volume collection's protection). It stops email only; the problem still shows everywhere else.
+_Avoid_: Mute, snooze, acknowledge (acknowledge is the array's own alarm action)
+
+**Baseline email**:
+The one email, sent the first time protection is judged, listing every volume collection already at warning or critical. After it, protection emails go out on changes only.
+_Avoid_: Initial report, digest
