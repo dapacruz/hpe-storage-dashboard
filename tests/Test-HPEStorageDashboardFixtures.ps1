@@ -12,8 +12,9 @@ against its fixture, the fault scenarios (failed disk, power supply fault, open 
 and their fallbacks, a rejected login), and every route. Then it starts a second dashboard with email sent to
 a fake SMTP relay inside this script, runs a clean round, switches on an alarm in the fixture plan, forces a
 detail round and checks that exactly one alert email was sent. A third dashboard drives one array's replication
-from on time to warning to critical and back through fixture faults, checking the protection route each round.
-One line per problem; exits with 1 if it found any.
+from on time to warning to critical and back through fixture faults, checking the protection route each round,
+and that a failed snapshot collection request leaves the round's protection unread. One line per problem; exits
+with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -836,13 +837,22 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
                 @{ Faults = @(); Level = 'ok'; Hours = $null }
                 @{ Faults = @('replbehind'); Level = 'warning'; Hours = 14 }
                 @{ Faults = @('replcritical'); Level = 'critical'; Hours = 30 }
+                @{ Faults = @('snaperror'); Level = 'unread'; Hours = $null }
                 @{ Faults = @(); Level = 'ok'; Hours = $null }
             )) {
             $lagScenario.Faults = $step.Faults
             Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($lagScenario)
             Invoke-DetailRound
             $label = "Replication lag with faults [$($step.Faults -join ',')]"
-            $found = @((Get-Api -Path '/api/protection').collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
+            $fleetProtection = Get-Api -Path '/api/protection'
+            if ($step.Level -eq 'unread') {
+                # A failed snapshot collection request (not a refusal to sort) leaves the round's protection unread,
+                # rather than reading every snapshot collection unsorted.
+                $unread = @($fleetProtection.errors | Where-Object -FilterScript { $_.array -eq $lagScenario.Target })
+                Assert-That -Condition ($unread.Count -eq 1 -and -not @($fleetProtection.collections).Count) -Message "${label}: protection should be unreadable, not judged from an unsorted read; errors: $(@($fleetProtection.errors | ForEach-Object -Process { $_.error }) -join '; ')"
+                continue
+            }
+            $found = @($fleetProtection.collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
             Assert-That -Condition ($found.Count -eq 1) -Message "${label}: /api/protection lists volcoll-2 $($found.Count) times"
             if ($found.Count -ne 1) { continue }
             $c = $found[0]
@@ -854,7 +864,15 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
             $counts = (Get-Api -Path '/api/status').protection
             Assert-That -Condition ($counts.warning -eq [int]($step.Level -eq 'warning') -and $counts.critical -eq [int]($step.Level -eq 'critical')) -Message "${label}: /api/status counts $($counts.warning) warning and $($counts.critical) critical"
         }
+        # A restart on the same cache judges the same protection, so its version is unchanged (the page doesn't refetch).
+        $before = (Get-Api -Path '/api/status').protection.version
         $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Start-FixtureDashboard -Work $lagWork -Scenarios @($lagScenario)
+        Wait-FirstCollection
+        $after = (Get-Api -Path '/api/status').protection.version
+        Assert-That -Condition ($before -and $after -eq $before) -Message "The protection version changed across a restart on the same cache: '$before' then '$after'"
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The replication lag run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {

@@ -40,10 +40,11 @@ function New-Schedule {
 
 # Judges -Schedule at -Now with the last replica at -Replicated, and checks the level (and the lag, in hours, when given).
 function Test-Judgement {
-    param([string]$Case, $Schedule, [string]$Replicated, [string]$Now, [string]$Level, [double]$LagHours = -1, [hashtable]$Options = @{})
+    param([string]$Case, $Schedule, [string]$Replicated, [string]$Now, [string]$Level, [double]$LagHours = -1, [hashtable]$Options = @{},
+          [System.TimeZoneInfo]$Zone = $utc)
     $script:checks++
     $last = if ($Replicated) { At $Replicated } else { $null }
-    try { $got = Get-ScheduleJudgement -Schedule $Schedule -LastReplicated $last -Now (At $Now) -TimeZone $utc @Options }
+    try { $got = Get-ScheduleJudgement -Schedule $Schedule -LastReplicated $last -Now (At $Now) -TimeZone $Zone @Options }
     catch { $script:problems.Add("${Case}: $($_.Exception.Message)"); return }
     if ($got.Level -ne $Level) { $script:problems.Add("${Case}: level is $($got.Level), expected $Level (judged lag $($got.JudgedLag) s)") }
     if ($LagHours -ge 0 -and $got.Lag -ne [long]($LagHours * 3600)) { $script:problems.Add("${Case}: lag is $($got.Lag) s, expected $($LagHours * 3600)") }
@@ -118,6 +119,19 @@ Test-Judgement 'Weekly at 2 weeks' $weekly '2026-11-29 00:00' '2026-12-13 00:00'
 # A warning factor that reaches critical: 8-hourly at 3x is 24 hours, so warning comes at 16.
 Test-Judgement '8-hourly, warning factor at the cap' $eight '2026-12-13 00:00' '2026-12-13 16:01' warning -1 @{ WarnFactor = 3 }
 Test-Judgement 'Weekly just over 2 weeks' $weekly '2026-11-29 00:00' '2026-12-13 00:01' critical
+
+# ----- Daylight saving ------------------------------------------------------------------------------------
+# On the array's clock (Pacific Time). Times below are UTC; levels follow the real time elapsed.
+$pacific = [System.TimeZoneInfo]::FindSystemTimeZoneById('America/Los_Angeles')
+# 2026-03-08: 02:00 doesn't exist (01:59 PST -> 03:00 PDT), so there's no 02:00 run. Hourly, every 4th replicated:
+# after a replica at 00:00 PST (08:00Z), the 4th run is 05:00 PDT (12:00Z). At 15:30Z, 7.5 hours on, it's on time.
+$springEvery4 = New-Schedule -Every 4
+Test-Judgement 'Spring forward, skipped hour not counted' $springEvery4 '2026-03-08 08:00' '2026-03-08 15:30' ok 7.5 -Zone $pacific
+Test-Judgement 'Spring forward, 8.5 hours on' $springEvery4 '2026-03-08 08:00' '2026-03-08 16:30' warning 8.5 -Zone $pacific
+# 2026-11-01: 01:00 happens twice (PDT, then PST). Its run is the first one, 08:00Z. After a replica at 00:00 PDT
+# (07:00Z), at 11:30Z, 4.5 hours on, an hourly schedule is critical (above 4 hours).
+Test-Judgement 'Fall back, repeated hour at its first time' (New-Schedule) '2026-11-01 07:00' '2026-11-01 11:30' critical 4.5 -Zone $pacific
+Test-Judgement 'Fall back, 3.5 hours on' (New-Schedule) '2026-11-01 07:00' '2026-11-01 10:30' warning 3.5 -Zone $pacific
 
 # ----- Never replicated ------------------------------------------------------------------------------------
 Test-Judgement 'No replicated snapshot' $six '' '2026-12-14 00:00' critical

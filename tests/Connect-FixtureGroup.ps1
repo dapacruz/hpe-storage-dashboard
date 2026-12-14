@@ -16,7 +16,8 @@ $env:HPEDASH_FIXTURE_PLAN, read at every login, so a test can rewrite it between
     { "127.0.0.1": { "fixture": "C:\\...\\tests\\fixtures\\array1", "faults": [] },
       "127.0.0.2": { "fixture": "C:\\...\\tests\\fixtures\\array3", "faults": ["disk", "alarm"] } }
 
-Faults:
+Faults (errors are thrown as the toolkit throws them: an array's refusal as its message text alone, without the
+HTTP status; a server error without a message body as PowerShell's status line):
     login   the login is rejected
     rest    every REST page fails, so the dashboard falls back to the toolkit's cmdlets
     fields  a request for chosen fields fails (the volume list then asks for every field)
@@ -26,6 +27,7 @@ Faults:
     alarm   an open critical alarm is present
     replbehind    the first replicating schedule's newest replicated snapshot collection is 14 hours old
     replcritical  the same, 30 hours old
+    snaperror     the first snapshot collection request fails (503 Service Unavailable)
 
 Event, alarm and snapshot collection times are moved forward by the age of the capture, so the newest recorded
 event always looks recent, entries don't fall out of the dashboard's -LogDays window as the fixtures get older,
@@ -65,6 +67,7 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
 
     $fixtureFolder = $Folder
     $activeFaults  = @($Faults)
+    $snapErrorSent = $false
     $manifest = Get-Content -LiteralPath (Join-Path -Path $Folder -ChildPath 'manifest.json') -Raw | ConvertFrom-Json
     $shift    = [long]([DateTimeOffset]::UtcNow - [DateTimeOffset]$manifest.captured).TotalSeconds
     $moveTime = [System.Text.RegularExpressions.MatchEvaluator] {
@@ -99,13 +102,19 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             throw "The remote server returned an error: (400) Bad Request: startRow is not supported for $resource."
         }
         if ($RequestParams.ContainsKey('fields') -and $script:activeFaults -contains 'fields') {
-            throw 'The remote server returned an error: (400) Bad Request: unknown field (fixture fault).'
+            throw 'Invalid value for parameter fields: unknown field (fixture fault).  '
         }
         if ($RequestParams.ContainsKey('sortBy') -and $script:activeFaults -contains 'sort') {
-            throw 'The remote server returned an error: (400) Bad Request: sortBy is not supported (fixture fault).'
+            throw 'Invalid value for parameter sortBy (fixture fault).  '
         }
 
-        if ($resource -eq 'snapshot_collections') { return Get-FixtureSnapshotCollection -RequestParams $RequestParams }
+        if ($resource -eq 'snapshot_collections') {
+            if ($script:activeFaults -contains 'snaperror' -and -not $script:snapErrorSent) {
+                $script:snapErrorSent = $true
+                throw 'Response status code does not indicate success: 503 (Service Unavailable) (fixture fault).'
+            }
+            return Get-FixtureSnapshotCollection -RequestParams $RequestParams
+        }
 
         $label = switch ($resource) {
             'events' { 'events-{0}' -f $RequestParams['severity'] }
