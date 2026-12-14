@@ -1,7 +1,7 @@
 // Table search. Plain text is one regex matched against every column (and the few details marked free, such as a
 // volume's description), as it always was. A field term searches one field, a column or a detail that isn't a
 // column: desc:exchange, !compression:on (rows that don't match), desc:"two words". A number field also takes a
-// comparison of its value, with an optional unit: iops:>10000, lat:>2 (ms), size:>=2TiB, conns:0. Field names are
+// comparison of its value, with an optional unit: iops:>10000, lat:>2 (ms), size:>=2TiB, conns:0, lag:>6h. Field names are
 // the column keys, their labels without spaces, and a few aliases; any unambiguous start of one works (descr:).
 // Every term must match. A list under the box suggests field names as they're typed, then the values present (or
 // a number field's examples).
@@ -86,14 +86,16 @@ const UNITS = {
   rate: byteUnits,                                  // per second: MiB/s, MB/s and MBps are all MiB
   time: { us: 1, µs: 1, ms: 1000, s: 1e6 },         // latency is kept in microseconds
   count: { '': 1, k: 1000 },
-  percent: { '': 1, '%': 1 }
+  percent: { '': 1, '%': 1 },
+  duration: { s: 1, m: 60, min: 60, h: 3600, d: 86400, w: 604800 }    // replication lag is kept in seconds
 };
 const UNIT_HELP = {
   bytes: u => `in ${u} unless a unit is given (MiB, GiB, TiB)`,
   rate: () => 'in MiB/s unless a unit is given (KiB, MiB, GiB)',
   time: () => 'in ms unless a unit is given (us, ms, s)',
   count: () => 'k for thousands',
-  percent: () => 'in %'
+  percent: () => 'in %',
+  duration: () => 'in hours unless a unit is given (m, h, d)'
 };
 const COMPARE = /^(>=|<=|>|<|=)?\s*(\d+(?:\.\d+)?|\.\d+)\s*([a-zµ%]*)(?:\/s|ps)?$/i;
 
@@ -118,8 +120,8 @@ export function numberTerm(value, field) {
   }[op];
   return { test: r => { const v = get(r); return v != null && Number.isFinite(Number(v)) && compare(Number(v)); } };
 }
-// A capacity level typed for a field that has one (freepct:warning, or its start: freepct:crit): rows at that level
-// now, not rows whose forecast merely mentions it ("Warning in 12 days").
+// A level typed for a field that has one (freepct:warning, or its start: freepct:crit; lag:warning): rows at that
+// level now, not rows whose forecast merely mentions it ("Warning in 12 days").
 const LEVELS = ['ok', 'warning', 'critical'];
 export function levelTerm(value, field) {
   const v = value.trim().toLowerCase();

@@ -33,7 +33,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000d4f",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-427",
@@ -65,7 +71,9 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": null,
+      "last_replicated_snap": null
     },
     {
       "name": "vol-393",
@@ -97,7 +105,9 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": null,
+      "last_replicated_snap": null
     },
     {
       "name": "vol-459",
@@ -129,7 +139,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000da2",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-495",
@@ -161,7 +177,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000da5",
+        "snap_name": "snap-9"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-474",
@@ -193,7 +215,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000da9",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-479",
@@ -225,7 +253,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000dac",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-504",
@@ -257,7 +291,9 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": null,
+      "last_replicated_snap": null
     },
     {
       "name": "vol-498",
@@ -289,7 +325,9 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": null,
+      "last_replicated_snap": null
     },
     {
       "name": "vol-435",
@@ -321,7 +359,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000db6",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-404",
@@ -353,7 +397,9 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": null,
+      "last_replicated_snap": null
     },
     {
       "name": "vol-387",
@@ -385,7 +431,9 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": null,
+      "last_replicated_snap": null
     },
     {
       "name": "vol-476",
@@ -417,7 +465,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000e02",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-452",
@@ -449,7 +503,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000e05",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-483",
@@ -481,7 +541,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000e08",
+        "snap_name": "snap-9"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-471",
@@ -513,7 +579,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000e0b",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-460",
@@ -545,7 +617,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000e0e",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-511",
@@ -577,7 +655,9 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": null,
+      "last_replicated_snap": null
     },
     {
       "name": "vol-462",
@@ -609,7 +689,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000e1e",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     },
     {
       "name": "vol-400",
@@ -641,7 +727,13 @@
       "description": "",
       "target_name": "iqn.2007-11.com.example:target-62",
       "dedupe_enabled": true,
-      "limit": 100
+      "limit": 100,
+      "last_snap": {
+        "snap_creation_time": 1796767200,
+        "snap_id": "04fa03000000000000000000000000000000000e21",
+        "snap_name": "snap-1"
+      },
+      "last_replicated_snap": null
     }
   ]
 }

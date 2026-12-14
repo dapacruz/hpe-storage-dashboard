@@ -1,5 +1,5 @@
 // Table columns for both views (Arrays, Volumes), CSV export, column order and visibility.
-import { $, SEV_RANK, STATUS_LABEL, TIB, countedAlarms, el, forecastInfo, hwSev, iopsText, latText, onOff, pctText, qdText, rate, rowSev, size, tib, trendInfo } from './format.js';
+import { $, SEV_RANK, STATUS_LABEL, TIB, countedAlarms, durationText, el, forecastInfo, hwSev, iopsText, latText, onOff, pctText, qdText, rate, rowSev, size, tib, trendInfo } from './format.js';
 import { state } from './state.js';
 import { visibleRows } from './filters.js';
 import { render } from './main.js';
@@ -177,8 +177,21 @@ const VOL_FIELDS = [
     csv: v => [['Deduplication', onOff(v.Dedupe) || '']] },
   { key: 'limit',       label: 'Volume limit', text: v => [v.LimitPercent != null ? v.LimitPercent + '%' : null],
     measure: { kind: 'percent', get: v => v.LimitPercent }, examples: [['limit:<100', 'limited below the full size']],
-    csv: v => [['Volume limit (% of size)', v.LimitPercent ?? '']] }
+    csv: v => [['Volume limit (% of size)', v.LimitPercent ?? '']] },
+  // Protection, judged with its volume collection (see the Protection panel): lag is the collection's replication
+  // lag (or missed snapshots' age), a volume lagging the rest of its collection its own.
+  { key: 'lag',         label: 'Replication lag', text: v => [v.ReplicationLag != null ? durationText(v.ReplicationLag) : null],
+    measure: { kind: 'duration', unit: 'h', get: v => v.ReplicationLag, level: v => ['ok', 'warning', 'critical'].includes(v.ProtectionLevel) ? v.ProtectionLevel : '' },
+    examples: [['lag:>6h', 'replicated over 6 hours ago'], ['lag:>2d', 'over 2 days'], ['lag:warning', 'at warning now'], ['lag:critical', 'at critical now']],
+    csv: v => [['Replication lag (h)', v.ReplicationLag != null ? (v.ReplicationLag / 3600).toFixed(1) : '']] },
+  { key: 'protection',  label: 'Protection level', aliases: ['prot'], text: v => [volProtection(v)],
+    csv: v => [['Protection level', volProtection(v) || '']] }
 ];
+
+// A volume's protection level in words, as the Protection panel says it: on time, warning, critical, not read,
+// synchronous, new, no snapshot schedule; null for volumes not judged (offline, replicas, in no volume collection).
+const PROTECTION_WORD = { ok: 'on time', warning: 'warning', critical: 'critical', unread: 'not read', synchronous: 'synchronous', new: 'new', none: 'no snapshot schedule' };
+export const volProtection = v => v.ProtectionLevel ? PROTECTION_WORD[v.ProtectionLevel] || v.ProtectionLevel : null;
 
 // The All fields export's last fields: what the details show that no column or field above has.
 const VOL_CSV_MORE = v => [

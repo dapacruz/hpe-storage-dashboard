@@ -179,6 +179,17 @@ $ProtectionWorstFirst = @(
 # its collection isn't synchronous) for replication lag; the schedule takes the worse, and a collection its worst
 # schedule's (none without schedules). A synchronous collection is synchronous unless a schedule missed snapshots.
 # Collections holding only downstream replicas are the partner's to judge and are left out.
+#
+# A collection's partnerHealth is its replication partner as the array reports it (paused, alive: $null when the
+# partner list didn't name it), and its reason says why it is amber or red in a few words: "behind" (replication
+# lag) or "missed snapshots", with a paused or unreachable partner given as the cause ("behind: partner paused").
+# A paused or unreachable partner of a collection that isn't behind is still given ("partner paused").
+#
+# Its impacted volumes are the volumes that are exposed: every online volume that isn't a downstream replica, in a
+# collection at warning or critical (lag: the collection's), plus any single one whose own last replicated snapshot
+# lags the newest of the rest of its collection by more than the amber margin of its most frequent replicating
+# schedule (outlier, lag: its own). Each is { name, lag, outlier }, by name. Its members are the same volumes, each
+# with the lag and level a volume search finds them by (Get-FleetProtection takes them off for /api/volumes).
 function Get-ArrayProtection {
     [CmdletBinding()]
     param(
@@ -195,6 +206,17 @@ function Get-ArrayProtection {
     $options   = @{ Now = $now; TimeZone = $zone; WarnFactor = $WarnFactor; CritFactor = $CritFactor; CritHours = $CritHours }
     $asLong    = { param($Value) if ($null -ne $Value -and "$Value" -ne '') { [long]$Value } else { $null } }
     $judgement = { param($Problem, $J) [ordered]@{ problem = $Problem; level = $J.Level; lag = $J.Lag; judgedLag = $J.JudgedLag; interval = $J.Interval; warnAt = $J.WarnAt; critAt = $J.CritAt } }
+    $byCollection = @{}
+    foreach ($v in @(Get-FieldValue -Object $Protection -Name 'Volumes')) {
+        if ($null -eq $v) { continue }
+        $vc = [string](Get-FieldValue -Object $v -Name 'Collection')
+        if (-not $byCollection.ContainsKey($vc)) { $byCollection[$vc] = [System.Collections.Generic.List[object]]::new() }
+        $byCollection[$vc].Add($v)
+    }
+    $partners  = @{}
+    foreach ($p in @(Get-FieldValue -Object $Protection -Name 'Partners')) {
+        if ($null -ne $p) { $partners[[string](Get-FieldValue -Object $p -Name 'Name')] = $p }
+    }
 
     foreach ($collection in @(Get-FieldValue -Object $Protection -Name 'Collections')) {
         if ($null -eq $collection) { continue }
@@ -243,10 +265,59 @@ function Get-ArrayProtection {
         if ($null -eq $worst) { $worst = @{ level = 'none'; problem = $null; lag = $null; judgedLag = $null; interval = $null; warnAt = $null; critAt = $null } }
         $level = $worst.level
         if ($synchronous -and $level -notin 'critical', 'warning') { $level = 'synchronous' }
+
+        $partnerName = [string](Get-FieldValue -Object $collection -Name 'Partner')
+        $health = $null
+        if ($partnerName) {
+            $reported = $partners[$partnerName]
+            $health = [ordered]@{
+                name   = $partnerName
+                paused = if ($null -ne $reported) { [bool](Get-FieldValue -Object $reported -Name 'Paused') } else { $null }
+                alive  = if ($null -ne $reported -and $null -ne (Get-FieldValue -Object $reported -Name 'Alive')) { [bool](Get-FieldValue -Object $reported -Name 'Alive') } else { $null }
+                array  = $null    # the monitored array that is the partner, and its status: set by Get-FleetProtection
+                arrayStatus = $null
+            }
+        }
+        $partnerProblem = if ($null -eq $health) { $null } elseif ($health.paused) { 'partner paused' } elseif ($false -eq $health.alive) { 'partner unreachable' } else { $null }
+        $reason = if ($level -in 'critical', 'warning') {
+            if ($worst.problem -eq 'snapshots') { 'missed snapshots' }
+            elseif ($partnerProblem) { "behind: $partnerProblem" }
+            else { 'behind' }
+        }
+        else { $partnerProblem }
+
+        # Impacted volumes. Online upstream volumes only (an offline volume or a replica isn't exposed here).
+        $exposed  = $level -in 'critical', 'warning'
+        $members  = @($byCollection[[string](Get-FieldValue -Object $collection -Name 'Name')] | Where-Object -FilterScript {
+                $null -ne $_ -and $false -ne (Get-FieldValue -Object $_ -Name 'Online') -and [string](Get-FieldValue -Object $_ -Name 'ReplicationRole') -notmatch 'downstream' } |
+                Sort-Object -Property @{ Expression = { [string](Get-FieldValue -Object $_ -Name 'Name') } })
+        $margin   = @($judged | Where-Object -FilterScript { $null -ne $_.replication } | ForEach-Object -Process { $_.replication.warnAt } | Measure-Object -Minimum)
+        $lastRepl = @($members | ForEach-Object -Process { & $asLong (Get-FieldValue -Object $_ -Name 'LastReplicated') })
+        $memberRows = for ($i = 0; $i -lt $members.Count; $i++) {
+            $own = $lastRepl[$i]
+            $outlier = $false
+            if ($null -ne $margin[0].Minimum -and $null -ne $own) {
+                $rest = @(for ($j = 0; $j -lt $members.Count; $j++) { if ($j -ne $i -and $null -ne $lastRepl[$j]) { $lastRepl[$j] } })
+                $outlier = $rest.Count -gt 0 -and (($rest | Measure-Object -Maximum).Maximum - $own) -gt $margin[0].Minimum
+            }
+            [ordered]@{
+                name    = [string](Get-FieldValue -Object $members[$i] -Name 'Name')
+                lag     = if ($outlier) { $now - $own } else { $worst.lag }
+                level   = if ($outlier -and $level -notin 'critical', 'warning') { 'warning' } else { $level }
+                outlier = $outlier
+                impacted = $exposed -or $outlier
+            }
+        }
+        $impacted = @($memberRows | Where-Object -FilterScript { $_.impacted } | ForEach-Object -Process { [ordered]@{ name = $_.name; lag = $_.lag; outlier = $_.outlier } })
+
         [ordered]@{
             array       = $Array
             name        = Get-FieldValue -Object $collection -Name 'Name'
             partner     = Get-FieldValue -Object $collection -Name 'Partner'
+            partnerHealth = $health
+            impacted    = $impacted
+            members     = @($memberRows)
+            reason      = $reason
             synchronous = $synchronous
             syncState   = if ($synchronous) { Get-FieldValue -Object $collection -Name 'SyncState' } else { $null }
             level       = $level
@@ -288,13 +359,23 @@ function Get-FleetProtection {
         $protection = Get-FieldValue -Object (Get-FieldValue -Object $row -Name 'Details') -Name 'Protection'
         if ($null -ne $protection) { [pscustomobject]@{ Array = [string]$row.Name; Protection = $protection } }
     })
-    # What was read, and the thresholds it's judged by (a restart with new ones judges again).
+    # Monitored arrays by group name, to cross-check a replication partner that is one of them: its status here.
+    $monitored = @{}
+    foreach ($row in $script:snapshot.Rows) {
+        $group = [string](Get-FieldValue -Object $row -Name 'GroupName')
+        if ($group -and $inventory.Name -contains [string]$row.Name -and -not $monitored.ContainsKey($group)) {
+            $monitored[$group] = [pscustomobject]@{ Array = [string]$row.Name; Status = [string](Get-FieldValue -Object $row -Name 'Status') }
+        }
+    }
+    # What was read, the monitored partners' status and the thresholds it's judged by (a restart with new ones judges again).
     $stamps = @($read | ForEach-Object -Process { '{0}@{1}' -f $_.Array, (Get-ProtectionCollectedAt -Protection $_.Protection).ToUnixTimeMilliseconds() })
+    $stamps += @($monitored.Keys | Sort-Object | ForEach-Object -Process { '{0}={1}:{2}' -f $_, $monitored[$_].Array, $monitored[$_].Status })
     $key = "$ProtectionWarnFactor/$ProtectionCritFactor/$ProtectionCritHours|" + ($stamps -join '|')
     if ($script:fleetProtection.Key -eq $key -and $null -ne $script:fleetProtection.Value) { return $script:fleetProtection.Value }
 
     $collections = [System.Collections.Generic.List[object]]::new()
     $errors      = [System.Collections.Generic.List[object]]::new()
+    $volumes     = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($item in $read) {
         # Protection that couldn't be read: its collections are unread, with the level they had when last read
         # (stale), so a read failure never looks like a recovery.
@@ -307,12 +388,25 @@ function Get-FleetProtection {
         }
         try {
             foreach ($collection in Get-ArrayProtection -Array $item.Array -Protection $judge -WarnFactor $ProtectionWarnFactor -CritFactor $ProtectionCritFactor -CritHours $ProtectionCritHours) {
+                # The cross-check: a partner this dashboard monitors, and whether it can read it now. Behind, with the
+                # partner reported healthy but down here, the reason says so.
+                $partnerRow = if ($null -ne $collection.partnerHealth) { $monitored[[string]$collection.partnerHealth.name] }
+                if ($null -ne $partnerRow) {
+                    $collection.partnerHealth.array       = $partnerRow.Array
+                    $collection.partnerHealth.arrayStatus = $partnerRow.Status
+                    if ($collection.reason -eq 'behind' -and $partnerRow.Status -in 'Down', 'Error', 'LoginFailed') { $collection.reason = 'behind: partner array down' }
+                }
                 if ($readError) {
                     $collection.lastLevel = $collection.level
                     $collection.level     = 'unread'
                     $collection.stale     = $true
                     $collection.error     = $readError
                 }
+                # Its volumes' lag and level, for the volume list (an unread collection's are Not read too).
+                foreach ($member in $collection.members) {
+                    $volumes[(Get-VolumeKey -Array $item.Array -Name $member.name)] = [pscustomobject]@{ Lag = $member.lag; Level = $(if ($readError) { 'unread' } else { $member.level }) }
+                }
+                $collection.Remove('members')
                 $collections.Add($collection)
             }
         }
@@ -328,8 +422,18 @@ function Get-FleetProtection {
         collections = @($collections | Sort-Object -Property ($script:ProtectionWorstFirst + @{ Expression = { $_.array } }, @{ Expression = { $_.name } }))
         errors      = $errors.ToArray()
     }
-    $script:fleetProtection = @{ Key = $key; Value = $value }
+    $script:fleetProtection = @{ Key = $key; Value = $value; Volumes = $volumes }
     $value
+}
+
+# Each judged volume's protection, by its volume key (Get-VolumeKey): Lag (seconds, $null when not known) and Level
+# (its collection's, or warning for one lagging the rest of an otherwise on-time collection). Volumes not judged
+# (offline, replicas, in no collection) aren't in it.
+function Get-VolumeProtection {
+    [CmdletBinding()]
+    param()
+    $null = Get-FleetProtection
+    $script:fleetProtection.Volumes
 }
 
 # The /api/protection JSON.

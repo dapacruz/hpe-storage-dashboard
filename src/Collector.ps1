@@ -446,7 +446,8 @@ $collector = {
                         $volumeStats = & $readRestList $toolkit 'volumes/detail' @('name', 'avg_stats_last_5mins', 'size',
                             'total_usage_bytes', 'snap_usage_uncompressed_bytes', 'num_snaps', 'num_connections', 'perfpolicy_name',
                             'online', 'pool_name', 'folder_name', 'vol_usage_uncompressed_bytes', 'encryption_cipher',
-                            'serial_number', 'volcoll_name', 'replication_role', 'description', 'target_name', 'dedupe_enabled', 'limit')
+                            'serial_number', 'volcoll_name', 'replication_role', 'description', 'target_name', 'dedupe_enabled', 'limit',
+                            'last_snap', 'last_replicated_snap')
 
                         $ri = 0.0; $wi = 0.0; $rt = 0.0; $wt = 0.0; $rl = 0.0; $wl = 0.0
                         $perVolume = foreach ($v in $volumeStats) {
@@ -526,6 +527,7 @@ $collector = {
                         # Every volume, for the table's Volumes view. Volumes without stats (offline) are listed too.
                         # Units: size is MiB on the REST API, usage in bytes; stats as above.
                         $volumeList = [System.Collections.Generic.List[object]]::new()
+                        $snapTime   = { param($Volume, [string]$Name) $snap = & $readProp $Volume $Name; if ($null -ne $snap) { (& $readProp $snap 'snap_creation_time') -as [long] } }
                         foreach ($v in $volumeStats) {
                             $st = & $readProp $v 'avg_stats_last_5mins'
                             $sizeMib = & $readProp $v 'size'
@@ -573,6 +575,9 @@ $collector = {
                                 SnapReplicated = $snapReplicated
                                 Dedupe      = & $readProp $v 'dedupe_enabled'
                                 LimitPercent = & $readProp $v 'limit'    # usage limit, % of size
+                                # When the volume's own newest snapshot, and newest replicated one, were taken (Unix seconds).
+                                LastSnapshot   = & $snapTime $v 'last_snap'
+                                LastReplicated = & $snapTime $v 'last_replicated_snap'
                                 ReadIops    = $vri; WriteIops = $vwi; ReadThroughput = $vrt; WriteThroughput = $vwt
                                 ReadLatency = $vrl; WriteLatency = $vwl
                             })
@@ -684,8 +689,9 @@ $collector = {
 
                         # Protection, judged on the server (Protection.ps1): the volume collections, their
                         # schedules, and for each schedule its newest snapshot collection and, when it replicates,
-                        # its newest replicated one (creation times in Unix seconds). Error says why it couldn't be read.
-                        $protectionInfo = [ordered]@{ CollectedAt = (Get-Date).ToString('o'); TimeZone = & $readProp $nsGroup 'timezone'; Error = $null; Collections = @(); Schedules = @() }
+                        # its newest replicated one (creation times in Unix seconds), and the replication partners'
+                        # health. Error says why it couldn't be read.
+                        $protectionInfo = [ordered]@{ CollectedAt = (Get-Date).ToString('o'); TimeZone = & $readProp $nsGroup 'timezone'; Error = $null; Collections = @(); Schedules = @(); Partners = @(); Volumes = $null }
                         try {
                             $toolkit = (Get-Command -Name Get-NSVolume -ErrorAction Stop).Module
                             # The newest snapshot collection matching -Filter: one sorted row, or (on arrays that
@@ -710,13 +716,18 @@ $collector = {
                             }
                             # Volumes per collection, upstream copies (not downstream replicas) apart: a collection with
                             # only downstream replicas belongs to the partner's protection, not this array's.
+                            # Each collection's volumes, for its impacted volumes: online or not, upstream or a replica,
+                            # and when each last replicated.
                             $upstreamCount = @{}; $volumeCount = @{}
+                            $collectionVolumes = [System.Collections.Generic.List[object]]::new()
                             foreach ($v in @($volumeList)) {
                                 if ($null -eq $v -or -not $v.Collection) { continue }
                                 $vcKey = [string]$v.Collection
+                                $collectionVolumes.Add([ordered]@{ Name = $v.Name; Collection = $vcKey; Online = $v.Online; ReplicationRole = $v.ReplicationRole; LastReplicated = $v.LastReplicated })
                                 $volumeCount[$vcKey] = 1 + [int]$volumeCount[$vcKey]
                                 if ([string]$v.ReplicationRole -notmatch 'downstream') { $upstreamCount[$vcKey] = 1 + [int]$upstreamCount[$vcKey] }
                             }
+                            if ($null -ne $volumeList) { $protectionInfo.Volumes = $collectionVolumes.ToArray() }
                             $protectionInfo.Collections = @(foreach ($vc in (& $readRestList $toolkit 'volume_collections/detail' @('id', 'name', 'replication_partner', 'replication_type', 'synchronous_replication_state'))) {
                                 $vcName = [string](& $readProp $vc 'name')
                                 [ordered]@{
@@ -750,6 +761,9 @@ $collector = {
                                     LastSnapshot   = & $readNewest @{ sched_id = $schedId }
                                     LastReplicated = if ($partner) { & $readNewest @{ sched_id = $schedId; repl_status = 'completed' } } else { $null }
                                 }
+                            })
+                            $protectionInfo.Partners = @(foreach ($rp in (& $readRestList $toolkit 'replication_partners/detail' @('id', 'name', 'paused', 'is_alive'))) {
+                                [ordered]@{ Name = & $readProp $rp 'name'; Paused = & $readProp $rp 'paused'; Alive = & $readProp $rp 'is_alive' }
                             })
                         }
                         catch {

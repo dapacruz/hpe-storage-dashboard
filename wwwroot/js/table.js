@@ -437,6 +437,7 @@ export async function loadVolumes(force) {
                SizeBytes: x.size, UsedBytes: x.used, WrittenBytes: x.wr, SnapBytes: x.snap, Snaps: x.snaps, Connections: x.conns, At: x.at * 1000,
                Encryption: x.enc, Serial: x.sn, Collection: x.vc, ReplicationRole: x.rr, ReplicationPartner: x.rp,
                Description: x.desc, Target: x.tgt, Compression: x.cmp, Dedupe: x.dd, LimitPercent: x.lim,
+               ReplicationLag: x.lag, ProtectionLevel: x.pl,
                ReadIops: x.ri, WriteIops: x.wi, ReadThroughput: x.rt, WriteThroughput: x.wt, ReadLatency: x.rl, WriteLatency: x.wl,
                spark: addQd({ iops: sr[0], tp: sr[1], lat: sr[2], iopsNow: iops, tpNow: tp, latNow: lat }) };
     });

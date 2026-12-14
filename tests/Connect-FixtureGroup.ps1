@@ -25,13 +25,19 @@ HTTP status; a server error without a message body as PowerShell's status line):
     disk    the first disk reports failed
     psu     the first shelf reports a power supply fault
     alarm   an open critical alarm is present
-    replbehind    the first replicating schedule's newest replicated snapshot collection is 14 hours old
+    replbehind    the first replicating schedule of a periodic collection: its newest replicated snapshot collection
+                  is 14 hours old
     replcritical  the same, 30 hours old
+    partnerpaused the partner that schedule replicates to is paused, so its replication stopped 14 hours ago
+    partnerdown   the same partner isn't alive (unreachable), its replication likewise stopped 14 hours ago
+    vollag        the first online volume replicating from that schedule's collection last replicated 30 hours ago
+                  (its own last replicated snapshot; the collection's snapshot collections are unchanged)
+    replica       the last online volume replicating from that collection reports itself a downstream replica
     snaperror     the first snapshot collection request fails (503 Service Unavailable)
     snapmissed    the first schedule's newest snapshot collection is 3 hours old (and its replicas no newer)
     protread      every volume collection request fails (503 Service Unavailable), so protection can't be read
 
-Event, alarm and snapshot collection times are moved forward by the age of the capture, so the newest recorded
+Event, alarm, snapshot collection and volume snapshot times are moved forward by the age of the capture, so the newest recorded
 event always looks recent, entries don't fall out of the dashboard's -LogDays window as the fixtures get older,
 and snapshots stay on schedule. Snapshot collections are answered from one page, filtered by sched_id and
 repl_status, newest first, and cut to pageSize, as the array would.
@@ -82,7 +88,7 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
         param([string]$File)
         $path = Join-Path -Path $script:fixtureFolder -ChildPath $File
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-        $text = [regex]::Replace((Get-Content -LiteralPath $path -Raw), '"(timestamp|onset_time|creation_time)":\s*(\d{9,11})\b', $script:moveTime)
+        $text = [regex]::Replace((Get-Content -LiteralPath $path -Raw), '"(timestamp|onset_time|creation_time|snap_creation_time)":\s*(\d{9,11})\b', $script:moveTime)
         , (ConvertFrom-Json -InputObject $text -NoEnumerate)
     }
 
@@ -121,6 +127,8 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             return Get-FixtureSnapshotCollection -RequestParams $RequestParams
         }
 
+        if ($resource -eq 'replication_partners') { return Get-FixturePartner }
+
         $label = switch ($resource) {
             'events' { 'events-{0}' -f $RequestParams['severity'] }
             'volumes' { if ($RequestParams.ContainsKey('fields')) { 'volumes-fields' } else { 'volumes' } }
@@ -138,12 +146,55 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
         if ($rows.Count) {
             if ($resource -eq 'disks' -and $script:activeFaults -contains 'disk') { $rows[0].state = 'failed' }
             if ($resource -eq 'shelves' -and $script:activeFaults -contains 'psu') { $rows[0].psu_overall_status = 'Failed' }
+            if ($resource -eq 'volumes') { Set-FixtureVolumeFault -Rows $rows }
         }
         $page
     }
 
+    # The schedule the replication faults act on: the first replicating schedule of a periodic (not synchronous)
+    # volume collection, with its collection's name. $null when there's none.
+    function Get-FixtureBehindSchedule {
+        $periodic = @{}
+        foreach ($vc in @((Read-Fixture -File 'rest-volume_collections-0.json').data)) {
+            if ($vc.replication_type -ne 'synchronous') { $periodic[[string]$vc.id] = [string]$vc.name }
+        }
+        $schedule = @((Read-Fixture -File 'rest-protection_schedules-0.json').data | Where-Object -FilterScript {
+                $_.downstream_partner -and $periodic.ContainsKey([string]$_.volcoll_or_prottmpl_id) }) | Select-Object -First 1
+        if ($null -eq $schedule) { return $null }
+        [pscustomobject]@{ Id = $schedule.id; Partner = $schedule.downstream_partner; Collection = $periodic[[string]$schedule.volcoll_or_prottmpl_id] }
+    }
+
+    # The replication partners, with the one the replication faults act on paused (partnerpaused) or not alive
+    # (partnerdown).
+    function Get-FixturePartner {
+        $page = Read-Fixture -File 'rest-replication_partners-0.json'
+        if ($null -eq $page) { throw 'No fixture for replication_partners/detail.' }
+        $behind = Get-FixtureBehindSchedule
+        foreach ($row in @($page.data)) {
+            if ($null -eq $behind -or $row.name -ne $behind.Partner) { continue }
+            if ($script:activeFaults -contains 'partnerpaused') { $row.paused = $true }
+            if ($script:activeFaults -contains 'partnerdown') { $row.is_alive = $false }
+        }
+        $page
+    }
+
+    # vollag and replica on a volume page: the online volumes replicating from the faulted schedule's collection.
+    function Set-FixtureVolumeFault {
+        param([object[]]$Rows)
+        if (-not ($script:activeFaults -contains 'vollag' -or $script:activeFaults -contains 'replica')) { return }
+        $behind = Get-FixtureBehindSchedule
+        if ($null -eq $behind) { return }
+        $members = @($Rows | Where-Object -FilterScript { $_.volcoll_name -eq $behind.Collection -and $_.online -and "$($_.replication_role)" -match 'upstream' })
+        if (-not $members.Count) { return }
+        if ($script:activeFaults -contains 'vollag') {
+            $members[0].last_replicated_snap.snap_creation_time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 30 * 3600
+        }
+        if ($script:activeFaults -contains 'replica') { $members[-1].replication_role = 'periodic_snapshot_downstream' }
+    }
+
     # Snapshot collections matching the request's sched_id and repl_status, newest first, at most pageSize of them.
-    # Under replbehind/replcritical, the first replicating schedule's replicated ones are 14/30 hours old; under
+    # Under replbehind/replcritical, the faulted schedule's replicated ones are 14/30 hours old (14 under
+    # partnerpaused and partnerdown too); under
     # snapmissed, the first schedule's are all 3 hours old.
     function Get-FixtureSnapshotCollection {
         param([hashtable]$RequestParams)
@@ -151,10 +202,12 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
         foreach ($filter in 'sched_id', 'repl_status') {
             if ($RequestParams.ContainsKey($filter)) { $rows = @($rows | Where-Object -FilterScript { [string]$_.$filter -eq [string]$RequestParams[$filter] }) }
         }
-        $age = if ($script:activeFaults -contains 'replcritical') { 30 } elseif ($script:activeFaults -contains 'replbehind') { 14 } else { 0 }
+        $age = if ($script:activeFaults -contains 'replcritical') { 30 }
+               elseif (@($script:activeFaults | Where-Object -FilterScript { $_ -in 'replbehind', 'partnerpaused', 'partnerdown' }).Count) { 14 }
+               else { 0 }
         if ($age -and $RequestParams['repl_status'] -eq 'completed') {
-            $behind = @((Read-Fixture -File 'rest-protection_schedules-0.json').data | Where-Object -FilterScript { $_.downstream_partner }) | Select-Object -First 1
-            if ($null -ne $behind -and $RequestParams['sched_id'] -eq $behind.id) {
+            $behind = Get-FixtureBehindSchedule
+            if ($null -ne $behind -and $RequestParams['sched_id'] -eq $behind.Id) {
                 $rows = @($rows | Select-Object -First 1)
                 foreach ($row in $rows) { $row.creation_time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $age * 3600 }
             }
