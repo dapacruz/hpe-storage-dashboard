@@ -250,6 +250,9 @@ function Invoke-DashboardRequest {
                 if ($request.QueryString['refresh'] -eq '1') { Start-ArrayCollection -IncludeDetails }
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-StatusJson)
             }
+            '/api/protection' {
+                Send-HttpResponse -Context $Context -ContentType $json -Body (Get-ProtectionJson)
+            }
             '/api/events' {
                 $days = Get-QueryDays -Request $request -Maximum $EventDays
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-EventsJson -Days $days)

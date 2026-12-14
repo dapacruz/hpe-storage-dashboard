@@ -81,6 +81,18 @@ Passed to -SummaryEmailFormat: Pdf (default) or Word.
 .PARAMETER SummaryMailTo
 Passed to -SummaryMailTo, the monthly email's recipients. Defaults to -MailTo.
 
+.PARAMETER ProtectionWarnFactor
+Passed to -ProtectionWarnFactor: replication lag above this many times the schedule's interval is a warning.
+Defaults to the dashboard's (2).
+
+.PARAMETER ProtectionCritFactor
+Passed to -ProtectionCritFactor: replication lag above this many times the interval is critical. Defaults to
+the dashboard's (4).
+
+.PARAMETER ProtectionCritHours
+Passed to -ProtectionCritHours: replication lag above this many hours is critical (twice this for schedules that
+replicate every half this many hours or less often). Defaults to the dashboard's (24).
+
 .PARAMETER TaskName
 Defaults to HPEStorageDashboard.
 
@@ -153,6 +165,15 @@ param(
 
     [string[]]$SummaryMailTo,
 
+    [ValidateRange(1.1, 100)]
+    [double]$ProtectionWarnFactor,
+
+    [ValidateRange(1.2, 200)]
+    [double]$ProtectionCritFactor,
+
+    [ValidateRange(1, 8760)]
+    [double]$ProtectionCritHours,
+
     [ValidateNotNullOrEmpty()]
     [string]$TaskName = 'HPEStorageDashboard',
 
@@ -205,6 +226,14 @@ if ($SummaryEmailDay) {
     if (-not ($SmtpServer -and $MailTo)) { throw 'The monthly summary email (-SummaryEmailDay) needs -SmtpServer and -MailTo.' }
     $argumentLine += ' -SummaryEmailDay {0} -SummaryEmailTime {1} -SummaryEmailFormat {2}' -f $SummaryEmailDay, $SummaryEmailTime, $SummaryEmailFormat
     if ($SummaryMailTo) { $argumentLine += ' -SummaryMailTo "{0}"' -f ($SummaryMailTo -join ',') }
+}
+
+# Protection thresholds, only those given (the dashboard has its own defaults). Invariant culture, so a decimal
+# factor isn't written with a comma.
+foreach ($threshold in 'ProtectionWarnFactor', 'ProtectionCritFactor', 'ProtectionCritHours') {
+    if ($PSBoundParameters.ContainsKey($threshold)) {
+        $argumentLine += ' -{0} {1}' -f $threshold, ([double]$PSBoundParameters[$threshold]).ToString([cultureinfo]::InvariantCulture)
+    }
 }
 
 $action = New-ScheduledTaskAction -Execute $pwsh -Argument $argumentLine -WorkingDirectory $ScriptDirectory

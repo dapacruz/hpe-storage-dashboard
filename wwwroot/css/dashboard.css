@@ -756,3 +756,10 @@ button.kvsearch:hover { background: var(--hover); color: var(--text); }
 .sumstatus { margin-right: auto; font-size: 12px; color: var(--muted); }
 .sumstatus.good { color: var(--ok); }
 .sumstatus.bad { color: var(--crit); }
+
+/* Protection panel: the header count and each collection's level in its colors. */
+.prot .events-head .count.warn { background: var(--warn-soft); color: var(--warn); }
+.prot .events-head .count.crit { background: var(--crit-soft); color: var(--crit); }
+.prot-list .sub { color: var(--muted); font-size: 12px; }
+.prot-list .sub.warn { color: var(--warn); } .prot-list .sub.crit { color: var(--crit); }
+.prot-list .obj { font-weight: 600; }

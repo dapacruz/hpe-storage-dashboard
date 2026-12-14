@@ -1,0 +1,106 @@
+{
+  "startRow": 0,
+  "endRow": 9,
+  "totalRows": 9,
+  "data": [
+    {
+      "id": "id-snapcoll-1-0",
+      "name": "volcoll-4-sched-6h-1-0",
+      "volcoll_id": "id-volcoll-4",
+      "volcoll_name": "volcoll-4",
+      "sched_id": "id-sched-1",
+      "sched_name": "sched-6h-1",
+      "creation_time": 1796777109,
+      "is_replica": false,
+      "repl_status": "in_progress"
+    },
+    {
+      "id": "id-snapcoll-2-0",
+      "name": "volcoll-5-sched-1d-2-0",
+      "volcoll_id": "id-volcoll-5",
+      "volcoll_name": "volcoll-5",
+      "sched_id": "id-sched-2",
+      "sched_name": "sched-1d-2",
+      "creation_time": 1796777109,
+      "is_replica": false,
+      "repl_status": "in_progress"
+    },
+    {
+      "id": "id-snapcoll-3-0",
+      "name": "volcoll-8-sched-1h-3-0",
+      "volcoll_id": "id-volcoll-8",
+      "volcoll_name": "volcoll-8",
+      "sched_id": "id-sched-3",
+      "sched_name": "sched-1h-3",
+      "creation_time": 1796777109,
+      "is_replica": false,
+      "repl_status": ""
+    },
+    {
+      "id": "id-snapcoll-3-1",
+      "name": "volcoll-8-sched-1h-3-1",
+      "volcoll_id": "id-volcoll-8",
+      "volcoll_name": "volcoll-8",
+      "sched_id": "id-sched-3",
+      "sched_name": "sched-1h-3",
+      "creation_time": 1796773509,
+      "is_replica": false,
+      "repl_status": ""
+    },
+    {
+      "id": "id-snapcoll-3-2",
+      "name": "volcoll-8-sched-1h-3-2",
+      "volcoll_id": "id-volcoll-8",
+      "volcoll_name": "volcoll-8",
+      "sched_id": "id-sched-3",
+      "sched_name": "sched-1h-3",
+      "creation_time": 1796769909,
+      "is_replica": false,
+      "repl_status": ""
+    },
+    {
+      "id": "id-snapcoll-1-1",
+      "name": "volcoll-4-sched-6h-1-1",
+      "volcoll_id": "id-volcoll-4",
+      "volcoll_name": "volcoll-4",
+      "sched_id": "id-sched-1",
+      "sched_name": "sched-6h-1",
+      "creation_time": 1796755509,
+      "is_replica": false,
+      "repl_status": "completed"
+    },
+    {
+      "id": "id-snapcoll-1-2",
+      "name": "volcoll-4-sched-6h-1-2",
+      "volcoll_id": "id-volcoll-4",
+      "volcoll_name": "volcoll-4",
+      "sched_id": "id-sched-1",
+      "sched_name": "sched-6h-1",
+      "creation_time": 1796733909,
+      "is_replica": false,
+      "repl_status": "completed"
+    },
+    {
+      "id": "id-snapcoll-2-1",
+      "name": "volcoll-5-sched-1d-2-1",
+      "volcoll_id": "id-volcoll-5",
+      "volcoll_name": "volcoll-5",
+      "sched_id": "id-sched-2",
+      "sched_name": "sched-1d-2",
+      "creation_time": 1796690709,
+      "is_replica": false,
+      "repl_status": "completed"
+    },
+    {
+      "id": "id-snapcoll-2-2",
+      "name": "volcoll-5-sched-1d-2-2",
+      "volcoll_id": "id-volcoll-5",
+      "volcoll_name": "volcoll-5",
+      "sched_id": "id-sched-2",
+      "sched_name": "sched-1d-2",
+      "creation_time": 1796604309,
+      "is_replica": false,
+      "repl_status": "completed"
+    }
+  ]
+}

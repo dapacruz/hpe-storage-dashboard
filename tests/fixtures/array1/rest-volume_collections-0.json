@@ -6,12 +6,14 @@
     {
       "id": "id-volcoll-1",
       "name": "volcoll-1",
-      "replication_partner": ""
+      "replication_partner": "",
+      "replication_type": "periodic_snapshot"
     },
     {
       "id": "id-volcoll-2",
       "name": "volcoll-2",
-      "replication_partner": "replication-partner-1"
+      "replication_partner": "replication-partner-1",
+      "replication_type": "periodic_snapshot"
     }
   ]
 }

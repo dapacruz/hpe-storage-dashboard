@@ -9,7 +9,11 @@ Runs Start-HPEStorageDashboard.ps1 in a second PowerShell process on a free port
 tests\Connect-FixtureGroup.ps1 in place of Connect-HPEGroup.ps1, so every array is a folder of recorded
 responses and nothing real is contacted. It waits for the first collection, then checks each array's row
 against its fixture, the fault scenarios (failed disk, power supply fault, open critical alarm, REST failures
-and their fallbacks, a rejected login), and every route. One line per problem; exits with 1 if it found any.
+and their fallbacks, a rejected login), and every route. Then it starts a second dashboard with email sent to
+a fake SMTP relay inside this script, runs a clean round, switches on an alarm in the fixture plan, forces a
+detail round and checks that exactly one alert email was sent. A third dashboard drives one array's replication
+from on time to warning to critical and back through fixture faults, checking the protection route each round.
+One line per problem; exits with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -93,22 +97,232 @@ if ($targets.Count -lt $scenarios.Count) {
 }
 for ($i = 0; $i -lt $scenarios.Count; $i++) { $scenarios[$i].Target = $targets[$i] }
 
-# ----- Start the server ------------------------------------------------------------------------------------
+# ----- Harness ---------------------------------------------------------------------------------------------
+# Start-FixtureDashboard runs the dashboard in a second process against a fixture plan; Get-Page, Get-Api and
+# Wait-Until talk to the one last started ($dashboard). Set-FixturePlan rewrites the plan between rounds,
+# Invoke-DetailRound runs a detail round now, and the fake SMTP relay captures what the dashboard emails.
+
+$dashboard = $null
+
+function Set-FixturePlan {
+    # Which fixture and faults each scenario's target replays. The fixture connect script reads the plan at every
+    # login, so a rewrite takes effect with the next round.
+    param([string]$Path, [object[]]$Scenarios)
+    $plan = [ordered]@{}
+    foreach ($scenario in $Scenarios) {
+        $plan[$scenario.Target] = @{ fixture = (Join-Path -Path $FixturePath -ChildPath $scenario.Fixture); faults = @($scenario.Faults) }
+    }
+    Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $plan -Depth 5)
+}
+
+function Start-FixtureDashboard {
+    # Starts the dashboard on a free port, its runtime files in $Work (seed any of them first) and its output in
+    # $Work\server.log, monitoring each scenario's target. -Arguments is added to its command line. Sets $dashboard
+    # (Process, Base URL, Log, PlanFile).
+    param([string]$Work, [object[]]$Scenarios, [string]$Arguments = '')
+
+    $planFile = Join-Path -Path $Work -ChildPath 'plan.json'
+    $mapFile  = Join-Path -Path $Work -ChildPath 'map.psd1'
+    Set-FixturePlan -Path $planFile -Scenarios $Scenarios
+    Set-Content -LiteralPath $mapFile -Value ("@{`n" + (($Scenarios | ForEach-Object -Process { "    '$($_.Target)' = 'Nimble'`n" }) -join '') + '}')
+    $env:HPEDASH_FIXTURE_PLAN = $planFile
+
+    $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $probe.Start()
+    $port = $probe.LocalEndpoint.Port
+    $probe.Stop()
+
+    $quote  = { param([string]$Text) "'" + $Text.Replace("'", "''") + "'" }
+    $data   = { param([string]$Name) & $quote (Join-Path -Path $Work -ChildPath $Name) }
+    $runner = Join-Path -Path $Work -ChildPath 'run.ps1'
+    Set-Content -LiteralPath $runner -Value @"
+`$credential = [pscredential]::new('fixture', (ConvertTo-SecureString -String 'fixture' -AsPlainText -Force))
+& $(& $quote (Join-Path -Path $appRoot -ChildPath 'Start-HPEStorageDashboard.ps1')) -Credential `$credential -Port $port ``
+    -MappingFile $(& $quote $mapFile) -ConnectScript $(& $quote (Join-Path -Path $PSScriptRoot -ChildPath 'Connect-FixtureGroup.ps1')) ``
+    -PingCount 1 -PingTimeoutMilliseconds 500 -ConnectAttempts 1 -LogTimeoutSeconds 60 ``
+    -CacheFile $(& $data 'cache.json') -HistoryFile $(& $data 'history.json') -LogCacheFile $(& $data 'logs.json') ``
+    -PerfHistoryFile $(& $data 'perf.json') -VolumePerfFile $(& $data 'volperf.json') -VolumeHistoryFile $(& $data 'volhist.bin') ``
+    -EventFile $(& $data 'events.json') -SummaryNotesFile $(& $data 'summary-notes.json') -LogPath $(& $data 'log') $Arguments
+"@
+
+    $log     = Join-Path -Path $Work -ChildPath 'server.log'
+    $process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-File', $runner `
+        -RedirectStandardOutput $log -RedirectStandardError (Join-Path -Path $Work -ChildPath 'server.err') -PassThru
+    $script:dashboard = [pscustomobject]@{ Process = $process; Base = "http://localhost:$port"; Log = $log; PlanFile = $planFile }
+}
+
+function Stop-FixtureDashboard {
+    param($Dashboard)
+    if (-not $Dashboard.Process.HasExited) { Stop-Process -Id $Dashboard.Process.Id -Force }
+    $null = $Dashboard.Process.WaitForExit(5000)
+}
+
+function Get-Page {
+    param([string]$Path, [string]$Method = 'GET')
+    Invoke-WebRequest -Uri ($script:dashboard.Base + $Path) -Method $Method -SkipHttpErrorCheck -TimeoutSec 30
+}
+
+function Get-Api {
+    param([string]$Path)
+    $response = Get-Page -Path $Path
+    Assert-That -Condition ($response.StatusCode -eq 200) -Message "$Path answered $($response.StatusCode)"
+    if ($response.StatusCode -eq 200) { , ($response.Content | ConvertFrom-Json -NoEnumerate) }
+}
+
+function Wait-Until {
+    param([scriptblock]$Condition, [string]$What)
+    $deadline = [DateTime]::UtcNow.AddSeconds($script:timeout)
+    $server   = $script:dashboard.Process
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($server.HasExited) { throw "The dashboard stopped (exit code $($server.ExitCode)) while waiting for $What. See $($script:dashboard.Log)" }
+        try { if (& $Condition) { return } } catch { Write-Verbose "Waiting for ${What}: $($_.Exception.Message)" }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "Timed out after $script:timeout s waiting for $What. See $($script:dashboard.Log)"
+}
+
+function Wait-FirstCollection {
+    Wait-Until -What 'the server to start' -Condition { (Get-Page -Path '/api/status').StatusCode -eq 200 }
+    Wait-Until -What 'the first collection' -Condition {
+        $now = (Get-Page -Path '/api/status').Content | ConvertFrom-Json
+        -not $now.collecting -and -not @($now.arrays | Where-Object -FilterScript { $_.Status -eq 'Checking' }).Count
+    }
+}
+
+function Invoke-DetailRound {
+    # Starts a detail round now, as the page's Refresh button does, and waits until it has landed. A round already
+    # running is left to finish first: it may not be a detail round, and it logged in before any plan rewrite.
+    Wait-Until -What 'the round in progress' -Condition { -not ((Get-Page -Path '/api/status').Content | ConvertFrom-Json).collecting }
+    $asked = [DateTimeOffset]::Now
+    Wait-Until -What 'a detail round' -Condition {
+        $now    = (Get-Page -Path '/api/status').Content | ConvertFrom-Json
+        $landed = @($now.arrays | Where-Object -FilterScript { $_.DetailsAt -and [DateTimeOffset]$_.DetailsAt -gt $asked }).Count
+        if ($now.collecting) { return $false }
+        if ($landed) { return $true }
+        $null = Get-Page -Path '/api/status?refresh=1'
+        $false
+    }
+}
+
+function Start-FakeSmtpRelay {
+    # An SMTP relay on a free loopback port (.Port) that accepts every message and keeps it, for Get-RelayMessage.
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $captured = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+    $job = Start-ThreadJob -Name 'FakeSmtpRelay' -ScriptBlock {
+        $Listener = $using:listener
+        $Captured = $using:captured
+        while ($true) {
+            try { $client = $Listener.AcceptTcpClient() } catch { return }    # Stop-FakeSmtpRelay stopped the listener
+            try {
+                $stream = $client.GetStream()
+                $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::Latin1)
+                $writer = [System.IO.StreamWriter]::new($stream, [System.Text.Encoding]::Latin1)
+                $writer.NewLine = "`r`n"; $writer.AutoFlush = $true
+                $writer.WriteLine('220 localhost fake relay')
+                $from = $null; $to = [System.Collections.Generic.List[string]]::new()
+                while ($null -ne ($line = $reader.ReadLine())) {
+                    if ($line -match '^(EHLO|HELO)\b') { $writer.WriteLine('250 localhost') }
+                    elseif ($line -match '^MAIL FROM:\s*<?([^>\s]*)') { $from = $Matches[1]; $to.Clear(); $writer.WriteLine('250 OK') }
+                    elseif ($line -match '^RCPT TO:\s*<?([^>\s]*)') { $to.Add($Matches[1]); $writer.WriteLine('250 OK') }
+                    elseif ($line -match '^DATA\b') {
+                        $writer.WriteLine('354 End data with <CR><LF>.<CR><LF>')
+                        $raw = [System.Text.StringBuilder]::new()
+                        while ($null -ne ($dataLine = $reader.ReadLine()) -and $dataLine -ne '.') {
+                            [void]$raw.Append($(if ($dataLine.StartsWith('..')) { $dataLine.Substring(1) } else { $dataLine })).Append("`r`n")
+                        }
+                        $Captured.Enqueue([pscustomobject]@{ From = $from; Recipients = $to.ToArray(); Raw = $raw.ToString() })
+                        $writer.WriteLine('250 OK')
+                    }
+                    elseif ($line -match '^QUIT\b') { $writer.WriteLine('221 Bye'); break }
+                    else { $writer.WriteLine('250 OK') }
+                }
+            }
+            catch { Write-Verbose "Fake SMTP relay connection failed: $($_.Exception.Message)" }
+            finally { $client.Dispose() }
+        }
+    }
+    [pscustomobject]@{ Port = $listener.LocalEndpoint.Port; Listener = $listener; Captured = $captured; Job = $job }
+}
+
+function Stop-FakeSmtpRelay {
+    param($Relay)
+    if ($null -eq $Relay) { return }
+    $Relay.Listener.Stop()
+    $null = Wait-Job -Job $Relay.Job -Timeout 5
+    Remove-Job -Job $Relay.Job -Force
+}
+
+function ConvertFrom-MimeText {
+    # A MIME part's body as text: transfer encoding (base64, quoted-printable) undone, then decoded in its charset.
+    param([string]$Text, [string]$TransferEncoding, [string]$Charset)
+    $bytes = switch -Regex ($TransferEncoding) {
+        '^base64$' { [Convert]::FromBase64String(($Text -replace '\s', '')) }
+        '^quoted-printable$' {
+            $t = $Text -replace "=`r`n", ''
+            $list = [System.Collections.Generic.List[byte]]::new()
+            for ($i = 0; $i -lt $t.Length; $i++) {
+                if ($t[$i] -eq '=' -and $i + 2 -lt $t.Length -and $t.Substring($i + 1, 2) -match '^[0-9A-Fa-f]{2}$') {
+                    $list.Add([Convert]::ToByte($t.Substring($i + 1, 2), 16)); $i += 2
+                }
+                else { $list.Add([byte][char]$t[$i]) }
+            }
+            , $list.ToArray()
+        }
+        default { [System.Text.Encoding]::Latin1.GetBytes($Text) }
+    }
+    $encoding = try { [System.Text.Encoding]::GetEncoding($(if ($Charset) { $Charset } else { 'utf-8' })) } catch { [System.Text.Encoding]::UTF8 }
+    $encoding.GetString([byte[]]$bytes)
+}
+
+function Read-MimeEntity {
+    # The text/plain and text/html parts of a MIME entity (a whole message or one part of a multipart), with its
+    # headers (lower-case names, folded lines joined).
+    param([string]$Text)
+    $split   = $Text.IndexOf("`r`n`r`n")
+    $head    = if ($split -ge 0) { $Text.Substring(0, $split) } else { $Text }
+    $body    = if ($split -ge 0) { $Text.Substring($split + 4) } else { '' }
+    $headers = @{}
+    foreach ($line in ($head -replace "`r`n[ `t]+", ' ') -split "`r`n") {
+        if ($line -match '^([^:]+):\s*(.*)$') { $headers[$Matches[1].ToLowerInvariant()] = $Matches[2] }
+    }
+    $type     = [string]$headers['content-type']
+    $entity   = [pscustomobject]@{ Headers = $headers; Text = $null; Html = $null }
+    if ($type -match '^multipart/.*boundary="?([^";]+)"?') {
+        $parts = $body -split ('(?m)^--' + [regex]::Escape($Matches[1]) + '(?:--)?\s*$')
+        foreach ($part in $parts | Select-Object -Skip 1) {
+            if (-not $part.Trim()) { continue }
+            $inner = Read-MimeEntity -Text ($part -replace '^\r?\n', '')
+            if ($null -eq $entity.Text) { $entity.Text = $inner.Text }
+            if ($null -eq $entity.Html) { $entity.Html = $inner.Html }
+        }
+        return $entity
+    }
+    $charset = if ($type -match 'charset="?([^";]+)"?') { $Matches[1] } else { $null }
+    $content = ConvertFrom-MimeText -Text $body -TransferEncoding ([string]$headers['content-transfer-encoding']).Trim().ToLowerInvariant() -Charset $charset
+    if ($type -match '^text/html') { $entity.Html = $content } else { $entity.Text = $content }
+    $entity
+}
+
+function Get-RelayMessage {
+    # Every message the fake relay has received, oldest first: From and Recipients (the SMTP envelope), Subject,
+    # Body (the plain text part), Html (the HTML part) and Raw.
+    param($Relay)
+    foreach ($message in $Relay.Captured.ToArray()) {
+        $entity  = Read-MimeEntity -Text $message.Raw
+        $subject = [regex]::Replace(([string]$entity.Headers['subject'] -replace '\?=\s+=\?', '?==?'), '=\?([^?]+)\?([BbQq])\?([^?]*)\?=', {
+                param($m)
+                if ($m.Groups[2].Value -in 'B', 'b') { ConvertFrom-MimeText -Text $m.Groups[3].Value -TransferEncoding 'base64' -Charset $m.Groups[1].Value }
+                else { ConvertFrom-MimeText -Text ($m.Groups[3].Value -replace '_', ' ') -TransferEncoding 'quoted-printable' -Charset $m.Groups[1].Value }
+            })
+        [pscustomobject]@{ From = $message.From; Recipients = $message.Recipients; Subject = $subject; Body = $entity.Text; Html = $entity.Html; Raw = $message.Raw }
+    }
+}
+
+# ----- Main dashboard --------------------------------------------------------------------------------------
 
 $work = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('hpedash-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $null = New-Item -Path $work -ItemType Directory
-
-$plan = [ordered]@{}
-$map  = [System.Text.StringBuilder]::new("@{`n")
-foreach ($scenario in $scenarios) {
-    $plan[$scenario.Target] = @{ fixture = (Join-Path -Path $FixturePath -ChildPath $scenario.Fixture); faults = @($scenario.Faults) }
-    $null = $map.AppendLine("    '$($scenario.Target)' = 'Nimble'")
-}
-$null = $map.AppendLine('}')
-$planFile = Join-Path -Path $work -ChildPath 'plan.json'
-$mapFile  = Join-Path -Path $work -ChildPath 'map.psd1'
-Set-Content -LiteralPath $planFile -Value (ConvertTo-Json -InputObject $plan -Depth 5)
-Set-Content -LiteralPath $mapFile -Value $map.ToString()
 
 # The event timeline starts with the seeded events in tests\fixtures\dashboard-events.json, oldest first as the
 # dashboard keeps them, each on the first target that replays its fixture (events for a fixture with no target
@@ -155,10 +369,12 @@ finally { $volWriter.Dispose(); $volFile.Dispose() }
 
 # The fleet's figures from 30 days ago, for the fleet summary's month over month.
 $monthAgo = (Get-Date).AddDays(-30).ToString('yyyy-MM-dd')
+$monthAgoFleet = [ordered]@{
+    date = $monthAgo; arrays = 1; capacityBytes = 100TB; usedBytes = 40TB; savedBytes = 10TB; ratio = 1.5; iops = 1000
+    throughput = 1e8; unprotectedPct = 5; attentionNow = 0; attentionPlan = 1; behind = 0; supportCases = 3
+}
 Set-Content -LiteralPath (Join-Path -Path $work -ChildPath 'summary-notes.json') -Value (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
-            version = 1; arrays = @{}
-            fleet   = @([ordered]@{ date = $monthAgo; arrays = 1; capacityBytes = 100TB; usedBytes = 40TB; savedBytes = 10TB; ratio = 1.5; iops = 1000
-                    throughput = 1e8; unprotectedPct = 5; attentionNow = 0; attentionPlan = 1; behind = 0; supportCases = 3 })
+            version = 1; arrays = @{}; fleet = @($monthAgoFleet)
         }))
 
 # The dashboard requires the HPEStorage module. Where the toolkit isn't installed, an empty stand-in satisfies
@@ -166,60 +382,13 @@ Set-Content -LiteralPath (Join-Path -Path $work -ChildPath 'summary-notes.json')
 if (-not (Get-Module -Name HPEStorage -ListAvailable)) {
     $env:PSModulePath = (Join-Path -Path $PSScriptRoot -ChildPath 'stubs') + [System.IO.Path]::PathSeparator + $env:PSModulePath
 }
-$env:HPEDASH_FIXTURE_PLAN = $planFile
 
-$probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-$probe.Start()
-$port = $probe.LocalEndpoint.Port
-$probe.Stop()
-$base = "http://localhost:$port"
-
-$quote  = { param([string]$Text) "'" + $Text.Replace("'", "''") + "'" }
-$data   = { param([string]$Name) & $quote (Join-Path -Path $work -ChildPath $Name) }
-$runner = Join-Path -Path $work -ChildPath 'run.ps1'
-Set-Content -LiteralPath $runner -Value @"
-`$credential = [pscredential]::new('fixture', (ConvertTo-SecureString -String 'fixture' -AsPlainText -Force))
-& $(& $quote (Join-Path -Path $appRoot -ChildPath 'Start-HPEStorageDashboard.ps1')) -Credential `$credential -Port $port ``
-    -MappingFile $(& $quote $mapFile) -ConnectScript $(& $quote (Join-Path -Path $PSScriptRoot -ChildPath 'Connect-FixtureGroup.ps1')) ``
-    -PingCount 1 -PingTimeoutMilliseconds 500 -ConnectAttempts 1 -LogTimeoutSeconds 60 ``
-    -CacheFile $(& $data 'cache.json') -HistoryFile $(& $data 'history.json') -LogCacheFile $(& $data 'logs.json') ``
-    -PerfHistoryFile $(& $data 'perf.json') -VolumePerfFile $(& $data 'volperf.json') -VolumeHistoryFile $(& $data 'volhist.bin') ``
-    -EventFile $(& $data 'events.json') -SummaryNotesFile $(& $data 'summary-notes.json') -LogPath $(& $data 'log')
-"@
-
-$serverLog = Join-Path -Path $work -ChildPath 'server.log'
-$server = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-File', $runner `
-    -RedirectStandardOutput $serverLog -RedirectStandardError (Join-Path -Path $work -ChildPath 'server.err') -PassThru
-
-function Get-Page {
-    param([string]$Path, [string]$Method = 'GET')
-    Invoke-WebRequest -Uri ($script:base + $Path) -Method $Method -SkipHttpErrorCheck -TimeoutSec 30
-}
-
-function Get-Api {
-    param([string]$Path)
-    $response = Get-Page -Path $Path
-    Assert-That -Condition ($response.StatusCode -eq 200) -Message "$Path answered $($response.StatusCode)"
-    if ($response.StatusCode -eq 200) { , ($response.Content | ConvertFrom-Json -NoEnumerate) }
-}
-
-function Wait-Until {
-    param([scriptblock]$Condition, [string]$What)
-    $deadline = [DateTime]::UtcNow.AddSeconds($script:timeout)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        if ($script:server.HasExited) { throw "The dashboard stopped (exit code $($script:server.ExitCode)) while waiting for $What. See $serverLog" }
-        try { if (& $Condition) { return } } catch { Write-Verbose "Waiting for ${What}: $($_.Exception.Message)" }
-        Start-Sleep -Milliseconds 500
-    }
-    throw "Timed out after $script:timeout s waiting for $What. See $serverLog"
-}
+Start-FixtureDashboard -Work $work -Scenarios $scenarios
+$base      = $dashboard.Base
+$serverLog = $dashboard.Log
 
 try {
-    Wait-Until -What 'the server to start' -Condition { (Get-Page -Path '/api/status').StatusCode -eq 200 }
-    Wait-Until -What 'the first collection' -Condition {
-        $now = (Get-Page -Path '/api/status').Content | ConvertFrom-Json
-        -not $now.collecting -and -not @($now.arrays | Where-Object -FilterScript { $_.Status -eq 'Checking' }).Count
-    }
+    Wait-FirstCollection
     Wait-Until -What 'the array logs' -Condition {
         $now = (Get-Page -Path '/api/status').Content | ConvertFrom-Json
         -not $now.logsCollecting -and $now.logsVersion
@@ -335,6 +504,28 @@ try {
         $series = Get-Page -Path ('/api/volumeseries?array={0}&name={1}' -f [uri]::EscapeDataString($first.a), [uri]::EscapeDataString($first.n))
         Assert-That -Condition ($series.StatusCode -eq 200) -Message "/api/volumeseries answered $($series.StatusCode) for $($first.a)|$($first.n)"
     }
+
+    # ----- Protection --------------------------------------------------------------------------------------
+    # The hand-written fixtures replicate on time: each upstream collection with a replicating schedule is on time,
+    # collections holding only downstream replicas aren't listed, and an array whose REST pages fail is an error.
+
+    $protection = Get-Api -Path '/api/protection'
+    $onTime = @{ array1 = @('volcoll-2'); array2 = @('volcoll-3'); array3 = @(); array4 = @('volcoll-4') }
+    foreach ($scenario in $up) {
+        $listed = @($protection.collections | Where-Object -FilterScript { $_.array -eq $scenario.Target })
+        $label  = "/api/protection for $($scenario.Target) ($($scenario.Fixture))"
+        if ($scenario.Expect -eq 'restDown') {
+            Assert-That -Condition (@($protection.errors | Where-Object -FilterScript { $_.array -eq $scenario.Target }).Count -eq 1 -and -not $listed.Count) -Message "$label doesn't report its protection as unreadable"
+            continue
+        }
+        $replicating = @($listed | Where-Object -FilterScript { $_.level -ne 'none' } | ForEach-Object -Process { $_.name } | Sort-Object)
+        Assert-That -Condition (($replicating -join ',') -eq ($onTime[$scenario.Fixture] -join ',')) -Message "$label judges $($replicating -join ', '), expected $($onTime[$scenario.Fixture] -join ', ')"
+        foreach ($c in $listed | Where-Object -FilterScript { $_.level -ne 'none' }) {
+            Assert-That -Condition ($c.level -eq 'ok' -and $c.lag -gt 0 -and $c.lag -le $c.warnAt -and $c.partner) -Message "$label $($c.name) is $($c.level), lag $($c.lag) s, partner '$($c.partner)'; expected on time"
+        }
+        Assert-That -Condition (-not @($listed | Where-Object -FilterScript { $_.name -eq 'volcoll-5' -and $scenario.Fixture -eq 'array4' }).Count) -Message "$label lists array4's downstream volcoll-5"
+    }
+    Assert-That -Condition ($status.protection.critical -eq 0 -and $status.protection.warning -eq 0) -Message "/api/status counts $($status.protection.critical) critical and $($status.protection.warning) warning collections on fixtures that replicate on time"
 
     # ----- 30-day history ---------------------------------------------------------------------------------
 
@@ -579,11 +770,103 @@ catch {
     $problems.Add($_.Exception.Message)
 }
 finally {
-    if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
-    $null = $server.WaitForExit(5000)
-    if ($Keep -or $problems.Count) { Write-Host "Server output and runtime files kept in $work" }
-    else { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+    Stop-FixtureDashboard -Dashboard $dashboard
 }
+
+# ----- Alert email -----------------------------------------------------------------------------------------
+# A second dashboard, with email on through the fake relay: a clean round sends nothing, an alarm switched on
+# before the next detail round sends one alert email, and the round after that sends no more.
+
+$alertScenario = @{ Fixture = 'array3'; Faults = @(); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenario.Fixture) -PathType Container) {
+    $alertWork = Join-Path -Path $work -ChildPath 'alert'
+    $mailTo    = 'storage-team@example.com'
+    $relay     = $null
+    $dashboard = $null
+    try {
+        $null  = New-Item -Path $alertWork -ItemType Directory
+        $relay = Start-FakeSmtpRelay
+        Start-FixtureDashboard -Work $alertWork -Scenarios @($alertScenario) -Arguments "-SmtpServer localhost -SmtpPort $($relay.Port) -MailTo $mailTo"
+        Wait-FirstCollection
+        $sent = @(Get-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 0) -Message "A clean first round emailed: $(@($sent | ForEach-Object -Process { $_.Subject }) -join '; ')"
+
+        $alertScenario.Faults = @('alarm')
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($alertScenario)
+        Invoke-DetailRound
+        Wait-Until -What 'the alert email' -Condition {
+            $notify = ((Get-Page -Path '/api/status').Content | ConvertFrom-Json).notify
+            @(Get-RelayMessage -Relay $relay).Count -and $notify.lastSent -and -not $notify.queued
+        }
+        Invoke-DetailRound
+        Start-Sleep -Seconds 1    # time for a send the round started to reach the relay
+        $sent = @(Get-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 1) -Message "Switching on an alarm and running two more rounds sent $($sent.Count) emails, expected 1: $(@($sent | ForEach-Object -Process { $_.Subject }) -join '; ')"
+        $mail = $sent[0]
+        Assert-That -Condition ($mail.Subject -like '`[HPE arrays`] 1 critical - *New critical alarm*') -Message "The alert email's subject is '$($mail.Subject)'"
+        Assert-That -Condition ($mail.Recipients -contains $mailTo) -Message "The alert email went to $($mail.Recipients -join ', '), expected $mailTo"
+        Assert-That -Condition ($mail.Body -match [regex]::Escape($alertScenario.Target) -and $mail.Body -match 'A disk has failed \(fixture fault\)') -Message "The alert email's body doesn't name the array and alarm: $($mail.Body)"
+        Assert-That -Condition ($mail.Html -match 'New critical alarm') -Message "The alert email has no HTML view naming the alarm"
+
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The alert email run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Alert email: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+        Stop-FakeSmtpRelay -Relay $relay
+    }
+}
+
+# ----- Replication lag -------------------------------------------------------------------------------------
+# A third dashboard on array1, whose volcoll-2 replicates every 6 hours: on time, then 14 hours behind (warning),
+# then 30 hours (critical, over 24), then on time again, each after a detail round.
+
+$lagScenario = @{ Fixture = 'array1'; Faults = @(); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario.Fixture) -PathType Container) {
+    $lagWork   = Join-Path -Path $work -ChildPath 'lag'
+    $dashboard = $null
+    try {
+        $null = New-Item -Path $lagWork -ItemType Directory
+        Start-FixtureDashboard -Work $lagWork -Scenarios @($lagScenario)
+        Wait-FirstCollection
+        foreach ($step in @(
+                @{ Faults = @(); Level = 'ok'; Hours = $null }
+                @{ Faults = @('replbehind'); Level = 'warning'; Hours = 14 }
+                @{ Faults = @('replcritical'); Level = 'critical'; Hours = 30 }
+                @{ Faults = @(); Level = 'ok'; Hours = $null }
+            )) {
+            $lagScenario.Faults = $step.Faults
+            Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($lagScenario)
+            Invoke-DetailRound
+            $label = "Replication lag with faults [$($step.Faults -join ',')]"
+            $found = @((Get-Api -Path '/api/protection').collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
+            Assert-That -Condition ($found.Count -eq 1) -Message "${label}: /api/protection lists volcoll-2 $($found.Count) times"
+            if ($found.Count -ne 1) { continue }
+            $c = $found[0]
+            Assert-That -Condition ($c.level -eq $step.Level) -Message "${label}: volcoll-2 is $($c.level), expected $($step.Level)"
+            if ($null -ne $step.Hours) {
+                Assert-That -Condition ([math]::Abs($c.lag - $step.Hours * 3600) -lt 600) -Message "${label}: volcoll-2 lag is $($c.lag) s, expected about $($step.Hours) hours"
+                Assert-That -Condition ($c.interval -eq 6 * 3600 -and $c.critAt -eq 24 * 3600) -Message "${label}: volcoll-2 interval $($c.interval) s, critical at $($c.critAt) s; expected 6 and 24 hours"
+            }
+            $counts = (Get-Api -Path '/api/status').protection
+            Assert-That -Condition ($counts.warning -eq [int]($step.Level -eq 'warning') -and $counts.critical -eq [int]($step.Level -eq 'critical')) -Message "${label}: /api/status counts $($counts.warning) warning and $($counts.critical) critical"
+        }
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The replication lag run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Replication lag: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+    }
+}
+
+if ($Keep -or $problems.Count) { Write-Host "Server output and runtime files kept in $work" }
+else { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
 if ($problems.Count) {
     $problems | ForEach-Object -Process { Write-Warning $_ }

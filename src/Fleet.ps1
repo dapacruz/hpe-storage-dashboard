@@ -201,6 +201,7 @@ function Get-StatusJson {
         thresholds     = [ordered]@{ warning = $WarningPercent; critical = $CriticalPercent }
         forecast       = [ordered]@{ enabled = [bool]$HistoryFile; days = $ForecastDays; minimumHours = $ForecastMinimumHours }
         events         = Get-EventSummary
+        protection     = Get-ProtectionSummary
         logsVersion    = $logsVersion
         logsCollecting = $logRuns.Count -gt 0
         logSummary     = Get-FleetLogSummary

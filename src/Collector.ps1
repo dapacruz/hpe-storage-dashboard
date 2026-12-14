@@ -436,6 +436,7 @@ $collector = {
                         $dashRow.HardwareError = "Hardware lookup failed: $($_.Exception.Message)"
                     }
 
+                    $volumeList = $null    # set by the performance reading below; protection uses it on detail rounds
                     # Performance, every round and best-effort: each volume's avg_stats_last_5mins, read through
                     # the toolkit's REST helper from 'volumes/detail' (whole pages, not one request per volume).
                     # IOPS and throughput are summed; latency is weighted by IOPS so idle volumes don't count.
@@ -681,6 +682,74 @@ $collector = {
                             }
                         }
 
+                        # Protection, judged on the server (Protection.ps1): the volume collections, their
+                        # schedules, and for each schedule its newest snapshot collection and, when it replicates,
+                        # its newest replicated one (creation times in Unix seconds). Error says why it couldn't be read.
+                        $protectionInfo = [ordered]@{ CollectedAt = (Get-Date).ToString('o'); TimeZone = & $readProp $nsGroup 'timezone'; Error = $null; Collections = @(); Schedules = @() }
+                        try {
+                            $toolkit = (Get-Command -Name Get-NSVolume -ErrorAction Stop).Module
+                            # The newest snapshot collection matching -Filter: one sorted row, or (on arrays that
+                            # refuse sorting or the field list) every matching row, newest kept.
+                            $readNewest = {
+                                param([hashtable]$Filter)
+                                $newest = [System.Collections.Generic.List[object]]::new()
+                                $query  = $Filter.Clone()
+                                $query.sortBy = '-creation_time'; $query.pageSize = 1; $query.fields = @('id', 'creation_time')
+                                try { & $readRestPages $toolkit 'snapshot_collections/detail' $query { param($Rows) $newest.AddRange([object[]]$Rows); $true } }
+                                catch {
+                                    $newest.Clear()
+                                    & $readRestPages $toolkit 'snapshot_collections/detail' $Filter.Clone() { param($Rows) $newest.AddRange([object[]]$Rows); $false }
+                                }
+                                $times = @($newest | ForEach-Object -Process { (& $readProp $_ 'creation_time') -as [long] } | Where-Object -FilterScript { $null -ne $_ })
+                                if ($times.Count) { ($times | Measure-Object -Maximum).Maximum -as [long] } else { $null }
+                            }
+                            # Volumes per collection, upstream copies (not downstream replicas) apart: a collection with
+                            # only downstream replicas belongs to the partner's protection, not this array's.
+                            $upstreamCount = @{}; $volumeCount = @{}
+                            foreach ($v in @($volumeList)) {
+                                if ($null -eq $v -or -not $v.Collection) { continue }
+                                $vcKey = [string]$v.Collection
+                                $volumeCount[$vcKey] = 1 + [int]$volumeCount[$vcKey]
+                                if ([string]$v.ReplicationRole -notmatch 'downstream') { $upstreamCount[$vcKey] = 1 + [int]$upstreamCount[$vcKey] }
+                            }
+                            $protectionInfo.Collections = @(foreach ($vc in (& $readRestList $toolkit 'volume_collections/detail' @('id', 'name', 'replication_partner', 'replication_type'))) {
+                                $vcName = [string](& $readProp $vc 'name')
+                                [ordered]@{
+                                    Id              = [string](& $readProp $vc 'id')
+                                    Name            = $vcName
+                                    Partner         = & $readProp $vc 'replication_partner'
+                                    ReplicationType = & $readProp $vc 'replication_type'    # periodic_snapshot | synchronous
+                                    Volumes         = if ($null -ne $volumeList) { [int]$volumeCount[$vcName] } else { $null }
+                                    Upstream        = if ($null -ne $volumeList) { [int]$upstreamCount[$vcName] } else { $null }
+                                }
+                            })
+                            $scheduleFields = @('id', 'name', 'volcoll_or_prottmpl_type', 'volcoll_or_prottmpl_id', 'period', 'period_unit',
+                                'at_time', 'until_time', 'days', 'downstream_partner', 'replicate_every')
+                            $protectionInfo.Schedules = @(foreach ($sched in (& $readRestList $toolkit 'protection_schedules/detail' $scheduleFields)) {
+                                if ([string](& $readProp $sched 'volcoll_or_prottmpl_type') -ne 'volume_collection') { continue }
+                                $schedId = [string](& $readProp $sched 'id')
+                                $partner = & $readProp $sched 'downstream_partner'
+                                [ordered]@{
+                                    Id             = $schedId
+                                    Name           = & $readProp $sched 'name'
+                                    CollectionId   = [string](& $readProp $sched 'volcoll_or_prottmpl_id')
+                                    Period         = & $readProp $sched 'period'
+                                    PeriodUnit     = & $readProp $sched 'period_unit'
+                                    AtTime         = & $readProp $sched 'at_time'
+                                    UntilTime      = & $readProp $sched 'until_time'
+                                    Days           = & $readProp $sched 'days'
+                                    Partner        = $partner
+                                    ReplicateEvery = & $readProp $sched 'replicate_every'
+                                    LastSnapshot   = & $readNewest @{ sched_id = $schedId }
+                                    LastReplicated = if ($partner) { & $readNewest @{ sched_id = $schedId; repl_status = 'completed' } } else { $null }
+                                }
+                            })
+                        }
+                        catch {
+                            $protectionInfo.Error = "Protection lookup failed: $($_.Exception.Message)"
+                            $detailErrors.Add("Protection: $($_.Exception.Message)")
+                        }
+
                         $dashRow.DetailsAt = (Get-Date).ToString('o')
                         $dashRow.Details   = [ordered]@{
                             CollectedAt = $dashRow.DetailsAt
@@ -688,6 +757,7 @@ $collector = {
                             Members     = $memberInfo
                             Volumes     = $volumeInfo
                             Software    = $softwareInfo
+                            Protection  = $protectionInfo
                             Errors      = $detailErrors.ToArray()
                         }
                     }

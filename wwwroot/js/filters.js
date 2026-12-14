@@ -6,6 +6,7 @@ import { searchPasses } from './search.js';
 import { VOL_PAGE, compareRows, renderHead, renderRows, setTableView } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles } from './tiles.js';
 import { renderAlarmsList } from './alarms.js';
+import { renderProtectionList } from './protection.js';
 import { renderEventsList } from './events.js';
 import { renderLogsList } from './logs.js';
 import { renderPerfMap } from './perf.js';
@@ -61,6 +62,7 @@ export function setGlobalFilter(text, fromInput) {
   renderScopebar();
   renderRows(); renderMeta();
   if (state.alarms.open) renderAlarmsList();
+  renderProtectionList();
   renderEventsList();
   if (state.alogs.open) renderLogsList();
   if (state.perf.open && state.perf.data) renderPerfMap();

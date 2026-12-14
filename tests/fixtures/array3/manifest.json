@@ -72,13 +72,13 @@
     },
     {
       "file": "rest-volume_collections-0.json",
-      "call": "volume_collections/detail?fields=id,name,replication_partner&startRow=0",
+      "call": "volume_collections/detail?fields=id,name,replication_partner,replication_type&startRow=0",
       "rows": 2,
       "keptRows": 2,
       "startRow": 0,
       "endRow": 2,
       "totalRows": 2,
-      "note": "Written by hand, not captured: names from the volume pages, partners matching the volumes' owners."
+      "note": "Written by hand, not captured: names from the volume pages, partners matching the volumes' owners, all periodic."
     },
     {
       "file": "rest-performance_policies-0.json",
@@ -88,17 +88,26 @@
       "startRow": 0,
       "endRow": 3,
       "totalRows": 3,
-      "note": "Written by hand, not captured: names from the volume pages, partners matching the volumes' owners."
+      "note": "Written by hand, not captured: policy names from the volume pages."
     },
     {
       "file": "rest-protection_schedules-0.json",
-      "call": "protection_schedules/detail?fields=volcoll_or_prottmpl_type,volcoll_or_prottmpl_id,period,period_unit,num_retain,at_time,until_time,days,downstream_partner&startRow=0",
+      "call": "protection_schedules/detail?fields=id,name,volcoll_or_prottmpl_type,volcoll_or_prottmpl_id,period,period_unit,at_time,until_time,days,downstream_partner,replicate_every&startRow=0",
       "rows": 2,
       "keptRows": 2,
       "startRow": 0,
       "endRow": 2,
       "totalRows": 2,
-      "note": "Written by hand, not captured: one or more schedules for each volume collection on the volume pages."
+      "note": "Written by hand, not captured: one or more schedules for each volume collection on the volume pages, each replicating every snapshot."
+    },
+    {
+      "file": "rest-snapshot_collections-0.json",
+      "call": "snapshot_collections/detail?sched_id=<each>[&repl_status=completed]&sortBy=-creation_time&pageSize=1",
+      "rows": 6,
+      "startRow": 0,
+      "endRow": 6,
+      "totalRows": 6,
+      "note": "Written by hand, not captured: the three newest snapshot collections of each schedule, a period apart, the newest shortly before the capture (times are moved forward by the capture's age, as events are). On replicating schedules the newest is still replicating, the others completed. Every request is answered from this one page, filtered by its sched_id and repl_status."
     },
     {
       "file": "rest-events-critical-0.json",
