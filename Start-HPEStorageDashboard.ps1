@@ -264,8 +264,10 @@ replication interval (period x replicate-every), counting only the days and hour
 Replication is critical when its lag is more than this many times the replication interval. Defaults to 4.
 
 .PARAMETER ProtectionCritHours
-Replication is also critical when its lag is more than this many hours, if that comes sooner (but never sooner
-than the warning). Defaults to 24.
+Replication is also critical when its lag is more than this many hours, if that comes sooner. Schedules that
+replicate every half this many hours or less often (12 by default) are capped at twice this instead (48 hours),
+and critical never comes sooner than the warning: a 12-hourly schedule is amber above 24 hours and red above 48,
+a daily one red above 48. Defaults to 24.
 
 .PARAMETER PingCount
 ICMP echoes sent per array. The array counts as reachable if any reply succeeds, and the average round-trip

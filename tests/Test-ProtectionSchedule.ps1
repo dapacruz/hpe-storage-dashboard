@@ -84,15 +84,31 @@ Test-Judgement 'Six-hourly just over 4x' $six '2026-12-13 00:00' '2026-12-14 00:
 Test-Judgement 'Factors are parameters' $six '2026-12-13 10:00' '2026-12-14 00:00' ok 14 @{ WarnFactor = 3 }
 
 # ----- The 24-hour cap -------------------------------------------------------------------------------------
+# Schedules replicating more often than every 12 hours (half of -CritHours) are critical above 24 hours, sooner
+# than 4x when that's longer. Every 12 hours or less often, the cap is 48 hours (twice -CritHours), as for daily.
 # Every 8 hours: 4x is 32 hours, but critical comes at 24.
 $eight = New-Schedule -Period 8
 Test-Judgement '8-hourly at 24 hours' $eight '2026-12-13 00:00' '2026-12-14 00:00' warning 24
 Test-Judgement '8-hourly just over 24 hours' $eight '2026-12-13 00:00' '2026-12-14 00:01' critical
 Test-Judgement '8-hourly, cap is a parameter' $eight '2026-12-13 00:00' '2026-12-14 00:01' warning -1 @{ CritHours = 30 }
-# Daily: the cap never makes critical sooner than warning (2 days), so one late replica isn't critical.
+# Every 11 hours: still under 12, so critical above 24 hours.
+$eleven = New-Schedule -Period 11
+Test-Judgement '11-hourly just over 24 hours' $eleven '2026-12-12 00:00' '2026-12-13 00:01' critical
+# Every 12 hours: warning above 24 hours, critical above 48.
+$twelve = New-Schedule -Period 12
+Test-Judgement '12-hourly just over 24 hours' $twelve '2026-12-12 00:00' '2026-12-13 00:01' warning 24.0166666666667
+Test-Judgement '12-hourly at 48 hours' $twelve '2026-12-12 00:00' '2026-12-14 00:00' warning 48
+Test-Judgement '12-hourly just over 48 hours' $twelve '2026-12-12 00:00' '2026-12-14 00:01' critical
+Test-Judgement '12-hourly at 40 hours' $twelve '2026-12-12 00:00' '2026-12-13 16:01' warning
+Test-Judgement '12-hourly at 40 hours, cap follows the parameter (twice 20)' $twelve '2026-12-12 00:00' '2026-12-13 16:01' critical -1 @{ CritHours = 20 }
+# Daily: critical above 48 hours, as warning is, so one late replica isn't critical.
 $daily = New-Schedule -Period 1 -Unit 'days'
 Test-Judgement 'Daily at 25 hours' $daily '2026-12-13 00:00' '2026-12-14 01:00' ok 25
 Test-Judgement 'Daily just over 2 days' $daily '2026-12-12 00:00' '2026-12-14 00:01' critical
+# Weekly: warning is 2 weeks, so critical never comes sooner than that.
+$weekly = New-Schedule -Period 1 -Unit 'weeks'
+Test-Judgement 'Weekly at 2 weeks' $weekly '2026-11-29 00:00' '2026-12-13 00:00' ok 336
+Test-Judgement 'Weekly just over 2 weeks' $weekly '2026-11-29 00:00' '2026-12-13 00:01' critical
 
 # ----- Never replicated ------------------------------------------------------------------------------------
 Test-Judgement 'No replicated snapshot' $six '' '2026-12-14 00:00' critical

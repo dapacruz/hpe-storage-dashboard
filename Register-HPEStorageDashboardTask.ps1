@@ -90,7 +90,8 @@ Passed to -ProtectionCritFactor: replication lag above this many times the inter
 the dashboard's (4).
 
 .PARAMETER ProtectionCritHours
-Passed to -ProtectionCritHours: replication lag above this many hours is critical. Defaults to the dashboard's (24).
+Passed to -ProtectionCritHours: replication lag above this many hours is critical (twice this for schedules that
+replicate every half this many hours or less often). Defaults to the dashboard's (24).
 
 .PARAMETER TaskName
 Defaults to HPEStorageDashboard.
