@@ -11,7 +11,7 @@ dashboard uses (Get-NSGroup, Get-NSArray, Get-NSAlarm, Get-NSVolume, Get-NSEvent
 unexported REST helper Invoke-NimbleStorageRestAPI), each answering from a folder under tests\fixtures.
 
 Which folder an array name gets, and anything that should go wrong with it, comes from the JSON file named in
-$env:HPEDASH_FIXTURE_PLAN:
+$env:HPEDASH_FIXTURE_PLAN, read at every login, so a test can rewrite it between rounds:
 
     { "127.0.0.1": { "fixture": "C:\\...\\tests\\fixtures\\array1", "faults": [] },
       "127.0.0.2": { "fixture": "C:\\...\\tests\\fixtures\\array3", "faults": ["disk", "alarm"] } }

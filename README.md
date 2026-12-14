@@ -321,7 +321,9 @@ Run `.\tests\Test-HPEStorageDashboardFixtures.ps1` after changing anything in `s
 free port against the recorded arrays in `tests\fixtures` (no real array is contacted), waits for a collection,
 and checks every array's row against its fixture, every route, and what happens when things go wrong: a failed
 disk, a power supply fault, an open critical alarm, REST pages failing (and the fallbacks), and a rejected
-login. It takes a few seconds.
+login. It then runs a second dashboard that emails a fake SMTP relay inside the test, forces detail rounds
+(as the Refresh button does) and switches faults on between them, checking that an alarm sends exactly one
+alert email. It takes a few seconds.
 
 ## Deploying from a zip
 
