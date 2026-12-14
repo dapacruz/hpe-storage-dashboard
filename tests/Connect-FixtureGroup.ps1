@@ -24,9 +24,13 @@ Faults:
     disk    the first disk reports failed
     psu     the first shelf reports a power supply fault
     alarm   an open critical alarm is present
+    replbehind    the first replicating schedule's newest replicated snapshot collection is 14 hours old
+    replcritical  the same, 30 hours old
 
-Event and alarm times are moved forward by the age of the capture, so the newest recorded event always looks
-recent and entries don't fall out of the dashboard's -LogDays window as the fixtures get older.
+Event, alarm and snapshot collection times are moved forward by the age of the capture, so the newest recorded
+event always looks recent, entries don't fall out of the dashboard's -LogDays window as the fixtures get older,
+and snapshots stay on schedule. Snapshot collections are answered from one page, filtered by sched_id and
+repl_status, newest first, and cut to pageSize, as the array would.
 #>
 
 # -Credential and -MappingFile are accepted because the dashboard passes them to Connect-HPEGroup.ps1.
@@ -73,7 +77,7 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
         param([string]$File)
         $path = Join-Path -Path $script:fixtureFolder -ChildPath $File
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-        $text = [regex]::Replace((Get-Content -LiteralPath $path -Raw), '"(timestamp|onset_time)":\s*(\d{9,11})\b', $script:moveTime)
+        $text = [regex]::Replace((Get-Content -LiteralPath $path -Raw), '"(timestamp|onset_time|creation_time)":\s*(\d{9,11})\b', $script:moveTime)
         , (ConvertFrom-Json -InputObject $text -NoEnumerate)
     }
 
@@ -101,6 +105,8 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             throw 'The remote server returned an error: (400) Bad Request: sortBy is not supported (fixture fault).'
         }
 
+        if ($resource -eq 'snapshot_collections') { return Get-FixtureSnapshotCollection -RequestParams $RequestParams }
+
         $label = switch ($resource) {
             'events' { 'events-{0}' -f $RequestParams['severity'] }
             'volumes' { if ($RequestParams.ContainsKey('fields')) { 'volumes-fields' } else { 'volumes' } }
@@ -120,6 +126,27 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             if ($resource -eq 'shelves' -and $script:activeFaults -contains 'psu') { $rows[0].psu_overall_status = 'Failed' }
         }
         $page
+    }
+
+    # Snapshot collections matching the request's sched_id and repl_status, newest first, at most pageSize of them.
+    # Under replbehind/replcritical, the first replicating schedule's replicated ones are 14/30 hours old.
+    function Get-FixtureSnapshotCollection {
+        param([hashtable]$RequestParams)
+        $rows = @((Read-Fixture -File 'rest-snapshot_collections-0.json').data)
+        foreach ($filter in 'sched_id', 'repl_status') {
+            if ($RequestParams.ContainsKey($filter)) { $rows = @($rows | Where-Object -FilterScript { [string]$_.$filter -eq [string]$RequestParams[$filter] }) }
+        }
+        $age = if ($script:activeFaults -contains 'replcritical') { 30 } elseif ($script:activeFaults -contains 'replbehind') { 14 } else { 0 }
+        if ($age -and $RequestParams['repl_status'] -eq 'completed') {
+            $behind = @((Read-Fixture -File 'rest-protection_schedules-0.json').data | Where-Object -FilterScript { $_.downstream_partner }) | Select-Object -First 1
+            if ($null -ne $behind -and $RequestParams['sched_id'] -eq $behind.id) {
+                $rows = @($rows | Select-Object -First 1)
+                foreach ($row in $rows) { $row.creation_time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $age * 3600 }
+            }
+        }
+        $rows = @($rows | Sort-Object -Property creation_time -Descending)
+        if ($RequestParams.ContainsKey('pageSize')) { $rows = @($rows | Select-Object -First ([int]$RequestParams['pageSize'])) }
+        [pscustomobject]@{ startRow = 0; endRow = $rows.Count; totalRows = $rows.Count; data = $rows }
     }
 
     function Get-NSGroup {

@@ -21,8 +21,8 @@
     <div class="controls">
       <search aria-label="Global array filter">
       <input type="search" id="globalFilter" placeholder="Filter arrays everywhere (regex, ! = not)…" spellcheck="false" autocomplete="off"
-             aria-label="Global array filter: limits the table, Alarms, Events, Logs and Performance to matching arrays"
-             title="Limits the table, Alarms, Events, Logs and Performance to arrays whose name, group, model or PowerShell ArrayType matches. The tiles and fleet totals stay fleet-wide.">
+             aria-label="Global array filter: limits the table, Alarms, Protection, Events, Logs and Performance to matching arrays"
+             title="Limits the table, Alarms, Protection, Events, Logs and Performance to arrays whose name, group, model or PowerShell ArrayType matches. The tiles and fleet totals stay fleet-wide.">
       </search>
       <select id="theme" aria-label="Color theme" title="Color theme (saved in this browser)">
         <option value="">Default</option>
@@ -77,6 +77,17 @@
       </div>
       <ul class="events-list alarms-list" id="alarmsList"></ul>
       <div class="alarms-info" id="alarmsInfo"></div>
+    </div>
+    </div>
+  </section>
+  <section class="card events prot" id="prot">
+    <h2 class="card-h"><button class="events-head" id="protToggle" type="button" aria-expanded="false" aria-controls="protBody">
+      <span class="chev">▸</span><span>Protection</span><span class="count" id="protCount">0</span>
+      <span class="summary" id="protSummary">No volume collections judged yet</span>
+    </button></h2>
+    <div class="events-body" id="protBody"><div class="events-inner">
+      <ul class="events-list prot-list" id="protList"></ul>
+      <div class="alarms-info" id="protInfo"></div>
     </div>
     </div>
   </section>

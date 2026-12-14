@@ -4,6 +4,8 @@
   "totalRows": 2,
   "data": [
     {
+      "id": "id-sched-1",
+      "name": "sched-6h-1",
       "volcoll_or_prottmpl_type": "volume_collection",
       "volcoll_or_prottmpl_id": "id-volcoll-1",
       "period": 6,
@@ -12,9 +14,12 @@
       "at_time": 0,
       "until_time": 86399,
       "days": "all",
-      "downstream_partner": ""
+      "downstream_partner": "",
+      "replicate_every": 1
     },
     {
+      "id": "id-sched-2",
+      "name": "sched-1h-2",
       "volcoll_or_prottmpl_type": "volume_collection",
       "volcoll_or_prottmpl_id": "id-volcoll-6",
       "period": 1,
@@ -23,7 +28,8 @@
       "at_time": 28800,
       "until_time": 64800,
       "days": "monday,tuesday,wednesday,thursday,friday",
-      "downstream_partner": ""
+      "downstream_partner": "",
+      "replicate_every": 1
     }
   ]
 }

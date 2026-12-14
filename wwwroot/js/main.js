@@ -6,6 +6,7 @@ import { closeFilterPopover, compileFilter, openAtPress, renderScopebar, setColu
 import { fitColumns, loadVolumes, renderHead, renderRows, setTableView, updateFitNote } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles, renderVolumePerf, updateIcon } from './tiles.js';
 import { renderAlarmsHead, renderAlarmsList } from './alarms.js';
+import { loadProtection, renderProtectionHead } from './protection.js';
 import { loadEvents, renderEventsHead, renderEventsList } from './events.js';
 import { loadLogs, renderLogsHead, renderLogsList } from './logs.js';
 import { loadPerfMap, renderPerfHead, renderPerfMap, savePerfPrefs } from './perf.js';
@@ -14,7 +15,7 @@ import { scrollBehavior, showError } from './ui.js';
 import { syncSearch, wireSearchBox } from './search.js';
 import { initSummaries } from './summaries.js';
 
-export function render() { renderScopebar(); renderHead(); renderTiles(); renderFleet(); renderFleetPerf(); renderVolumePerf(); renderRows(); renderMeta(); updateIcon(); renderAlarmsHead(); renderEventsHead(); renderLogsHead(); renderPerfHead(); }
+export function render() { renderScopebar(); renderHead(); renderTiles(); renderFleet(); renderFleetPerf(); renderVolumePerf(); renderRows(); renderMeta(); updateIcon(); renderAlarmsHead(); renderProtectionHead(); renderEventsHead(); renderLogsHead(); renderPerfHead(); }
 
 // ----- Data -----
 // The server always answers instantly from its latest snapshot, so the page renders immediately and then
@@ -43,6 +44,7 @@ export async function load(force) {
       if (d.forecast) { state.forecastMinHours = d.forecast.minimumHours; state.forecastDays = d.forecast.days; }
       state.fleet = d.fleet || null;
       state.events.summary = d.events || null;
+      state.protection.summary = d.protection || null;
       if (d.detailMinutes) state.detailMinutes = d.detailMinutes;
       state.logsVersion = `${d.logsVersion}|${d.logsCollecting}`;
       state.alogs.summary = d.logSummary || null;
@@ -57,6 +59,7 @@ export async function load(force) {
       showError(d.error || '');
       render();
       loadEvents(false);
+      loadProtection(false);
       loadLogs(false);
       loadPerfMap(false);
       loadVolumes(false);    // in the background, so the Volumes view and the arrays' volume counts are ready
@@ -98,6 +101,13 @@ export function wireEvents() {
   const af = $('alarmsFilter');
   af.addEventListener('input', () => { state.alarms.text = af.value; renderAlarmsList(); });
   af.addEventListener('keydown', e => { if (e.key === 'Escape') { af.value = ''; state.alarms.text = ''; renderAlarmsList(); } });
+
+  try { state.protection.open = localStorage.getItem('hpeDashProtectionOpen') === '1'; } catch { /* storage unavailable */ }
+  $('protToggle').addEventListener('click', () => {
+    state.protection.open = !state.protection.open;
+    try { localStorage.setItem('hpeDashProtectionOpen', state.protection.open ? '1' : '0'); } catch { /* ignore */ }
+    renderProtectionHead();
+  });
 
   try { state.events.open = localStorage.getItem('hpeDashEventsOpen') === '1'; } catch { /* storage unavailable */ }
   $('eventsToggle').addEventListener('click', () => {

@@ -11,9 +11,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * Reachability is decided by ping, not a TCP probe (ThreatLocker can block pwsh's TCP connects). A reachable
   array that can't be read is retried (`-ConnectAttempts`), then shown as **Stale** with its last good numbers.
   Login rejections are never retried.
-* Detail data (member arrays, volumes, data reduction) is read every 30 minutes (`-DetailRefreshMinutes`), and the
-  array logs (critical, warning and notice entries) after each detail round, each array in its own runspace with
-  its own time limit.
+* Detail data (member arrays, volumes, data reduction, protection) is read every 30 minutes
+  (`-DetailRefreshMinutes`), and the array logs (critical, warning and notice entries) after each detail round,
+  each array in its own runspace with its own time limit.
 * Everything is saved next to the script and reloaded at startup, so a restart shows the last known data at
   once and keeps its history: `cache.json`, `history.json` (capacity, 90 days), `perf.json` (array performance,
   30 days, every sample; `-PerfHistoryDays`), `volperf.json` (volume sparklines, 24 hours), `volhist.bin` (volume
@@ -31,6 +31,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   more) and queue depth, and how many online volumes have I/O. Clicking one shows that volume.
 * **Panels** (collapsible):
   * **Alarms**: every array's alarms, acknowledged ones marked.
+  * **Protection**: every volume collection an array owns (upstream; collections holding only downstream replicas
+    are the partner's), with its array, replication partner, replication lag and level, worst first. Its header
+    counts the fleet's collections at warning and critical. See below.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
   * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
@@ -65,11 +68,33 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * **Queue depth** (in the tiles, table and charts) is calculated as IOPS × latency, because the arrays don't
   report it themselves.
 
+### Protection: replication lag
+
+Each detail round reads every array's protection schedules (with `replicate_every`), volume collections (with
+`replication_type` and partner), and for each schedule its newest snapshot collection and newest replicated one.
+Each replicating schedule is judged on its **replication lag**, the time since its newest replicated snapshot
+collection was taken, against how often it replicates: its period × replicate-every (an hourly schedule that
+replicates every 4th snapshot replicates every 4 hours). Only the days and hours the schedule runs count, in the
+array's time zone: a schedule that runs 08:00 to 18:00 on weekdays isn't behind on Monday morning, and one whose
+hours run past midnight keeps its runs after midnight with the evening before.
+
+A collection's level is its worst replicating schedule's; one with no replicating schedule is shown gray as not
+replicated. Judgements are as of the last detail round.
+
+| Level | When | Parameter |
+| --- | --- | --- |
+| On time (green) | lag at most 2 × the replication interval | |
+| Warning (amber) | lag above 2 × the interval | `-ProtectionWarnFactor` (2) |
+| Critical (red) | lag above 4 × the interval, or above 24 hours if that's sooner (never sooner than warning: a daily schedule goes red at 2 days), or no replicated snapshot at all | `-ProtectionCritFactor` (4), `-ProtectionCritHours` (24) |
+
+The Register script passes the three parameters on when given.
+
 ## What the colors mean
 
 Amber means warning and red means critical. Hovering over anything colored, including a tile's sparkline, shows
 why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or more (red at 10 ms)` or
-`Amber: nimble04 latency at 4.2× normal (red at 5×, or latency of 10 ms or more)`, then the rule.
+`Amber: nimble04 latency at 4.2× normal (red at 5×, or latency of 10 ms or more)` or
+`Amber: replicated 14h ago, schedule replicates every 6h (red at 24h)`, then the rule.
 
 | Where | Amber | Red |
 | --- | --- | --- |
@@ -82,6 +107,7 @@ why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or mor
 | Hardware tile, HW badge | a warning hardware problem | a critical hardware problem |
 | Down tile | (not used) | any array unreachable, login rejected or in error |
 | Status pill | Stale (answers ping, can't be read) | Unreachable, Login failed, Error |
+| Protection panel: a volume collection's dot and reason | replication lag above 2× its schedule's interval (`-ProtectionWarnFactor`) | above 4× (`-ProtectionCritFactor`) or 24 hours (`-ProtectionCritHours`), whichever is sooner, but never before amber |
 
 * **Rows** are tinted by the worst of the array's free space, alarms and hardware, with a colored bar at the
   left. A down array or an offline volume gets a red bar. Info alarms show a badge but don't tint the row.
@@ -247,6 +273,7 @@ hour over the history kept (30 days).
 | `tests\fixtures\` | Scrubbed sample array responses for testing without an array. |
 | `tests\Test-HPEStorageDashboardFixtures.ps1` | Starts the dashboard against the fixtures and checks what it serves. |
 | `tests\Connect-FixtureGroup.ps1` | Stands in for `Connect-HPEGroup.ps1` in that test: answers from a fixture folder. |
+| `tests\Test-ProtectionSchedule.ps1` | Checks the schedule judgement behind replication lag, with fixed times. |
 | `tests\stubs\` | An empty `HPEStorage` module, so the test also runs where the toolkit isn't installed. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
 | `jsconfig.json`, `types\` | Turns on VS Code's JavaScript checking for `wwwroot\js`. |
@@ -262,7 +289,7 @@ hour over the history kept (30 days).
 | `wwwroot\js\search.js` | Table search: plain text and `field:text` terms, the suggestion list. |
 | `wwwroot\js\table.js` | The Arrays/Volumes table, its header and sorting, and the view switch. |
 | `wwwroot\js\tiles.js` | Status and fleet tiles, header line, tab icon. |
-| `wwwroot\js\alarms.js`, `events.js`, `logs.js` | The Alarms, Events and Logs panels. |
+| `wwwroot\js\alarms.js`, `protection.js`, `events.js`, `logs.js` | The Alarms, Protection, Events and Logs panels. |
 | `wwwroot\js\perf.js` | The Performance panel (heatmap and lines). |
 | `wwwroot\js\detail.js` | An array's expanded details. |
 | `wwwroot\js\volumedetail.js` | A volume's expanded details (Volumes view). |
@@ -297,6 +324,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | --- | --- |
 | `Logging.ps1` | The dashboard log, and `Get-ErrorLocation` for file:line in messages. |
 | `Common.ps1` | Shared helpers: `Get-FieldValue` (a field that may be missing) and `Save-FileAtomic` (temp file and swap). |
+| `Protection.ps1` | Judging replication lag per schedule and volume collection, and the `/api/protection` data. |
 | `Collector.ps1` | The script block the collection thread job runs: ping, connect, read each array. |
 | `Capacity.ps1` | Capacity history and the days-to-full forecast. |
 | `PerfHistory.ps1` | Per-array performance history. |
@@ -323,7 +351,12 @@ and checks every array's row against its fixture, every route, and what happens 
 disk, a power supply fault, an open critical alarm, REST pages failing (and the fallbacks), and a rejected
 login. It then runs a second dashboard that emails a fake SMTP relay inside the test, forces detail rounds
 (as the Refresh button does) and switches faults on between them, checking that an alarm sends exactly one
-alert email. It takes a few seconds.
+alert email, and a third that drives one array's replication from on time to warning to critical and back
+(fixture faults `replbehind` and `replcritical`). It takes a few seconds.
+
+Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judged. It calls the judgement with
+fixed times: a weekday schedule on Monday morning, hours past midnight, replicate-every, the threshold boundaries
+and the 24-hour cap.
 
 ## Deploying from a zip
 

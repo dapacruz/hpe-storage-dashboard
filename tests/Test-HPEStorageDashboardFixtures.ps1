@@ -11,7 +11,9 @@ responses and nothing real is contacted. It waits for the first collection, then
 against its fixture, the fault scenarios (failed disk, power supply fault, open critical alarm, REST failures
 and their fallbacks, a rejected login), and every route. Then it starts a second dashboard with email sent to
 a fake SMTP relay inside this script, runs a clean round, switches on an alarm in the fixture plan, forces a
-detail round and checks that exactly one alert email was sent. One line per problem; exits with 1 if it found any.
+detail round and checks that exactly one alert email was sent. A third dashboard drives one array's replication
+from on time to warning to critical and back through fixture faults, checking the protection route each round.
+One line per problem; exits with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -503,6 +505,28 @@ try {
         Assert-That -Condition ($series.StatusCode -eq 200) -Message "/api/volumeseries answered $($series.StatusCode) for $($first.a)|$($first.n)"
     }
 
+    # ----- Protection --------------------------------------------------------------------------------------
+    # The hand-written fixtures replicate on time: each upstream collection with a replicating schedule is on time,
+    # collections holding only downstream replicas aren't listed, and an array whose REST pages fail is an error.
+
+    $protection = Get-Api -Path '/api/protection'
+    $onTime = @{ array1 = @('volcoll-2'); array2 = @('volcoll-3'); array3 = @(); array4 = @('volcoll-4') }
+    foreach ($scenario in $up) {
+        $listed = @($protection.collections | Where-Object -FilterScript { $_.array -eq $scenario.Target })
+        $label  = "/api/protection for $($scenario.Target) ($($scenario.Fixture))"
+        if ($scenario.Expect -eq 'restDown') {
+            Assert-That -Condition (@($protection.errors | Where-Object -FilterScript { $_.array -eq $scenario.Target }).Count -eq 1 -and -not $listed.Count) -Message "$label doesn't report its protection as unreadable"
+            continue
+        }
+        $replicating = @($listed | Where-Object -FilterScript { $_.level -ne 'none' } | ForEach-Object -Process { $_.name } | Sort-Object)
+        Assert-That -Condition (($replicating -join ',') -eq ($onTime[$scenario.Fixture] -join ',')) -Message "$label judges $($replicating -join ', '), expected $($onTime[$scenario.Fixture] -join ', ')"
+        foreach ($c in $listed | Where-Object -FilterScript { $_.level -ne 'none' }) {
+            Assert-That -Condition ($c.level -eq 'ok' -and $c.lag -gt 0 -and $c.lag -le $c.warnAt -and $c.partner) -Message "$label $($c.name) is $($c.level), lag $($c.lag) s, partner '$($c.partner)'; expected on time"
+        }
+        Assert-That -Condition (-not @($listed | Where-Object -FilterScript { $_.name -eq 'volcoll-5' -and $scenario.Fixture -eq 'array4' }).Count) -Message "$label lists array4's downstream volcoll-5"
+    }
+    Assert-That -Condition ($status.protection.critical -eq 0 -and $status.protection.warning -eq 0) -Message "/api/status counts $($status.protection.critical) critical and $($status.protection.warning) warning collections on fixtures that replicate on time"
+
     # ----- 30-day history ---------------------------------------------------------------------------------
 
     $weekAgo = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 7 * 86400
@@ -793,6 +817,51 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
     finally {
         if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
         Stop-FakeSmtpRelay -Relay $relay
+    }
+}
+
+# ----- Replication lag -------------------------------------------------------------------------------------
+# A third dashboard on array1, whose volcoll-2 replicates every 6 hours: on time, then 14 hours behind (warning),
+# then 30 hours (critical, over 24), then on time again, each after a detail round.
+
+$lagScenario = @{ Fixture = 'array1'; Faults = @(); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario.Fixture) -PathType Container) {
+    $lagWork   = Join-Path -Path $work -ChildPath 'lag'
+    $dashboard = $null
+    try {
+        $null = New-Item -Path $lagWork -ItemType Directory
+        Start-FixtureDashboard -Work $lagWork -Scenarios @($lagScenario)
+        Wait-FirstCollection
+        foreach ($step in @(
+                @{ Faults = @(); Level = 'ok'; Hours = $null }
+                @{ Faults = @('replbehind'); Level = 'warning'; Hours = 14 }
+                @{ Faults = @('replcritical'); Level = 'critical'; Hours = 30 }
+                @{ Faults = @(); Level = 'ok'; Hours = $null }
+            )) {
+            $lagScenario.Faults = $step.Faults
+            Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($lagScenario)
+            Invoke-DetailRound
+            $label = "Replication lag with faults [$($step.Faults -join ',')]"
+            $found = @((Get-Api -Path '/api/protection').collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
+            Assert-That -Condition ($found.Count -eq 1) -Message "${label}: /api/protection lists volcoll-2 $($found.Count) times"
+            if ($found.Count -ne 1) { continue }
+            $c = $found[0]
+            Assert-That -Condition ($c.level -eq $step.Level) -Message "${label}: volcoll-2 is $($c.level), expected $($step.Level)"
+            if ($null -ne $step.Hours) {
+                Assert-That -Condition ([math]::Abs($c.lag - $step.Hours * 3600) -lt 600) -Message "${label}: volcoll-2 lag is $($c.lag) s, expected about $($step.Hours) hours"
+                Assert-That -Condition ($c.interval -eq 6 * 3600 -and $c.critAt -eq 24 * 3600) -Message "${label}: volcoll-2 interval $($c.interval) s, critical at $($c.critAt) s; expected 6 and 24 hours"
+            }
+            $counts = (Get-Api -Path '/api/status').protection
+            Assert-That -Condition ($counts.warning -eq [int]($step.Level -eq 'warning') -and $counts.critical -eq [int]($step.Level -eq 'critical')) -Message "${label}: /api/status counts $($counts.warning) warning and $($counts.critical) critical"
+        }
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The replication lag run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Replication lag: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
     }
 }
 

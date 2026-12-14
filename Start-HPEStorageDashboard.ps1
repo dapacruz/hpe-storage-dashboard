@@ -256,6 +256,17 @@ Free-space percentage at or below which an array is flagged as warning. Defaults
 .PARAMETER CriticalPercent
 Free-space percentage at or below which an array is flagged as critical. Defaults to 10.
 
+.PARAMETER ProtectionWarnFactor
+A volume collection's replication is a warning when its lag is more than this many times its schedule's
+replication interval (period x replicate-every), counting only the days and hours the schedule runs. Defaults to 2.
+
+.PARAMETER ProtectionCritFactor
+Replication is critical when its lag is more than this many times the replication interval. Defaults to 4.
+
+.PARAMETER ProtectionCritHours
+Replication is also critical when its lag is more than this many hours, if that comes sooner (but never sooner
+than the warning). Defaults to 24.
+
 .PARAMETER PingCount
 ICMP echoes sent per array. The array counts as reachable if any reply succeeds, and the average round-trip
 time of the replies is shown under its status. Defaults to 3.
@@ -435,6 +446,15 @@ param(
     [ValidateRange(0, 98)]
     [int]$CriticalPercent = 10,
 
+    [ValidateRange(1.1, 100)]
+    [double]$ProtectionWarnFactor = 2,
+
+    [ValidateRange(1.2, 200)]
+    [double]$ProtectionCritFactor = 4,
+
+    [ValidateRange(1, 8760)]
+    [double]$ProtectionCritHours = 24,
+
     [ValidateRange(1, 10)]
     [int]$PingCount = 3,
 
@@ -489,6 +509,9 @@ if ($null -eq $Credential) {
 if ($CriticalPercent -ge $WarningPercent) {
     throw "-CriticalPercent ($CriticalPercent) must be lower than -WarningPercent ($WarningPercent)."
 }
+if ($ProtectionCritFactor -le $ProtectionWarnFactor) {
+    throw "-ProtectionCritFactor ($ProtectionCritFactor) must be higher than -ProtectionWarnFactor ($ProtectionWarnFactor)."
+}
 if ($SummaryDays -gt $PerfHistoryDays) {
     throw "-SummaryDays ($SummaryDays) can't be more than -PerfHistoryDays ($PerfHistoryDays): there would be no data for the rest."
 }
@@ -538,6 +561,7 @@ if ($inventory.Count -eq 0) {
 # ----- Dashboard code ----------------------------------------------------------------------------------------
 
 . (Join-Path -Path $dashboardSource -ChildPath 'Common.ps1')
+. (Join-Path -Path $dashboardSource -ChildPath 'Protection.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Collector.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Capacity.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'PerfHistory.ps1')

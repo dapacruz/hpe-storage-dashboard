@@ -6,7 +6,7 @@ export const state = {
   sort: [{ key: 'name', dir: 1 }],     // ordered sort levels; default: Array ascending
   search: null,                        // table search { text, free, terms, error } (search.js)
   colFilters: {},                      // key -> { text, re, error }
-  global: null,                        // global array filter { text, re, negate, error }: table, Events, Logs, Performance
+  global: null,                        // global array filter { text, re, negate, error }: table, Alarms, Protection, Events, Logs, Performance
   hiddenCols: new Set(),               // table columns turned off in the Columns menu (saved in localStorage)
   colOrder: [],                        // table column keys in display order (saved in localStorage)
   tview: 'arrays',                     // table view: arrays | volumes (saved in localStorage)
@@ -19,6 +19,8 @@ export const state = {
   events: { summary: null, list: [], days: 1, open: false, loadedVersion: null, loadedDays: null, text: '' },
   // Active alarms panel: built from the status payload (each array's current alarms), so it needs no fetch of its own.
   alarms: { open: false, text: '', hideAcked: false },
+  // Protection panel: counts and version from the status payload, collections fetched from /api/protection.
+  protection: { summary: null, open: false, collections: [], errors: [], thresholds: null, loadedVersion: null },
   // Fleet array-log panel: range, view, text filter, fetched entries, expanded issues.
   alogs: { summary: null, open: false, days: 7, view: 'issues', text: '', entries: [], arrays: [], loadedKey: null, expanded: new Set() },
   // Performance heatmap panel: metric, range, coloring, row order, fetched data.
