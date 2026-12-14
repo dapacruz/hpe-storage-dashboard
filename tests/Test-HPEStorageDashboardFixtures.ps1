@@ -367,10 +367,12 @@ finally { $volWriter.Dispose(); $volFile.Dispose() }
 
 # The fleet's figures from 30 days ago, for the fleet summary's month over month.
 $monthAgo = (Get-Date).AddDays(-30).ToString('yyyy-MM-dd')
+$monthAgoFleet = [ordered]@{
+    date = $monthAgo; arrays = 1; capacityBytes = 100TB; usedBytes = 40TB; savedBytes = 10TB; ratio = 1.5; iops = 1000
+    throughput = 1e8; unprotectedPct = 5; attentionNow = 0; attentionPlan = 1; behind = 0; supportCases = 3
+}
 Set-Content -LiteralPath (Join-Path -Path $work -ChildPath 'summary-notes.json') -Value (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
-            version = 1; arrays = @{}
-            fleet   = @([ordered]@{ date = $monthAgo; arrays = 1; capacityBytes = 100TB; usedBytes = 40TB; savedBytes = 10TB; ratio = 1.5; iops = 1000
-                    throughput = 1e8; unprotectedPct = 5; attentionNow = 0; attentionPlan = 1; behind = 0; supportCases = 3 })
+            version = 1; arrays = @{}; fleet = @($monthAgoFleet)
         }))
 
 # The dashboard requires the HPEStorage module. Where the toolkit isn't installed, an empty stand-in satisfies
