@@ -176,6 +176,15 @@ function Merge-LastGoodData {
             $row.Details   = Get-FieldValue -Object $previous[$row.Name] -Name 'Details'
             $row.DetailsAt = Get-FieldValue -Object $previous[$row.Name] -Name 'DetailsAt'
         }
+        # Protection this detail round couldn't read keeps the last that was, to be judged as unread (stale).
+        elseif ($null -ne $row.Details -and $previous.ContainsKey($row.Name)) {
+            $protection = Get-FieldValue -Object $row.Details -Name 'Protection'
+            if ($protection -is [System.Collections.IDictionary] -and $protection['Error']) {
+                $oldDetails = Get-FieldValue -Object $previous[$row.Name] -Name 'Details'
+                $lastGood   = Get-LastGoodProtection -Previous $(if ($null -ne $oldDetails) { Get-FieldValue -Object $oldDetails -Name 'Protection' })
+                if ($null -ne $lastGood) { $protection['LastGood'] = $lastGood }
+            }
+        }
         if ($row.Status -ne 'Up' -and $previous.ContainsKey($row.Name)) {
             $old = $previous[$row.Name]
             if ($null -ne (Get-FieldValue -Object $old -Name 'CapacityBytes')) {

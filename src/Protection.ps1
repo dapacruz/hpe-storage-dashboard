@@ -5,14 +5,16 @@
 
 $ScheduleUnitSeconds = @{ minutes = 60; hours = 3600; days = 86400; weeks = 604800 }
 
-# One schedule's replication judgement at -Now (Unix seconds).
+# One schedule's judgement at -Now (Unix seconds): its replication lag, or with -Snapshots, whether it missed
+# snapshots (the same rule, judged on its newest snapshot against the snapshot period).
 #
-# The schedule replicates every ReplicateEvery-th snapshot, so its replication interval is Period x ReplicateEvery.
-# Its snapshots run from AtTime to UntilTime (seconds after midnight; an UntilTime before AtTime runs past midnight
-# into the next day) on its Days, in the array's -TimeZone. The replica that should follow the newest one is due
-# at the ReplicateEvery-th run after it. Until then nothing is late; after it, the judged lag is the time since it
-# was due plus one interval, which is the plain lag on a schedule that runs around the clock, and leaves out the
-# hours and days the schedule doesn't run (a weekday schedule isn't behind on Monday morning).
+# The schedule replicates every ReplicateEvery-th snapshot, so its replication interval is Period x ReplicateEvery
+# (with -Snapshots, the interval is the period). Its snapshots run from AtTime to UntilTime (seconds after midnight;
+# an UntilTime before AtTime runs past midnight into the next day) on its Days, in the array's -TimeZone. The
+# replica that should follow the newest one is due at the ReplicateEvery-th run after it. Until then nothing is
+# late; after it, the judged lag is the time since it was due plus one interval, which is the plain lag on a
+# schedule that runs around the clock, and leaves out the hours and days the schedule doesn't run (a weekday
+# schedule isn't behind on Monday morning).
 #
 # Levels: warning above -WarnFactor x the interval; critical above -CritFactor x the interval or -CritHours,
 # whichever is sooner. Schedules replicating every -CritHours / 2 or less often (12 hours by default) are capped at
@@ -20,10 +22,12 @@ $ScheduleUnitSeconds = @{ minutes = 60; hours = 3600; days = 86400; weeks = 6048
 # before critical: where the warning would come at or after critical, it comes halfway between the interval and
 # critical instead. So a 12-hourly schedule is amber above 24 hours and red above 48, a daily one amber above 36
 # and red above 48, a weekly one amber above 10.5 days and red above 2 weeks.
-# No replicated snapshot at all is critical.
+# Nothing taken at all is judged from when the schedule was -Created, as if it had been taken then: new (not yet
+# judged) until its first expected run plus the warning margin, then warning and critical as usual. Without
+# -Created, nothing taken is critical.
 #
-# Returns Level (ok | warning | critical), Lag (seconds since the newest replica, $null without one), JudgedLag,
-# Interval, WarnAt and CritAt (seconds of judged lag), and Due (Unix seconds the next replica was due, or $null).
+# Returns Level (ok | warning | critical | new), Lag (seconds since the newest one, $null without one), JudgedLag,
+# Interval, WarnAt and CritAt (seconds of judged lag), and Due (Unix seconds the next one was due, or $null).
 function Get-ScheduleJudgement {
     [CmdletBinding()]
     param(
@@ -32,12 +36,20 @@ function Get-ScheduleJudgement {
         [Parameter(Mandatory)]
         [object]$Schedule,
 
-        # Creation time of the newest replicated snapshot collection (Unix seconds), $null when there is none.
+        # Creation time of the newest replicated snapshot collection (with -Snapshots, the newest snapshot
+        # collection) in Unix seconds, $null when there is none.
         [AllowNull()]
-        [Nullable[long]]$LastReplicated,
+        [Nullable[long]]$Last,
 
         [Parameter(Mandatory)]
         [long]$Now,
+
+        # When the schedule was created (Unix seconds), $null when not known.
+        [AllowNull()]
+        [Nullable[long]]$Created,
+
+        # Judge snapshots taken, not replicas: every run counts, whatever ReplicateEvery says.
+        [switch]$Snapshots,
 
         [System.TimeZoneInfo]$TimeZone = [System.TimeZoneInfo]::Local,
 
@@ -51,7 +63,7 @@ function Get-ScheduleJudgement {
     $field  = { param($Name) Get-FieldValue -Object $Schedule -Name $Name }
     $period = [double](& $field 'Period') * [double]$script:ScheduleUnitSeconds[[string](& $field 'PeriodUnit')]
     if ($period -le 0) { throw "Schedule has no period ($(& $field 'Period') $(& $field 'PeriodUnit'))." }
-    $every    = [math]::Max(1, [int](& $field 'ReplicateEvery'))
+    $every    = if ($Snapshots) { 1 } else { [math]::Max(1, [int](& $field 'ReplicateEvery')) }
     $interval = $period * $every
     $warnAt   = $WarnFactor * $interval
     $capHours = if ($interval -ge $CritHours * 3600 / 2) { 2 * $CritHours } else { $CritHours }
@@ -59,15 +71,14 @@ function Get-ScheduleJudgement {
     if ($warnAt -ge $critAt) { $warnAt = ($interval + $critAt) / 2 }
 
     $result = [ordered]@{ Level = 'critical'; Lag = $null; JudgedLag = $null; Interval = $interval; WarnAt = $warnAt; CritAt = $critAt; Due = $null }
-    if ($null -eq $LastReplicated) { return [pscustomobject]$result }
+    $from = if ($null -ne $Last) { [long]$Last } elseif ($null -ne $Created) { [long]$Created } else { return [pscustomobject]$result }
 
-    $last = [long]$LastReplicated
-    $result.Lag = $Now - $last
-    $due = Get-ScheduleRun -Schedule $Schedule -After $last -Count $every -Until $Now -TimeZone $TimeZone
+    if ($null -ne $Last) { $result.Lag = $Now - $from }
+    $due = Get-ScheduleRun -Schedule $Schedule -After $from -Count $every -Until $Now -TimeZone $TimeZone
     $result.Due = $due
-    $judged = if ($null -eq $due) { [math]::Min($Now - $last, $interval) } else { [math]::Max(0, $Now - $due + $interval) }
+    $judged = if ($null -eq $due) { [math]::Min($Now - $from, $interval) } else { [math]::Max(0, $Now - $due + $interval) }
     $result.JudgedLag = $judged
-    $result.Level = if ($judged -gt $critAt) { 'critical' } elseif ($judged -gt $warnAt) { 'warning' } else { 'ok' }
+    $result.Level = if ($judged -gt $critAt) { 'critical' } elseif ($judged -gt $warnAt) { 'warning' } elseif ($null -eq $Last) { 'new' } else { 'ok' }
     [pscustomobject]$result
 }
 
@@ -152,18 +163,22 @@ function Get-ProtectionCollectedAt {
     [DateTimeOffset]::Parse([string]$collectedAt, [cultureinfo]::InvariantCulture)
 }
 
-$ProtectionLevelRank = @{ critical = 0; warning = 1; ok = 2; none = 3 }
+# Levels, worst first. A schedule is ok, new (not judged yet), warning or critical; a volume collection also
+# unread (its array's protection couldn't be read this round), synchronous (not judged on lag) or none (no schedule).
+$ProtectionLevelRank = @{ critical = 0; warning = 1; unread = 2; ok = 3; synchronous = 4; new = 5; none = 6 }
 
 # Sort-Object properties that put judged items (schedules or volume collections: level, judgedLag, critAt) worst
-# first: by level, then by how far the judged lag has gone towards critical (never replicated counts as furthest).
+# first: by level, then by how far the judged lag has gone towards critical (never taken counts as furthest).
 $ProtectionWorstFirst = @(
     @{ Expression = { $script:ProtectionLevelRank[$_.level] } }
-    @{ Expression = { if ($null -ne $_.judgedLag -and $_.critAt) { $_.judgedLag / $_.critAt } elseif ($_.level -ne 'none') { [double]::MaxValue } else { 0 } }; Descending = $true }
+    @{ Expression = { if ($null -ne $_.judgedLag -and $_.critAt) { $_.judgedLag / $_.critAt } elseif ($_.level -in 'critical', 'warning') { [double]::MaxValue } else { 0 } }; Descending = $true }
 )
 
 # One array's volume collections judged from what its last detail round read (Details.Protection), as of that
-# round: each collection's level is its worst replicating schedule's (none when nothing replicates), with that
-# schedule's lag. Collections holding only downstream replicas are the partner's to judge and are left out.
+# round. Each schedule is judged twice by Get-ScheduleJudgement: for missed snapshots, and when it replicates (and
+# its collection isn't synchronous) for replication lag; the schedule takes the worse, and a collection its worst
+# schedule's (none without schedules). A synchronous collection is synchronous unless a schedule missed snapshots.
+# Collections holding only downstream replicas are the partner's to judge and are left out.
 function Get-ArrayProtection {
     [CmdletBinding()]
     param(
@@ -177,6 +192,9 @@ function Get-ArrayProtection {
     $now  = (Get-ProtectionCollectedAt -Protection $Protection).ToUnixTimeSeconds()
     $zone = Get-ProtectionTimeZone -Name ([string](Get-FieldValue -Object $Protection -Name 'TimeZone'))
     $schedules = @(Get-FieldValue -Object $Protection -Name 'Schedules') | Where-Object -FilterScript { $null -ne $_ }
+    $options   = @{ Now = $now; TimeZone = $zone; WarnFactor = $WarnFactor; CritFactor = $CritFactor; CritHours = $CritHours }
+    $asLong    = { param($Value) if ($null -ne $Value -and "$Value" -ne '') { [long]$Value } else { $null } }
+    $judgement = { param($Problem, $J) [ordered]@{ problem = $Problem; level = $J.Level; lag = $J.Lag; judgedLag = $J.JudgedLag; interval = $J.Interval; warnAt = $J.WarnAt; critAt = $J.CritAt } }
 
     foreach ($collection in @(Get-FieldValue -Object $Protection -Name 'Collections')) {
         if ($null -eq $collection) { continue }
@@ -184,43 +202,80 @@ function Get-ArrayProtection {
         $upstream = Get-FieldValue -Object $collection -Name 'Upstream'
         if ($null -ne $volumes -and [int]$volumes -gt 0 -and [int]$upstream -eq 0) { continue }
         $id = [string](Get-FieldValue -Object $collection -Name 'Id')
+        $synchronous = [string](Get-FieldValue -Object $collection -Name 'ReplicationType') -eq 'synchronous'
 
         $judged = @(foreach ($schedule in @($schedules | Where-Object -FilterScript { [string](Get-FieldValue -Object $_ -Name 'CollectionId') -eq $id })) {
-            if (-not (Get-FieldValue -Object $schedule -Name 'Partner')) { continue }
-            $last = Get-FieldValue -Object $schedule -Name 'LastReplicated'
-            $judgement = Get-ScheduleJudgement -Schedule $schedule -LastReplicated $(if ($null -ne $last) { [long]$last } else { $null }) -Now $now `
-                -TimeZone $zone -WarnFactor $WarnFactor -CritFactor $CritFactor -CritHours $CritHours
-            [ordered]@{
-                name      = Get-FieldValue -Object $schedule -Name 'Name'
-                partner   = Get-FieldValue -Object $schedule -Name 'Partner'
-                level     = $judgement.Level
-                lag       = $judgement.Lag
-                judgedLag = $judgement.JudgedLag
-                interval  = $judgement.Interval
-                warnAt    = $judgement.WarnAt
-                critAt    = $judgement.CritAt
+            $created = & $asLong (Get-FieldValue -Object $schedule -Name 'Created')
+            $partner = Get-FieldValue -Object $schedule -Name 'Partner'
+            # Protection cached before schedules carried a creation time can't tell a new schedule from one that never
+            # ran, so its snapshots aren't judged until the next detail round reads them again.
+            $hasCreated = if ($schedule -is [System.Collections.IDictionary]) { $schedule.Contains('Created') } else { $null -ne $schedule.PSObject.Properties['Created'] }
+            # A schedule that can't be judged (no period) is left out rather than failing its whole array.
+            try {
+                $snapshot = if ($hasCreated) {
+                    & $judgement 'snapshots' (Get-ScheduleJudgement -Schedule $schedule -Snapshots -Created $created `
+                        -Last (& $asLong (Get-FieldValue -Object $schedule -Name 'LastSnapshot')) @options)
+                }
+                $replication = if ($partner -and -not $synchronous) {
+                    & $judgement 'replication' (Get-ScheduleJudgement -Schedule $schedule -Created $created `
+                        -Last (& $asLong (Get-FieldValue -Object $schedule -Name 'LastReplicated')) @options)
+                }
             }
+            catch { continue }
+            if ($null -eq $snapshot -and $null -eq $replication) { continue }
+            # The worse of the two; when neither is amber or red, replication at the same level (what the panel's lag
+            # is about), so an on-time line doesn't switch between snapshot age and replication lag from round to round.
+            $worst = @($replication, $snapshot) | Where-Object -FilterScript { $null -ne $_ } | Sort-Object -Property $script:ProtectionWorstFirst -Stable | Select-Object -First 1
+            if ($null -ne $replication -and $worst.level -notin 'critical', 'warning' -and $replication.level -eq $worst.level) { $worst = $replication }
+            $row = [ordered]@{ name = Get-FieldValue -Object $schedule -Name 'Name'; partner = $partner }
+            foreach ($key in $worst.Keys) { $row[$key] = $worst[$key] }
+            $row.snapshot    = $snapshot
+            $row.replication = $replication
+            $row
         })
-        $worst = $judged | Sort-Object -Property $script:ProtectionWorstFirst | Select-Object -First 1
-        if ($null -eq $worst) { $worst = @{ level = 'none'; lag = $null; judgedLag = $null; interval = $null; warnAt = $null; critAt = $null } }
+        $worst = $judged | Sort-Object -Property $script:ProtectionWorstFirst -Stable | Select-Object -First 1
+        # Likewise across schedules: when none is amber or red, the collection shows its replication.
+        if ($null -ne $worst -and $worst.level -notin 'critical', 'warning') {
+            $replicating = $judged | Where-Object -FilterScript { $_.problem -eq 'replication' -and $_.level -eq $worst.level } |
+                Sort-Object -Property $script:ProtectionWorstFirst -Stable | Select-Object -First 1
+            if ($null -ne $replicating) { $worst = $replicating }
+        }
+        if ($null -eq $worst) { $worst = @{ level = 'none'; problem = $null; lag = $null; judgedLag = $null; interval = $null; warnAt = $null; critAt = $null } }
+        $level = $worst.level
+        if ($synchronous -and $level -notin 'critical', 'warning') { $level = 'synchronous' }
         [ordered]@{
-            array     = $Array
-            name      = Get-FieldValue -Object $collection -Name 'Name'
-            partner   = Get-FieldValue -Object $collection -Name 'Partner'
-            level     = $worst.level
-            lag       = $worst.lag
-            judgedLag = $worst.judgedLag
-            interval  = $worst.interval
-            warnAt    = $worst.warnAt
-            critAt    = $worst.critAt
-            schedules = $judged
-            judgedAt  = $now
+            array       = $Array
+            name        = Get-FieldValue -Object $collection -Name 'Name'
+            partner     = Get-FieldValue -Object $collection -Name 'Partner'
+            synchronous = $synchronous
+            syncState   = if ($synchronous) { Get-FieldValue -Object $collection -Name 'SyncState' } else { $null }
+            level       = $level
+            problem     = $worst.problem
+            lag         = $worst.lag
+            judgedLag   = $worst.judgedLag
+            interval    = $worst.interval
+            warnAt      = $worst.warnAt
+            critAt      = $worst.critAt
+            schedules   = $judged
+            judgedAt    = $now
+            stale       = $false
+            lastLevel   = $null
         }
     }
 }
 
-# Every array's judged volume collections, worst first (critical, warning, on time, not replicated; then the most
-# overdue for its schedule), and the arrays whose protection couldn't be read. Judged again only when a detail
+# What protection to keep when a detail round couldn't read it: the last protection that was read, from the
+# array's previous Details.Protection (itself, or what it kept). $null when nothing was ever read.
+function Get-LastGoodProtection {
+    [CmdletBinding()]
+    param([AllowNull()] [object]$Previous)
+    if ($null -eq $Previous) { return $null }
+    if (Get-FieldValue -Object $Previous -Name 'Error') { return Get-FieldValue -Object $Previous -Name 'LastGood' }
+    $Previous
+}
+
+# Every array's judged volume collections, worst first (by $ProtectionLevelRank: critical, warning, Not read,
+# on time, synchronous, new, no schedule; then the most overdue for its schedule), and the arrays whose protection couldn't be read. Judged again only when a detail
 # round has read protection anew, so the status poll's counts cost nothing in between.
 $fleetProtection = @{ Key = $null; Value = $null }
 
@@ -241,14 +296,30 @@ function Get-FleetProtection {
     $collections = [System.Collections.Generic.List[object]]::new()
     $errors      = [System.Collections.Generic.List[object]]::new()
     foreach ($item in $read) {
+        # Protection that couldn't be read: its collections are unread, with the level they had when last read
+        # (stale), so a read failure never looks like a recovery.
         $readError = Get-FieldValue -Object $item.Protection -Name 'Error'
-        if ($readError) { $errors.Add([ordered]@{ array = $item.Array; error = $readError }); continue }
+        $judge     = $item.Protection
+        if ($readError) {
+            $errors.Add([ordered]@{ array = $item.Array; error = $readError })
+            $judge = Get-FieldValue -Object $item.Protection -Name 'LastGood'
+            if ($null -eq $judge) { continue }
+        }
         try {
-            foreach ($collection in Get-ArrayProtection -Array $item.Array -Protection $item.Protection -WarnFactor $ProtectionWarnFactor -CritFactor $ProtectionCritFactor -CritHours $ProtectionCritHours) {
+            foreach ($collection in Get-ArrayProtection -Array $item.Array -Protection $judge -WarnFactor $ProtectionWarnFactor -CritFactor $ProtectionCritFactor -CritHours $ProtectionCritHours) {
+                if ($readError) {
+                    $collection.lastLevel = $collection.level
+                    $collection.level     = 'unread'
+                    $collection.stale     = $true
+                    $collection.error     = $readError
+                }
                 $collections.Add($collection)
             }
         }
-        catch { $errors.Add([ordered]@{ array = $item.Array; error = "Protection judgement failed: $($_.Exception.Message)" }) }
+        catch {
+            # An unread array is already listed, with the reason it couldn't be read.
+            if (-not $readError) { $errors.Add([ordered]@{ array = $item.Array; error = "Protection judgement failed: $($_.Exception.Message)" }) }
+        }
     }
     $value = [ordered]@{
         # A hash of what was judged, the same in every process, so a restart alone doesn't make the page refetch.
@@ -279,6 +350,7 @@ function Get-ProtectionSummary {
         version  = $fleet.version
         critical = @($fleet.collections | Where-Object -FilterScript { $_.level -eq 'critical' }).Count
         warning  = @($fleet.collections | Where-Object -FilterScript { $_.level -eq 'warning' }).Count
+        unread   = @($fleet.collections | Where-Object -FilterScript { $_.level -eq 'unread' }).Count
         total    = @($fleet.collections).Count
         errors   = @($fleet.errors).Count
     }

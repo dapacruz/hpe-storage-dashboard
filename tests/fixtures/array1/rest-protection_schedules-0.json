@@ -15,7 +15,8 @@
       "until_time": 86399,
       "days": "all",
       "downstream_partner": "",
-      "replicate_every": 1
+      "replicate_every": 1,
+      "creation_time": 1789002259
     },
     {
       "id": "id-sched-2",
@@ -29,7 +30,8 @@
       "until_time": 86399,
       "days": "all",
       "downstream_partner": "",
-      "replicate_every": 1
+      "replicate_every": 1,
+      "creation_time": 1789002259
     },
     {
       "id": "id-sched-3",
@@ -43,7 +45,8 @@
       "until_time": 86399,
       "days": "all",
       "downstream_partner": "replication-partner-1",
-      "replicate_every": 1
+      "replicate_every": 1,
+      "creation_time": 1789002259
     }
   ]
 }

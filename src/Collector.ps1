@@ -717,19 +717,20 @@ $collector = {
                                 $volumeCount[$vcKey] = 1 + [int]$volumeCount[$vcKey]
                                 if ([string]$v.ReplicationRole -notmatch 'downstream') { $upstreamCount[$vcKey] = 1 + [int]$upstreamCount[$vcKey] }
                             }
-                            $protectionInfo.Collections = @(foreach ($vc in (& $readRestList $toolkit 'volume_collections/detail' @('id', 'name', 'replication_partner', 'replication_type'))) {
+                            $protectionInfo.Collections = @(foreach ($vc in (& $readRestList $toolkit 'volume_collections/detail' @('id', 'name', 'replication_partner', 'replication_type', 'synchronous_replication_state'))) {
                                 $vcName = [string](& $readProp $vc 'name')
                                 [ordered]@{
                                     Id              = [string](& $readProp $vc 'id')
                                     Name            = $vcName
                                     Partner         = & $readProp $vc 'replication_partner'
                                     ReplicationType = & $readProp $vc 'replication_type'    # periodic_snapshot | synchronous
+                                    SyncState       = & $readProp $vc 'synchronous_replication_state'    # in_sync | out_of_sync | unknown | not_applicable
                                     Volumes         = if ($null -ne $volumeList) { [int]$volumeCount[$vcName] } else { $null }
                                     Upstream        = if ($null -ne $volumeList) { [int]$upstreamCount[$vcName] } else { $null }
                                 }
                             })
                             $scheduleFields = @('id', 'name', 'volcoll_or_prottmpl_type', 'volcoll_or_prottmpl_id', 'period', 'period_unit',
-                                'at_time', 'until_time', 'days', 'downstream_partner', 'replicate_every')
+                                'at_time', 'until_time', 'days', 'downstream_partner', 'replicate_every', 'creation_time')
                             $protectionInfo.Schedules = @(foreach ($sched in (& $readRestList $toolkit 'protection_schedules/detail' $scheduleFields)) {
                                 if ([string](& $readProp $sched 'volcoll_or_prottmpl_type') -ne 'volume_collection') { continue }
                                 $schedId = [string](& $readProp $sched 'id')
@@ -745,6 +746,7 @@ $collector = {
                                     Days           = & $readProp $sched 'days'
                                     Partner        = $partner
                                     ReplicateEvery = & $readProp $sched 'replicate_every'
+                                    Created        = (& $readProp $sched 'creation_time') -as [long]
                                     LastSnapshot   = & $readNewest @{ sched_id = $schedId }
                                     LastReplicated = if ($partner) { & $readNewest @{ sched_id = $schedId; repl_status = 'completed' } } else { $null }
                                 }

@@ -72,7 +72,7 @@
     },
     {
       "file": "rest-volume_collections-0.json",
-      "call": "volume_collections/detail?fields=id,name,replication_partner,replication_type&startRow=0",
+      "call": "volume_collections/detail?fields=id,name,replication_partner,replication_type,synchronous_replication_state&startRow=0",
       "rows": 2,
       "keptRows": 2,
       "startRow": 0,
@@ -92,13 +92,13 @@
     },
     {
       "file": "rest-protection_schedules-0.json",
-      "call": "protection_schedules/detail?fields=id,name,volcoll_or_prottmpl_type,volcoll_or_prottmpl_id,period,period_unit,at_time,until_time,days,downstream_partner,replicate_every&startRow=0",
+      "call": "protection_schedules/detail?fields=id,name,volcoll_or_prottmpl_type,volcoll_or_prottmpl_id,period,period_unit,at_time,until_time,days,downstream_partner,replicate_every,creation_time&startRow=0",
       "rows": 3,
       "keptRows": 3,
       "startRow": 0,
       "endRow": 3,
       "totalRows": 3,
-      "note": "Written by hand, not captured: one or more schedules for each volume collection on the volume pages, each replicating every snapshot."
+      "note": "Written by hand, not captured: one or more schedules for each volume collection on the volume pages, each replicating every snapshot, created 90 days before the capture."
     },
     {
       "file": "rest-snapshot_collections-0.json",
@@ -107,7 +107,7 @@
       "startRow": 0,
       "endRow": 9,
       "totalRows": 9,
-      "note": "Written by hand, not captured: the three newest snapshot collections of each schedule, a period apart, the newest shortly before the capture (times are moved forward by the capture's age, as events are). On replicating schedules the newest is still replicating, the others completed. Every request is answered from this one page, filtered by its sched_id and repl_status."
+      "note": "Written by hand, not captured: the three newest snapshot collections of each schedule, a period apart, the newest shortly before the capture (times are moved forward by the capture's age, as events are). On replicating schedules all three have replicated (the newest too, so replication stays on time at any time of day). Every request is answered from this one page, filtered by its sched_id and repl_status."
     },
     {
       "file": "rest-events-critical-0.json",

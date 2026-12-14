@@ -7,19 +7,22 @@
       "id": "id-volcoll-4",
       "name": "volcoll-4",
       "replication_partner": "array2",
-      "replication_type": "periodic_snapshot"
+      "replication_type": "periodic_snapshot",
+      "synchronous_replication_state": "not_applicable"
     },
     {
       "id": "id-volcoll-5",
       "name": "volcoll-5",
       "replication_partner": "array2",
-      "replication_type": "periodic_snapshot"
+      "replication_type": "periodic_snapshot",
+      "synchronous_replication_state": "not_applicable"
     },
     {
       "id": "id-volcoll-8",
       "name": "volcoll-8",
       "replication_partner": "owned-by-group-1",
-      "replication_type": "periodic_snapshot"
+      "replication_type": "periodic_snapshot",
+      "synchronous_replication_state": "not_applicable"
     }
   ]
 }

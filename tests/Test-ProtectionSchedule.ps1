@@ -41,10 +41,11 @@ function New-Schedule {
 # Judges -Schedule at -Now with the last replica at -Replicated, and checks the level (and the lag, in hours, when given).
 function Test-Judgement {
     param([string]$Case, $Schedule, [string]$Replicated, [string]$Now, [string]$Level, [double]$LagHours = -1, [hashtable]$Options = @{},
-          [System.TimeZoneInfo]$Zone = $utc)
+          [System.TimeZoneInfo]$Zone = $utc, [string]$Created)
     $script:checks++
     $last = if ($Replicated) { At $Replicated } else { $null }
-    try { $got = Get-ScheduleJudgement -Schedule $Schedule -LastReplicated $last -Now (At $Now) -TimeZone $Zone @Options }
+    if ($Created) { $Options = $Options + @{ Created = At $Created } }
+    try { $got = Get-ScheduleJudgement -Schedule $Schedule -Last $last -Now (At $Now) -TimeZone $Zone @Options }
     catch { $script:problems.Add("${Case}: $($_.Exception.Message)"); return }
     if ($got.Level -ne $Level) { $script:problems.Add("${Case}: level is $($got.Level), expected $Level (judged lag $($got.JudgedLag) s)") }
     if ($LagHours -ge 0 -and $got.Lag -ne [long]($LagHours * 3600)) { $script:problems.Add("${Case}: lag is $($got.Lag) s, expected $($LagHours * 3600)") }
@@ -135,6 +136,31 @@ Test-Judgement 'Fall back, 3.5 hours on' (New-Schedule) '2026-11-01 07:00' '2026
 
 # ----- Never replicated ------------------------------------------------------------------------------------
 Test-Judgement 'No replicated snapshot' $six '' '2026-12-14 00:00' critical
+
+# ----- New schedules ---------------------------------------------------------------------------------------
+# A schedule with nothing taken yet isn't judged until its first expected run plus the warning margin. Six-hourly,
+# created at 01:00: its first run is 06:00, and it would turn amber 6 hours after that (12 hours of judged lag).
+Test-Judgement 'New schedule before its first run' $six '' '2026-12-14 03:00' new -Created '2026-12-14 01:00'
+Test-Judgement 'New schedule, first run missed, within the margin' $six '' '2026-12-14 12:00' new -Created '2026-12-14 01:00'
+Test-Judgement 'New schedule, past the margin' $six '' '2026-12-14 12:01' warning -Created '2026-12-14 01:00'
+Test-Judgement 'New schedule, long past the margin' $six '' '2026-12-15 01:00' critical -Created '2026-12-14 01:00'
+# Replicating every 4th of hourly snapshots: the first replica is due at the 4th run (05:00), amber after 09:00.
+Test-Judgement 'New schedule, replicate every 4, first replica not yet due' $every4 '' '2026-12-14 04:30' new -Created '2026-12-14 01:00'
+Test-Judgement 'New schedule, replicate every 4, within the margin' $every4 '' '2026-12-14 09:00' new -Created '2026-12-14 01:00'
+Test-Judgement 'New schedule, replicate every 4, past the margin' $every4 '' '2026-12-14 09:01' warning -Created '2026-12-14 01:00'
+# A weekday schedule created on Friday evening isn't judged over the weekend.
+Test-Judgement 'New weekday schedule over the weekend' $weekdays '' '2026-12-13 12:00' new -Created '2026-12-11 19:00'
+Test-Judgement 'New weekday schedule, Monday morning missed' $weekdays '' '2026-12-14 10:30' warning -Created '2026-12-11 19:00'
+# Once something was taken, the schedule is judged as usual.
+Test-Judgement 'Schedule with a replica is judged, however new' $six '2026-12-14 06:00' '2026-12-14 19:00' warning -Created '2026-12-14 01:00'
+
+# ----- Missed snapshots ------------------------------------------------------------------------------------
+# -Snapshots judges the newest snapshot by the same rule against the snapshot period, ignoring replicate-every.
+Test-Judgement 'Snapshots, hourly with every 4th replicated, 2 hours old' $every4 '2026-12-14 06:00' '2026-12-14 08:00' ok 2 @{ Snapshots = $true }
+Test-Judgement 'Snapshots, hourly with every 4th replicated, 3 hours old' $every4 '2026-12-14 05:00' '2026-12-14 08:00' warning 3 @{ Snapshots = $true }
+Test-Judgement 'Snapshots, hourly, 5 hours old' (New-Schedule) '2026-12-14 03:00' '2026-12-14 08:00' critical 5 @{ Snapshots = $true }
+Test-Judgement 'Snapshots, weekday schedule on Monday morning' $weekdays '2026-12-11 18:00' '2026-12-14 08:30' ok -1 @{ Snapshots = $true }
+Test-Judgement 'Snapshots, none taken by a new schedule' (New-Schedule) '' '2026-12-14 02:00' new -1 @{ Snapshots = $true } -Created '2026-12-14 00:30'
 
 if ($problems.Count) {
     $problems | ForEach-Object -Process { Write-Warning $_ }

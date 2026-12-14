@@ -7,13 +7,15 @@
       "id": "id-volcoll-1",
       "name": "volcoll-1",
       "replication_partner": "",
-      "replication_type": "periodic_snapshot"
+      "replication_type": "periodic_snapshot",
+      "synchronous_replication_state": "not_applicable"
     },
     {
       "id": "id-volcoll-6",
       "name": "volcoll-6",
       "replication_partner": "",
-      "replication_type": "periodic_snapshot"
+      "replication_type": "periodic_snapshot",
+      "synchronous_replication_state": "not_applicable"
     }
   ]
 }
