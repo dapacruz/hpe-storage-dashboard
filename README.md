@@ -32,8 +32,8 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * **Panels** (collapsible):
   * **Alarms**: every array's alarms, acknowledged ones marked.
   * **Protection**: every volume collection an array owns (upstream; collections holding only downstream replicas
-    are the partner's), with its array, replication partner, replication lag and level, worst first. Its header
-    counts the fleet's collections at warning and critical. See below.
+    are the partner's), with its array, replication partner, replication lag or missed snapshots, and level, worst
+    first. Its header counts the fleet's collections at warning and critical, and any Not read. See below.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
   * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
@@ -68,10 +68,11 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * **Queue depth** (in the tiles, table and charts) is calculated as IOPS × latency, because the arrays don't
   report it themselves.
 
-### Protection: replication lag
+### Protection: replication lag and missed snapshots
 
-Each detail round reads every array's protection schedules (with `replicate_every`), volume collections (with
-`replication_type` and partner), and for each schedule its newest snapshot collection and newest replicated one.
+Each detail round reads every array's protection schedules (with `replicate_every` and `creation_time`), volume
+collections (with `replication_type`, partner and `synchronous_replication_state`), and for each schedule its newest
+snapshot collection and newest replicated one.
 Each replicating schedule is judged on its **replication lag**, the time since its newest replicated snapshot
 collection was taken, against how often it replicates: its period × replicate-every (an hourly schedule that
 replicates every 4th snapshot replicates every 4 hours). Only the days and hours the schedule runs count, in the
@@ -79,14 +80,23 @@ array's time zone: a schedule that runs 08:00 to 18:00 on weekdays isn't behind 
 hours run past midnight keeps its runs after midnight with the evening before. On a daylight-saving change, a
 time the clock skips has no run, and a time it repeats runs once, the first time.
 
-A collection's level is its worst replicating schedule's; one with no replicating schedule is shown gray as not
-replicated. Judgements are as of the last detail round.
+Every schedule, replicating or not, is also judged for a **missed snapshot** by the same rule: the time since its
+newest snapshot collection was taken, against its period (replicate-every doesn't apply), counting only its days
+and hours. A schedule's level is the worse of the two, and a collection's level is its worst schedule's, so a
+failing daily schedule isn't hidden by a working hourly one. Judgements are as of the last detail round.
+
+| State | When |
+| --- | --- |
+| New (gray) | a schedule with no snapshot (or, replicating, no replica) yet isn't judged until its first expected run plus the warning margin, counted from its creation; then amber and red as usual. A collection whose schedules are all new is new. |
+| Synchronous (green when in sync, gray otherwise) | a synchronous-replication collection isn't judged on replication lag: it shows Synchronous with the array's sync state (in sync, out of sync). Its schedules are still judged for missed snapshots, and a missed one makes it amber or red. |
+| Not read (gray, faded) | the round couldn't read the array's protection (a failed request). Its collections keep the level they had when last read, marked stale, and the error is shown; a read failure is never a recovery. Kept across restarts (the cache file holds it). |
+| No snapshot schedule (gray) | the collection has no schedule at all. |
 
 | Level | When | Parameter |
 | --- | --- | --- |
-| On time (green) | lag at most the warning point | |
-| Warning (amber) | lag above 2 × the interval; where that would reach critical (daily and weekly schedules), above halfway between the interval and critical, so every schedule warns first | `-ProtectionWarnFactor` (2) |
-| Critical (red) | lag above 4 × the interval, or above 24 hours if that's sooner; 48 hours for schedules replicating every 12 hours or less often; never sooner than warning; or no replicated snapshot at all | `-ProtectionCritFactor` (4), `-ProtectionCritHours` (24) |
+| On time (green) | lag (replication, or a missed snapshot's) at most the warning point | |
+| Warning (amber) | lag above 2 × the interval (replication, or the snapshot period); where that would reach critical (daily and weekly schedules), above halfway between the interval and critical, so every schedule warns first | `-ProtectionWarnFactor` (2) |
+| Critical (red) | lag above 4 × the interval, or above 24 hours if that's sooner; 48 hours for schedules replicating every 12 hours or less often; never sooner than warning; or nothing taken at all by a schedule whose creation time isn't known | `-ProtectionCritFactor` (4), `-ProtectionCritHours` (24) |
 
 So an hourly schedule is amber above 2 hours and red above 4; a 6-hourly one amber above 12 hours and red above 24;
 an 8-hourly one amber above 16 and red above 24; a 12-hourly one amber above 24 and red above 48; a daily one amber
@@ -100,7 +110,9 @@ The Register script passes the three parameters on when given.
 Amber means warning and red means critical. Hovering over anything colored, including a tile's sparkline, shows
 why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or more (red at 10 ms)` or
 `Amber: nimble04 latency at 4.2× normal (red at 5×, or latency of 10 ms or more)` or
-`Amber: replicated 14h ago, schedule replicates every 6h (red at 24h)`, then the rule.
+`Amber: replicated 14h ago, schedule replicates every 6h (red at 24h)`, then the rule. The Protection panel's
+gray states explain themselves the same way (`Not read: …`, `Synchronous: …`, `New: …`), and list each schedule's
+judgement.
 
 | Where | Amber | Red |
 | --- | --- | --- |
@@ -113,7 +125,7 @@ why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or mor
 | Hardware tile, HW badge | a warning hardware problem | a critical hardware problem |
 | Down tile | (not used) | any array unreachable, login rejected or in error |
 | Status pill | Stale (answers ping, can't be read) | Unreachable, Login failed, Error |
-| Protection panel: a volume collection's dot and reason | replication lag above 2× its schedule's interval (`-ProtectionWarnFactor`), or halfway to red where that would reach it | above 4× (`-ProtectionCritFactor`) or 24 hours (`-ProtectionCritHours`), whichever is sooner; 48 hours when it replicates every 12 hours or less often; never before amber |
+| Protection panel: a volume collection's dot and reason | replication lag (or a missed snapshot, against the snapshot period) above 2× its schedule's interval (`-ProtectionWarnFactor`), or halfway to red where that would reach it | above 4× (`-ProtectionCritFactor`) or 24 hours (`-ProtectionCritHours`), whichever is sooner; 48 hours when it replicates every 12 hours or less often; never before amber |
 
 * **Rows** are tinted by the worst of the array's free space, alarms and hardware, with a colored bar at the
   left. A down array or an offline volume gets a red bar. Info alarms show a badge but don't tint the row.
@@ -279,7 +291,7 @@ hour over the history kept (30 days).
 | `tests\fixtures\` | Scrubbed sample array responses for testing without an array. |
 | `tests\Test-HPEStorageDashboardFixtures.ps1` | Starts the dashboard against the fixtures and checks what it serves. |
 | `tests\Connect-FixtureGroup.ps1` | Stands in for `Connect-HPEGroup.ps1` in that test: answers from a fixture folder. |
-| `tests\Test-ProtectionSchedule.ps1` | Checks the schedule judgement behind replication lag, with fixed times. |
+| `tests\Test-ProtectionSchedule.ps1` | Checks the schedule judgement behind replication lag and missed snapshots, with fixed times. |
 | `tests\stubs\` | An empty `HPEStorage` module, so the test also runs where the toolkit isn't installed. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
 | `jsconfig.json`, `types\` | Turns on VS Code's JavaScript checking for `wwwroot\js`. |
@@ -330,7 +342,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | --- | --- |
 | `Logging.ps1` | The dashboard log, and `Get-ErrorLocation` for file:line in messages. |
 | `Common.ps1` | Shared helpers: `Get-FieldValue` (a field that may be missing) and `Save-FileAtomic` (temp file and swap). |
-| `Protection.ps1` | Judging replication lag per schedule and volume collection, and the `/api/protection` data. |
+| `Protection.ps1` | Judging replication lag and missed snapshots per schedule and volume collection, and the `/api/protection` data. |
 | `Collector.ps1` | The script block the collection thread job runs: ping, connect, read each array. |
 | `Capacity.ps1` | Capacity history and the days-to-full forecast. |
 | `PerfHistory.ps1` | Per-array performance history. |
@@ -357,14 +369,17 @@ and checks every array's row against its fixture, every route, and what happens 
 disk, a power supply fault, an open critical alarm, REST pages failing (and the fallbacks), and a rejected
 login. It then runs a second dashboard that emails a fake SMTP relay inside the test, forces detail rounds
 (as the Refresh button does) and switches faults on between them, checking that an alarm sends exactly one
-alert email, and a third that drives one array's replication from on time to warning to critical and back
-(fixture faults `replbehind` and `replcritical`), checks that a failed snapshot collection request (`snaperror`)
-leaves that round's protection unread rather than reading every snapshot collection, and restarts it to check the
-protection version survives a restart. It takes a few seconds.
+alert email, and a third that drives one array's protection through fixture faults: a missed snapshot on one of a
+collection's two schedules (`snapmissed`), replication from on time to warning to critical (`replbehind`,
+`replcritical`), protection that can't be read (`protread`, and a failed snapshot collection request, `snaperror`,
+rather than reading every snapshot collection) showing Not read with the last level kept and marked stale, and back;
+and restarts it to check the protection version survives a restart. The fixtures also hold a synchronous collection,
+checked to show as Synchronous and never judged on lag. It takes a few seconds.
 
 Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judged. It calls the judgement with
 fixed times: a weekday schedule on Monday morning, hours past midnight, daylight-saving changes, replicate-every,
-the threshold boundaries and the 24- and 48-hour caps.
+the threshold boundaries, the 24- and 48-hour caps, new schedules before their first expected run, and missed
+snapshots.
 
 ## Deploying from a zip
 

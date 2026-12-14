@@ -28,6 +28,8 @@ HTTP status; a server error without a message body as PowerShell's status line):
     replbehind    the first replicating schedule's newest replicated snapshot collection is 14 hours old
     replcritical  the same, 30 hours old
     snaperror     the first snapshot collection request fails (503 Service Unavailable)
+    snapmissed    the first schedule's newest snapshot collection is 3 hours old (and its replicas no newer)
+    protread      every volume collection request fails (503 Service Unavailable), so protection can't be read
 
 Event, alarm and snapshot collection times are moved forward by the age of the capture, so the newest recorded
 event always looks recent, entries don't fall out of the dashboard's -LogDays window as the fixtures get older,
@@ -108,6 +110,9 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             throw 'Invalid value for parameter sortBy (fixture fault).  '
         }
 
+        if ($resource -eq 'volume_collections' -and $script:activeFaults -contains 'protread') {
+            throw 'Response status code does not indicate success: 503 (Service Unavailable) (fixture fault).'
+        }
         if ($resource -eq 'snapshot_collections') {
             if ($script:activeFaults -contains 'snaperror' -and -not $script:snapErrorSent) {
                 $script:snapErrorSent = $true
@@ -138,7 +143,8 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
     }
 
     # Snapshot collections matching the request's sched_id and repl_status, newest first, at most pageSize of them.
-    # Under replbehind/replcritical, the first replicating schedule's replicated ones are 14/30 hours old.
+    # Under replbehind/replcritical, the first replicating schedule's replicated ones are 14/30 hours old; under
+    # snapmissed, the first schedule's are all 3 hours old.
     function Get-FixtureSnapshotCollection {
         param([hashtable]$RequestParams)
         $rows = @((Read-Fixture -File 'rest-snapshot_collections-0.json').data)
@@ -151,6 +157,13 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             if ($null -ne $behind -and $RequestParams['sched_id'] -eq $behind.id) {
                 $rows = @($rows | Select-Object -First 1)
                 foreach ($row in $rows) { $row.creation_time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $age * 3600 }
+            }
+        }
+        if ($script:activeFaults -contains 'snapmissed') {
+            $missed = @((Read-Fixture -File 'rest-protection_schedules-0.json').data) | Select-Object -First 1
+            if ($null -ne $missed -and $RequestParams['sched_id'] -eq $missed.id) {
+                $rows = @($rows | Select-Object -First 1)
+                foreach ($row in $rows) { $row.creation_time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 3 * 3600 }
             }
         }
         $rows = @($rows | Sort-Object -Property creation_time -Descending)

@@ -11,10 +11,10 @@ responses and nothing real is contacted. It waits for the first collection, then
 against its fixture, the fault scenarios (failed disk, power supply fault, open critical alarm, REST failures
 and their fallbacks, a rejected login), and every route. Then it starts a second dashboard with email sent to
 a fake SMTP relay inside this script, runs a clean round, switches on an alarm in the fixture plan, forces a
-detail round and checks that exactly one alert email was sent. A third dashboard drives one array's replication
-from on time to warning to critical and back through fixture faults, checking the protection route each round,
-and that a failed snapshot collection request leaves the round's protection unread. One line per problem; exits
-with 1 if it found any.
+detail round and checks that exactly one alert email was sent. A third dashboard drives one array's protection
+through fixture faults, checking the protection route each round: a missed snapshot, replication from on time to
+warning to critical, protection that can't be read (Not read, keeping the last level, stale), and back. One line
+per problem; exits with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -507,8 +507,10 @@ try {
     }
 
     # ----- Protection --------------------------------------------------------------------------------------
-    # The hand-written fixtures replicate on time: each upstream collection with a replicating schedule is on time,
-    # collections holding only downstream replicas aren't listed, and an array whose REST pages fail is an error.
+    # The hand-written fixtures replicate and take snapshots on time: each upstream collection is on time (judged on
+    # its snapshots, and on replication where a schedule replicates), array2's synchronous volcoll-2 is Synchronous
+    # (its schedule names a partner but never replicated: not judged on lag), collections holding only downstream
+    # replicas aren't listed, and an array whose REST pages fail is an error.
 
     $protection = Get-Api -Path '/api/protection'
     $onTime = @{ array1 = @('volcoll-2'); array2 = @('volcoll-3'); array3 = @(); array4 = @('volcoll-4') }
@@ -519,14 +521,25 @@ try {
             Assert-That -Condition (@($protection.errors | Where-Object -FilterScript { $_.array -eq $scenario.Target }).Count -eq 1 -and -not $listed.Count) -Message "$label doesn't report its protection as unreadable"
             continue
         }
-        $replicating = @($listed | Where-Object -FilterScript { $_.level -ne 'none' } | ForEach-Object -Process { $_.name } | Sort-Object)
-        Assert-That -Condition (($replicating -join ',') -eq ($onTime[$scenario.Fixture] -join ',')) -Message "$label judges $($replicating -join ', '), expected $($onTime[$scenario.Fixture] -join ', ')"
-        foreach ($c in $listed | Where-Object -FilterScript { $_.level -ne 'none' }) {
-            Assert-That -Condition ($c.level -eq 'ok' -and $c.lag -gt 0 -and $c.lag -le $c.warnAt -and $c.partner) -Message "$label $($c.name) is $($c.level), lag $($c.lag) s, partner '$($c.partner)'; expected on time"
+        $replicating = @($listed | Where-Object -FilterScript { @($_.schedules | Where-Object -FilterScript { $null -ne $_.replication }).Count } | ForEach-Object -Process { $_.name } | Sort-Object)
+        Assert-That -Condition (($replicating -join ',') -eq ($onTime[$scenario.Fixture] -join ',')) -Message "$label judges replication of $($replicating -join ', '), expected $($onTime[$scenario.Fixture] -join ', ')"
+        foreach ($c in $listed) {
+            if ($scenario.Fixture -eq 'array2' -and $c.name -eq 'volcoll-2') {
+                Assert-That -Condition ($c.level -eq 'synchronous' -and $c.synchronous -and $c.syncState -eq 'in_sync' -and $c.partner) -Message "$label volcoll-2 is $($c.level) (sync state '$($c.syncState)'), expected Synchronous, in sync"
+                Assert-That -Condition (-not @($c.schedules | Where-Object -FilterScript { $_.level -in 'warning', 'critical' -or $null -ne $_.replication }).Count) -Message "$label judges synchronous volcoll-2's schedule on lag"
+                continue
+            }
+            Assert-That -Condition ($c.level -eq 'ok' -and @($c.schedules).Count -and -not $c.stale) -Message "$label $($c.name) is $($c.level) with $(@($c.schedules).Count) schedule(s); expected on time"
+            foreach ($sched in @($c.schedules)) {
+                Assert-That -Condition ($sched.snapshot.level -eq 'ok' -and $sched.snapshot.lag -ge 0 -and $sched.snapshot.lag -le $sched.snapshot.warnAt) -Message "$label $($c.name) $($sched.name) snapshots are $($sched.snapshot.level), $($sched.snapshot.lag) s old; expected on time"
+                if ($null -ne $sched.replication) {
+                    Assert-That -Condition ($sched.replication.level -eq 'ok' -and $sched.replication.lag -gt 0 -and $sched.replication.lag -le $sched.replication.warnAt -and $c.partner) -Message "$label $($c.name) $($sched.name) replication is $($sched.replication.level), lag $($sched.replication.lag) s, partner '$($c.partner)'; expected on time"
+                }
+            }
         }
         Assert-That -Condition (-not @($listed | Where-Object -FilterScript { $_.name -eq 'volcoll-5' -and $scenario.Fixture -eq 'array4' }).Count) -Message "$label lists array4's downstream volcoll-5"
     }
-    Assert-That -Condition ($status.protection.critical -eq 0 -and $status.protection.warning -eq 0) -Message "/api/status counts $($status.protection.critical) critical and $($status.protection.warning) warning collections on fixtures that replicate on time"
+    Assert-That -Condition ($status.protection.critical -eq 0 -and $status.protection.warning -eq 0) -Message "/api/status counts $($status.protection.critical) critical and $($status.protection.warning) warning collections on fixtures that are on time"
 
     # ----- 30-day history ---------------------------------------------------------------------------------
 
@@ -821,9 +834,12 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
     }
 }
 
-# ----- Replication lag -------------------------------------------------------------------------------------
-# A third dashboard on array1, whose volcoll-2 replicates every 6 hours: on time, then 14 hours behind (warning),
-# then 30 hours (critical, over 24), then on time again, each after a detail round.
+# ----- Replication lag, missed snapshots, Not read -------------------------------------------------------------
+# A third dashboard on array1, whose volcoll-1 takes hourly and daily snapshots and whose volcoll-2 replicates every
+# 6 hours, each step after a detail round: on time; volcoll-1's hourly snapshot 3 hours old (warning: its worst
+# schedule's level, though the daily one is on time); volcoll-2 14 hours behind (warning), then 30 (critical, over
+# 24); protection unreadable (every collection Not read, keeping critical as its stale last level), again through
+# a failed snapshot collection request; and on time again.
 
 $lagScenario = @{ Fixture = 'array1'; Faults = @(); Target = $targets[0] }
 if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario.Fixture) -PathType Container) {
@@ -834,37 +850,60 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
         Start-FixtureDashboard -Work $lagWork -Scenarios @($lagScenario)
         Wait-FirstCollection
         foreach ($step in @(
-                @{ Faults = @(); Level = 'ok'; Hours = $null }
-                @{ Faults = @('replbehind'); Level = 'warning'; Hours = 14 }
-                @{ Faults = @('replcritical'); Level = 'critical'; Hours = 30 }
-                @{ Faults = @('snaperror'); Level = 'unread'; Hours = $null }
-                @{ Faults = @(); Level = 'ok'; Hours = $null }
+                @{ Faults = @(); Level = 'ok'; Hours = $null; Snapshots = 'ok' }
+                @{ Faults = @('snapmissed'); Level = 'ok'; Hours = $null; Snapshots = 'warning' }
+                @{ Faults = @('replbehind'); Level = 'warning'; Hours = 14; Snapshots = 'ok' }
+                @{ Faults = @('replcritical'); Level = 'critical'; Hours = 30; Snapshots = 'ok' }
+                @{ Faults = @('protread'); Level = 'unread'; Hours = $null; Snapshots = 'unread' }
+                @{ Faults = @('snaperror'); Level = 'unread'; Hours = $null; Snapshots = 'unread' }
+                @{ Faults = @(); Level = 'ok'; Hours = $null; Snapshots = 'ok' }
             )) {
             $lagScenario.Faults = $step.Faults
             Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($lagScenario)
             Invoke-DetailRound
-            $label = "Replication lag with faults [$($step.Faults -join ',')]"
+            $label = "Protection with faults [$($step.Faults -join ',')]"
             $fleetProtection = Get-Api -Path '/api/protection'
-            if ($step.Level -eq 'unread') {
-                # A failed snapshot collection request (not a refusal to sort) leaves the round's protection unread,
-                # rather than reading every snapshot collection unsorted.
-                $unread = @($fleetProtection.errors | Where-Object -FilterScript { $_.array -eq $lagScenario.Target })
-                Assert-That -Condition ($unread.Count -eq 1 -and -not @($fleetProtection.collections).Count) -Message "${label}: protection should be unreadable, not judged from an unsorted read; errors: $(@($fleetProtection.errors | ForEach-Object -Process { $_.error }) -join '; ')"
-                continue
-            }
+            $unread = @($fleetProtection.errors | Where-Object -FilterScript { $_.array -eq $lagScenario.Target })
+            Assert-That -Condition ($unread.Count -eq [int]($step.Level -eq 'unread')) -Message "${label}: $($unread.Count) protection error(s) for the array: $(@($unread | ForEach-Object -Process { $_.error }) -join '; ')"
+
             $found = @($fleetProtection.collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
             Assert-That -Condition ($found.Count -eq 1) -Message "${label}: /api/protection lists volcoll-2 $($found.Count) times"
             if ($found.Count -ne 1) { continue }
             $c = $found[0]
             Assert-That -Condition ($c.level -eq $step.Level) -Message "${label}: volcoll-2 is $($c.level), expected $($step.Level)"
+            if ($step.Level -eq 'unread') {
+                # A read failure (including a failed snapshot collection request, rather than reading every snapshot
+                # collection unsorted) is never a recovery: the last judgement is kept, marked stale.
+                Assert-That -Condition ($c.stale -and $c.lastLevel -eq 'critical' -and $c.error) -Message "${label}: unread volcoll-2 keeps last level '$($c.lastLevel)' (stale: $($c.stale)), expected critical, stale"
+            }
+            else { Assert-That -Condition (-not $c.stale) -Message "${label}: volcoll-2 is marked stale" }
             if ($null -ne $step.Hours) {
-                Assert-That -Condition ([math]::Abs($c.lag - $step.Hours * 3600) -lt 600) -Message "${label}: volcoll-2 lag is $($c.lag) s, expected about $($step.Hours) hours"
+                Assert-That -Condition ($c.problem -eq 'replication' -and [math]::Abs($c.lag - $step.Hours * 3600) -lt 600) -Message "${label}: volcoll-2's $($c.problem) lag is $($c.lag) s, expected replication about $($step.Hours) hours"
                 Assert-That -Condition ($c.interval -eq 6 * 3600 -and $c.critAt -eq 24 * 3600) -Message "${label}: volcoll-2 interval $($c.interval) s, critical at $($c.critAt) s; expected 6 and 24 hours"
             }
+
+            # volcoll-1: two local schedules; the collection takes the worse one's level.
+            $local = @($fleetProtection.collections | Where-Object -FilterScript { $_.name -eq 'volcoll-1' })
+            Assert-That -Condition ($local.Count -eq 1) -Message "${label}: /api/protection lists volcoll-1 $($local.Count) times"
+            if ($local.Count -eq 1) {
+                $v1 = $local[0]
+                Assert-That -Condition ($v1.level -eq $step.Snapshots) -Message "${label}: volcoll-1 is $($v1.level), expected $($step.Snapshots)"
+                $levels = (@($v1.schedules | Sort-Object -Property name | ForEach-Object -Process { '{0}={1}' -f $_.name, $_.level }) -join ',')
+                if ($step.Snapshots -eq 'warning') {
+                    Assert-That -Condition ($levels -eq 'sched-1d-2=ok,sched-1h-1=warning' -and $v1.problem -eq 'snapshots' -and [math]::Abs($v1.lag - 3 * 3600) -lt 600) -Message "${label}: volcoll-1 schedules $levels, problem $($v1.problem), lag $($v1.lag) s; expected the hourly one's snapshots 3 hours old (warning), the daily one on time"
+                }
+            }
+
             $counts = (Get-Api -Path '/api/status').protection
-            Assert-That -Condition ($counts.warning -eq [int]($step.Level -eq 'warning') -and $counts.critical -eq [int]($step.Level -eq 'critical')) -Message "${label}: /api/status counts $($counts.warning) warning and $($counts.critical) critical"
+            $warnings = [int]($step.Level -eq 'warning') + [int]($step.Snapshots -eq 'warning')
+            Assert-That -Condition ($counts.warning -eq $warnings -and $counts.critical -eq [int]($step.Level -eq 'critical')) -Message "${label}: /api/status counts $($counts.warning) warning and $($counts.critical) critical"
+            Assert-That -Condition ($counts.unread -eq 2 * [int]($step.Level -eq 'unread')) -Message "${label}: /api/status counts $($counts.unread) unread collections"
         }
-        # A restart on the same cache judges the same protection, so its version is unchanged (the page doesn't refetch).
+        # A restart on the same cache judges the same protection, so its version is unchanged (the page doesn't refetch),
+        # and protection that couldn't be read before it stays Not read with its last judgement (from the cache file).
+        $lagScenario.Faults = @('protread')
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($lagScenario)
+        Invoke-DetailRound
         $before = (Get-Api -Path '/api/status').protection.version
         $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Stop-FixtureDashboard -Dashboard $dashboard
@@ -872,11 +911,13 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
         Wait-FirstCollection
         $after = (Get-Api -Path '/api/status').protection.version
         Assert-That -Condition ($before -and $after -eq $before) -Message "The protection version changed across a restart on the same cache: '$before' then '$after'"
+        $kept = @((Get-Api -Path '/api/protection').collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
+        Assert-That -Condition ($kept.Count -eq 1 -and $kept[0].level -eq 'unread' -and $kept[0].stale -and $kept[0].lastLevel -eq 'ok') -Message "After a restart, unread volcoll-2 is $(@($kept | ForEach-Object -Process { '{0} (last {1}, stale {2})' -f $_.level, $_.lastLevel, $_.stale }) -join ', '); expected Not read, last on time, stale"
         $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
-        Assert-That -Condition ($errors.Count -eq 0) -Message "The replication lag run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The protection steps' dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {
-        $problems.Add("Replication lag: $($_.Exception.Message)")
+        $problems.Add("Protection steps: $($_.Exception.Message)")
     }
     finally {
         if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }

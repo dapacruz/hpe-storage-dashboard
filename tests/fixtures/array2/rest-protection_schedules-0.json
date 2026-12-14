@@ -14,8 +14,9 @@
       "at_time": 0,
       "until_time": 86399,
       "days": "all",
-      "downstream_partner": "",
-      "replicate_every": 1
+      "downstream_partner": "owned-by-group-1",
+      "replicate_every": 1,
+      "creation_time": 1789002277
     },
     {
       "id": "id-sched-2",
@@ -29,7 +30,8 @@
       "until_time": 86399,
       "days": "all",
       "downstream_partner": "",
-      "replicate_every": 1
+      "replicate_every": 1,
+      "creation_time": 1789002277
     },
     {
       "id": "id-sched-3",
@@ -43,7 +45,8 @@
       "until_time": 86399,
       "days": "all",
       "downstream_partner": "array4",
-      "replicate_every": 1
+      "replicate_every": 1,
+      "creation_time": 1789002277
     },
     {
       "id": "id-sched-4",
@@ -57,7 +60,8 @@
       "until_time": 86399,
       "days": "all",
       "downstream_partner": "array4",
-      "replicate_every": 1
+      "replicate_every": 1,
+      "creation_time": 1789002277
     }
   ]
 }
