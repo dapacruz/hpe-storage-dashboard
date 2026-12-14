@@ -258,7 +258,9 @@ Free-space percentage at or below which an array is flagged as critical. Default
 
 .PARAMETER ProtectionWarnFactor
 A volume collection's replication is a warning when its lag is more than this many times its schedule's
-replication interval (period x replicate-every), counting only the days and hours the schedule runs. Defaults to 2.
+replication interval (period x replicate-every), counting only the days and hours the schedule runs. Where that
+would come at or after critical (daily and weekly schedules), the warning comes halfway between the interval and
+critical instead, so every schedule warns before it goes critical. Defaults to 2.
 
 .PARAMETER ProtectionCritFactor
 Replication is critical when its lag is more than this many times the replication interval. Defaults to 4.
@@ -267,7 +269,7 @@ Replication is critical when its lag is more than this many times the replicatio
 Replication is also critical when its lag is more than this many hours, if that comes sooner. Schedules that
 replicate every half this many hours or less often (12 by default) are capped at twice this instead (48 hours),
 and critical never comes sooner than the warning: a 12-hourly schedule is amber above 24 hours and red above 48,
-a daily one red above 48. Defaults to 24.
+a daily one amber above 36 and red above 48. Defaults to 24.
 
 .PARAMETER PingCount
 ICMP echoes sent per array. The array counts as reachable if any reply succeeds, and the average round-trip

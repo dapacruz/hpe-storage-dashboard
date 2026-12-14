@@ -83,13 +83,13 @@ replicated. Judgements are as of the last detail round.
 
 | Level | When | Parameter |
 | --- | --- | --- |
-| On time (green) | lag at most 2 × the replication interval | |
-| Warning (amber) | lag above 2 × the interval | `-ProtectionWarnFactor` (2) |
+| On time (green) | lag at most the warning point | |
+| Warning (amber) | lag above 2 × the interval; where that would reach critical (daily and weekly schedules), above halfway between the interval and critical, so every schedule warns first | `-ProtectionWarnFactor` (2) |
 | Critical (red) | lag above 4 × the interval, or above 24 hours if that's sooner; 48 hours for schedules replicating every 12 hours or less often; never sooner than warning; or no replicated snapshot at all | `-ProtectionCritFactor` (4), `-ProtectionCritHours` (24) |
 
 So an hourly schedule is amber above 2 hours and red above 4; a 6-hourly one amber above 12 hours and red above 24;
-an 8-hourly one amber above 16 and red above 24; a 12-hourly one amber above 24 and red above 48; a daily one red
-above 48 hours (its amber would also start there); a weekly one red above 2 weeks. The 12- and 48-hour figures
+an 8-hourly one amber above 16 and red above 24; a 12-hourly one amber above 24 and red above 48; a daily one amber
+above 36 hours and red above 48; a weekly one amber above 10.5 days and red above 2 weeks. The 12- and 48-hour figures
 are half and twice `-ProtectionCritHours`.
 
 The Register script passes the three parameters on when given.
@@ -112,7 +112,7 @@ why on the first line of the tooltip, for example `Amber: 3.88 ms is 3 ms or mor
 | Hardware tile, HW badge | a warning hardware problem | a critical hardware problem |
 | Down tile | (not used) | any array unreachable, login rejected or in error |
 | Status pill | Stale (answers ping, can't be read) | Unreachable, Login failed, Error |
-| Protection panel: a volume collection's dot and reason | replication lag above 2× its schedule's interval (`-ProtectionWarnFactor`) | above 4× (`-ProtectionCritFactor`) or 24 hours (`-ProtectionCritHours`), whichever is sooner; 48 hours when it replicates every 12 hours or less often; never before amber |
+| Protection panel: a volume collection's dot and reason | replication lag above 2× its schedule's interval (`-ProtectionWarnFactor`), or halfway to red where that would reach it | above 4× (`-ProtectionCritFactor`) or 24 hours (`-ProtectionCritHours`), whichever is sooner; 48 hours when it replicates every 12 hours or less often; never before amber |
 
 * **Rows** are tinted by the worst of the array's free space, alarms and hardware, with a colored bar at the
   left. A down array or an offline volume gets a red bar. Info alarms show a badge but don't tint the row.

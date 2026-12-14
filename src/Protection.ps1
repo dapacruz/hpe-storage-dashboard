@@ -16,8 +16,10 @@ $ScheduleUnitSeconds = @{ minutes = 60; hours = 3600; days = 86400; weeks = 6048
 #
 # Levels: warning above -WarnFactor x the interval; critical above -CritFactor x the interval or -CritHours,
 # whichever is sooner. Schedules replicating every -CritHours / 2 or less often (12 hours by default) are capped at
-# twice -CritHours instead (48 hours), and critical never comes sooner than warning: a 12-hourly schedule is amber
-# above 24 hours and red above 48, a daily one red above 48, a weekly one red above 2 weeks.
+# twice -CritHours instead (48 hours), and critical never comes sooner than warning. Every schedule has a warning
+# before critical: where the warning would come at or after critical, it comes halfway between the interval and
+# critical instead. So a 12-hourly schedule is amber above 24 hours and red above 48, a daily one amber above 36
+# and red above 48, a weekly one amber above 10.5 days and red above 2 weeks.
 # No replicated snapshot at all is critical.
 #
 # Returns Level (ok | warning | critical), Lag (seconds since the newest replica, $null without one), JudgedLag,
@@ -54,6 +56,7 @@ function Get-ScheduleJudgement {
     $warnAt   = $WarnFactor * $interval
     $capHours = if ($interval -ge $CritHours * 3600 / 2) { 2 * $CritHours } else { $CritHours }
     $critAt   = [math]::Max($warnAt, [math]::Min($CritFactor * $interval, $capHours * 3600))
+    if ($warnAt -ge $critAt) { $warnAt = ($interval + $critAt) / 2 }
 
     $result = [ordered]@{ Level = 'critical'; Lag = $null; JudgedLag = $null; Interval = $interval; WarnAt = $warnAt; CritAt = $critAt; Due = $null }
     if ($null -eq $LastReplicated) { return [pscustomobject]$result }

@@ -101,13 +101,22 @@ Test-Judgement '12-hourly at 48 hours' $twelve '2026-12-12 00:00' '2026-12-14 00
 Test-Judgement '12-hourly just over 48 hours' $twelve '2026-12-12 00:00' '2026-12-14 00:01' critical
 Test-Judgement '12-hourly at 40 hours' $twelve '2026-12-12 00:00' '2026-12-13 16:01' warning
 Test-Judgement '12-hourly at 40 hours, cap follows the parameter (twice 20)' $twelve '2026-12-12 00:00' '2026-12-13 16:01' critical -1 @{ CritHours = 20 }
-# Daily: critical above 48 hours, as warning is, so one late replica isn't critical.
+# Every schedule has a warning before critical: where 2x the interval would reach critical (daily, weekly), warning
+# comes halfway between the interval and critical instead.
+# Daily: critical above 48 hours, warning above 36 (halfway from 24), so one late replica isn't critical.
 $daily = New-Schedule -Period 1 -Unit 'days'
 Test-Judgement 'Daily at 25 hours' $daily '2026-12-13 00:00' '2026-12-14 01:00' ok 25
+Test-Judgement 'Daily at 36 hours' $daily '2026-12-12 00:00' '2026-12-13 12:00' ok 36
+Test-Judgement 'Daily just over 36 hours' $daily '2026-12-12 00:00' '2026-12-13 12:01' warning
+Test-Judgement 'Daily at 2 days' $daily '2026-12-12 00:00' '2026-12-14 00:00' warning 48
 Test-Judgement 'Daily just over 2 days' $daily '2026-12-12 00:00' '2026-12-14 00:01' critical
-# Weekly: warning is 2 weeks, so critical never comes sooner than that.
+# Weekly: critical above 2 weeks, warning above 10.5 days.
 $weekly = New-Schedule -Period 1 -Unit 'weeks'
-Test-Judgement 'Weekly at 2 weeks' $weekly '2026-11-29 00:00' '2026-12-13 00:00' ok 336
+Test-Judgement 'Weekly at 10.5 days' $weekly '2026-11-29 00:00' '2026-12-09 12:00' ok 252
+Test-Judgement 'Weekly just over 10.5 days' $weekly '2026-11-29 00:00' '2026-12-09 12:01' warning
+Test-Judgement 'Weekly at 2 weeks' $weekly '2026-11-29 00:00' '2026-12-13 00:00' warning 336
+# A warning factor that reaches critical: 8-hourly at 3x is 24 hours, so warning comes at 16.
+Test-Judgement '8-hourly, warning factor at the cap' $eight '2026-12-13 00:00' '2026-12-13 16:01' warning -1 @{ WarnFactor = 3 }
 Test-Judgement 'Weekly just over 2 weeks' $weekly '2026-11-29 00:00' '2026-12-13 00:01' critical
 
 # ----- Never replicated ------------------------------------------------------------------------------------

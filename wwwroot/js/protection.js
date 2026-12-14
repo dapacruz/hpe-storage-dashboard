@@ -43,7 +43,7 @@ export function protectionReason(c) {
 
 // The rule, under the reason in each collection's tooltip.
 const protectionRule = t => t
-  ? `Replication lag, counting only the days and hours the schedule runs: amber above ${t.warnFactor}× the schedule's replication interval (period × replicate-every), red above ${t.critFactor}× or ${t.critHours} hours, whichever is sooner (${2 * t.critHours} hours for schedules replicating every ${t.critHours / 2} hours or less often; never before amber).`
+  ? `Replication lag, counting only the days and hours the schedule runs: amber above ${t.warnFactor}× the schedule's replication interval (period × replicate-every) or halfway to red if that's sooner, red above ${t.critFactor}× or ${t.critHours} hours, whichever is sooner (${2 * t.critHours} hours for schedules replicating every ${t.critHours / 2} hours or less often; never before amber).`
   : '';
 
 export function renderProtectionHead() {
