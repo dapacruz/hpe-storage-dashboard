@@ -1,4 +1,6 @@
 * text=auto eol=crlf
+# A script run directly on macOS or Linux: its #! line must end in LF, or env looks for "pwsh\r".
+tools/Start-HPEStorageDemo.ps1 text eol=lf
 *.png binary
 *.ico binary
 .gitattributes export-ignore
