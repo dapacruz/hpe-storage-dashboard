@@ -1,8 +1,8 @@
 // The Arrays/Volumes table: rows, the view switch, fit-to-width, copy buttons and row sparklines.
 import { cancelPrefetch, prefetchVolumeSeries, refreshVolumeSeries, toggleVolumeDetail, volumeDetailRow, volumeKey } from './volumedetail.js';
-import { $, addQd, alarmTip, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
+import { $, addQd, alarmTip, durationText, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
 import { state } from './state.js';
-import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volEncryption, volFree, volFreePct, volReplication, volUsed, volFreeSev, volStale, volUsedPct } from './columns.js';
+import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volEncryption, volFree, volFreePct, volProtection, volReplicated, volReplication, volUsed, PROTECTION_DOT, volFreeSev, volStale, volUsedPct } from './columns.js';
 import { closeFilterPopover, describe, openAtPress, setColumnFilter, toggleFilterPopover, visibleRows } from './filters.js';
 import { SPIKE_LABEL, renderMeta, renderVolumePerf, spikeTip, spikesFor } from './tiles.js';
 import { detailRow, toggleDetail } from './detail.js';
@@ -367,6 +367,21 @@ export function renderVolumeRows() {
     cells.partner = textCell(v.ReplicationPartner);
     const repl = volReplication(v);
     if (repl) cells.partner.title = repl + (v.ReplicationPartner ? `: ${v.ReplicationPartner}` : ' (partner not known)');
+    const rd = volReplicated(v);
+    cells.replicated = el('td', 'dim', { yes: 'Yes', replica: 'Replica', no: 'No' }[rd] || '—');
+    if (rd && rd !== 'no') {
+      cells.replicated.append(el('div', 'cellsub', `${rd === 'yes' ? 'to' : 'from'} ${v.ReplicationPartner || 'an unknown partner'}`));
+      cells.replicated.title = repl;
+    }
+    const prot = volProtection(v);
+    cells.protection = el('td', 'dim');
+    if (prot) cells.protection.append(el('span', 'dot ' + (PROTECTION_DOT[prot] || '')), ' ', prot);
+    else cells.protection.append(el('span', 'muted', '—'));
+    cells.protection.title = prot === 'unprotected' ? 'In no volume collection: no snapshots or replication'
+      : prot ? 'Judged with its volume collection; see the Protection panel'
+      : 'Not judged: offline, a downstream replica, or the array didn\'t say';
+    cells.lag = el('td', 'num dim', v.ReplicationLag != null ? durationText(v.ReplicationLag) : '—');
+    if (v.ReplicationLag != null) cells.lag.title = 'Time since the newest replicated snapshot (or, where it doesn\'t replicate, the newest snapshot)';
     cells.size = el('td', 'num dim', sizeOrDash(v.SizeBytes));
     const uc = el('td', 'num dim', sizeOrDash(volUsed(v)));
     const pct = volUsedPct(v);

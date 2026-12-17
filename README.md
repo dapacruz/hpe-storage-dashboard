@@ -50,8 +50,10 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     given). `freepct:warning` (or `ok`, `critical`) finds the level an array or volume is at now, not a forecast that
     mentions it; `lag:warning` likewise finds volumes whose protection is at warning. `protection:critical` (or
     `warning`, `"on time"`, `"not read"`, `synchronous`, `new`) searches a volume's protection level, its volume
-    collection's, as the Protection panel words it; volumes that aren't judged (offline, downstream replicas, in no
-    volume collection) have neither. Suggestions offer field names as you type, then the values present or a number
+    collection's, as the Protection panel words it; `protection:unprotected` finds online volumes in no volume
+    collection; volumes that aren't judged (offline, downstream replicas) have neither. `replicated:true` finds
+    volumes that replicate (to their partner, or are a replica from it), `replicated:false` the rest; `yes`, `no`
+    and `replica` work too. Suggestions offer field names as you type, then the values present or a number
     field's examples. Several terms must all match. Plain text still searches every column (plus a
     volume's description or an array's message). In a volume's details, the search button beside a value finds
     the volumes with the same value.
@@ -65,8 +67,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   (IOPS, throughput, latency, queue depth; read and write).
 * **Volume details** (click a row in the Volumes view): the volume's details (description, target IQN), capacity as
   the array shows it (with its volume limit, compression and deduplication), and the same 24-hour, 7-day or 30-day charts.
-  Encryption, serial number, volume collection and replication partner are columns, hidden until turned on in
-  **Columns**; the partner comes from the volume's collection, and compression from its performance policy.
+  Encryption, serial number, volume collection, replication partner, Replicated (Yes, Replica or No), Protection (the
+  level, or unprotected) and Replication lag are columns, hidden until turned on in **Columns**; the partner comes from
+  the volume's collection, and compression from its performance policy.
 * **Global filter** (top of the page): narrows the table and every panel to the matching arrays. The tiles and
   fleet totals stay fleet-wide, so a filter left on never hides a problem from the summary.
 * **Themes**: a color theme picker at the top of the page.

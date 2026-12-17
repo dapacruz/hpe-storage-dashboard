@@ -114,6 +114,19 @@ export const VOL_COLUMNS = [
   { key: 'partner', label: 'Replication partner', sort: v => (v.ReplicationPartner || '').toLowerCase(),
     text: v => [v.ReplicationPartner || '—', volReplication(v)],
     csv: v => [['Replication partner', v.ReplicationPartner || ''], ['Replication', volReplication(v)]] },
+  { key: 'replicated', label: 'Replicated', sort: v => REPLICATED_RANK[volReplicated(v)] ?? -1,
+    text: v => { const r = volReplicated(v); return r ? [REPLICATED_WORD[r], r === 'no' ? 'false' : 'true'] : ['—']; },
+    csv: v => [['Replicated', REPLICATED_WORD[volReplicated(v)] || '']] },
+  // Protection, judged with its volume collection (see the Protection panel): lag is the collection's replication
+  // lag (or missed snapshots' age), a volume lagging the rest of its collection its own.
+  { key: 'protection', label: 'Protection', aliases: ['prot'], sort: v => PROTECTION_RANK[volProtection(v)] ?? -1,
+    text: v => [volProtection(v) || '—'],
+    csv: v => [['Protection level', volProtection(v) || '']] },
+  { key: 'lag',        label: 'Replication lag', num: true, sort: v => v.ReplicationLag ?? -1,
+    text: v => [v.ReplicationLag != null ? durationText(v.ReplicationLag) : '—'],
+    measure: { kind: 'duration', unit: 'h', get: v => v.ReplicationLag, level: v => ['ok', 'warning', 'critical'].includes(v.ProtectionLevel) ? v.ProtectionLevel : '' },
+    examples: [['lag:>6h', 'replicated over 6 hours ago'], ['lag:>2d', 'over 2 days'], ['lag:warning', 'at warning now'], ['lag:critical', 'at critical now']],
+    csv: v => [['Replication lag (h)', v.ReplicationLag != null ? (v.ReplicationLag / 3600).toFixed(1) : '']] },
   { key: 'size',   label: 'Size',   num: true,
     measure: { kind: 'bytes', unit: 'GiB', get: v => v.SizeBytes }, examples: [['size:>=2TiB', '2 TiB or more'], ['size:<100', 'under 100 GiB']],
     sort: v => v.SizeBytes ?? -1, text: v => [sizeOrDash(v.SizeBytes)],
@@ -177,21 +190,27 @@ const VOL_FIELDS = [
     csv: v => [['Deduplication', onOff(v.Dedupe) || '']] },
   { key: 'limit',       label: 'Volume limit', text: v => [v.LimitPercent != null ? v.LimitPercent + '%' : null],
     measure: { kind: 'percent', get: v => v.LimitPercent }, examples: [['limit:<100', 'limited below the full size']],
-    csv: v => [['Volume limit (% of size)', v.LimitPercent ?? '']] },
-  // Protection, judged with its volume collection (see the Protection panel): lag is the collection's replication
-  // lag (or missed snapshots' age), a volume lagging the rest of its collection its own.
-  { key: 'lag',         label: 'Replication lag', text: v => [v.ReplicationLag != null ? durationText(v.ReplicationLag) : null],
-    measure: { kind: 'duration', unit: 'h', get: v => v.ReplicationLag, level: v => ['ok', 'warning', 'critical'].includes(v.ProtectionLevel) ? v.ProtectionLevel : '' },
-    examples: [['lag:>6h', 'replicated over 6 hours ago'], ['lag:>2d', 'over 2 days'], ['lag:warning', 'at warning now'], ['lag:critical', 'at critical now']],
-    csv: v => [['Replication lag (h)', v.ReplicationLag != null ? (v.ReplicationLag / 3600).toFixed(1) : '']] },
-  { key: 'protection',  label: 'Protection level', aliases: ['prot'], text: v => [volProtection(v)],
-    csv: v => [['Protection level', volProtection(v) || '']] }
+    csv: v => [['Volume limit (% of size)', v.LimitPercent ?? '']] }
 ];
 
 // A volume's protection level in words, as the Protection panel says it: on time, warning, critical, not read,
-// synchronous, new, no snapshot schedule; null for volumes not judged (offline, replicas, in no volume collection).
+// synchronous, new, no snapshot schedule; unprotected for an online volume in no volume collection (not a replica);
+// null for the rest, which aren't judged (offline, replicas, or the array didn't say).
 const PROTECTION_WORD = { ok: 'on time', warning: 'warning', critical: 'critical', unread: 'not read', synchronous: 'synchronous', new: 'new', none: 'no snapshot schedule' };
-export const volProtection = v => v.ProtectionLevel ? PROTECTION_WORD[v.ProtectionLevel] || v.ProtectionLevel : null;
+export const volProtection = v => v.ProtectionLevel ? PROTECTION_WORD[v.ProtectionLevel] || v.ProtectionLevel
+  : !v.Collection && v.ReplicationRole && v.Online !== false && volReplicated(v) !== 'replica' ? 'unprotected' : null;
+// Worst first when sorted descending: the Protection column's order, and its dot (see table.js).
+const PROTECTION_RANK = { 'on time': 1, synchronous: 1, new: 2, 'not read': 3, 'no snapshot schedule': 4, unprotected: 4, warning: 5, critical: 6 };
+export const PROTECTION_DOT = { 'on time': 'ok', synchronous: 'ok', warning: 'warn', critical: 'crit' };
+
+// Whether a volume replicates, from its replication role: 'yes' (to its partner), 'replica' (a copy from it),
+// 'no', or null when the array didn't say. replicated:true finds yes and replica, replicated:false no.
+export function volReplicated(v) {
+  const r = v.ReplicationRole;
+  return !r ? null : r.endsWith('_upstream') ? 'yes' : r.endsWith('_downstream') ? 'replica' : 'no';
+}
+const REPLICATED_WORD = { yes: 'Yes', replica: 'Replica', no: 'No' };
+const REPLICATED_RANK = { no: 0, replica: 1, yes: 2 };
 
 // The All fields export's last fields: what the details show that no column or field above has.
 const VOL_CSV_MORE = v => [
@@ -254,7 +273,7 @@ export const VIEWS = {
   // that), less defaultHidden. fields: details searchable by name besides the columns.
   arrays:  { columns: ARRAY_COLUMNS, fields: ARRAY_FIELDS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
   volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   csvMore: VOL_CSV_MORE, ls: 'Vol', file: 'HPEVolumes',
-             defaultHidden: ['pool', 'folder', 'policy', 'enc', 'serial', 'volcoll', 'partner', 'conns'] }
+             defaultHidden: ['pool', 'folder', 'policy', 'enc', 'serial', 'volcoll', 'partner', 'replicated', 'protection', 'lag', 'conns'] }
 };
 
 // Switches the column set the table, column menu and CSV export use.
