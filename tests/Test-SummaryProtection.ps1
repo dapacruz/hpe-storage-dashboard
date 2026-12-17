@@ -3,13 +3,14 @@
 <#
 .SYNOPSIS
 Checks which volumes the summary's data protection counts: online volumes that aren't replicas, with the rest given
-as excluded.
+as excluded; and that month over month doesn't compare unprotected data with a day that counted every volume.
 
 .DESCRIPTION
-Dot-sources src\Common.ps1, defines Get-SummaryProtection and the helpers it calls from src\Summary.ps1 (taken from
-the file, not dot-sourced, as the file needs the whole server's settings), and calls it on hand-made volume lists:
-one mixing online, offline and replica volumes with and without a snapshot schedule, and one of replicas and
-offline volumes only. One line per problem; exits with 1 if it found any.
+Dot-sources src\Common.ps1, defines Get-SummaryProtection, Get-FleetChangeRow and the helpers they call from
+src\Summary.ps1 and src\FleetSummary.ps1 (taken from the files, not dot-sourced, as they need the whole server's
+settings), and calls them on hand-made volume lists: one mixing online, offline and replica volumes with and without
+a snapshot schedule, and one of replicas and offline volumes only; and on kept days before and after the change.
+One line per problem; exits with 1 if it found any.
 
 .EXAMPLE
 .\tests\Test-SummaryProtection.ps1
@@ -24,14 +25,19 @@ $ErrorActionPreference = 'Stop'
 $source = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src'
 . (Join-Path -Path $source -ChildPath 'Common.ps1')
 
-$summaryFile = Join-Path -Path $source -ChildPath 'Summary.ps1'
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($summaryFile, [ref]$null, [ref]$null)
-$wanted = 'Format-SummaryNumber', 'Format-SummarySize', 'Format-SummaryDuration', 'Get-RetentionBucket', 'Join-SummaryList',
-          'Get-SummaryAppName', 'Get-SummaryProtection'
-foreach ($name in $wanted) {
-    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
-    if ($null -eq $fn) { throw "No function $name in $summaryFile." }
-    . ([scriptblock]::Create($fn.Extent.Text))
+$wanted = @{
+    'Summary.ps1'      = 'Format-SummaryNumber', 'Format-SummarySize', 'Format-SummaryDuration', 'Format-SummaryRate', 'Get-RetentionBucket',
+                         'Join-SummaryList', 'Get-SummaryAppName', 'Get-SummaryProtection', 'Get-SummaryNothingToProtect'
+    'FleetSummary.ps1' = @('Get-FleetChangeRow')
+}
+foreach ($file in $wanted.Keys) {
+    $path = Join-Path -Path $source -ChildPath $file
+    $ast  = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+    foreach ($name in $wanted[$file]) {
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+        if ($null -eq $fn) { throw "No function $name in $path." }
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
 }
 $invariant    = [cultureinfo]::InvariantCulture
 $volumeLatest = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -85,6 +91,13 @@ $volumeLatest['replicas'] = [pscustomobject]@{ At = 1800000000; Volumes = @(
 $p = Get-SummaryProtection -Name 'replicas'
 Assert-That -Condition (-not $p.available -and $p.reason -like 'Every volume on this array is a replica or offline*') -Message "replicas: available $($p.available), reason '$($p.reason)'"
 Assert-That -Condition ($p.excluded.replicas -eq 1 -and $p.excluded.offline -eq 1) -Message "replicas: excludes $($p.excluded.offline) offline, $($p.excluded.replicas) replicas; expected 1, 1"
+$nothing = Get-SummaryNothingToProtect -Protection $p
+Assert-That -Condition ($nothing -eq 'Replicas and offline only') -Message "replicas: the fleet shows '$nothing'; expected 'Replicas and offline only'"
+$p.excluded.offline = 0
+Assert-That -Condition ((Get-SummaryNothingToProtect -Protection $p) -eq 'Replicas only') -Message "replicas: with no offline volumes the fleet shows '$(Get-SummaryNothingToProtect -Protection $p)'; expected 'Replicas only'"
+$p.excluded.offline = 1; $p.excluded.replicas = 0
+Assert-That -Condition ((Get-SummaryNothingToProtect -Protection $p) -eq 'Offline only') -Message "replicas: with no replicas the fleet shows '$(Get-SummaryNothingToProtect -Protection $p)'; expected 'Offline only'"
+Assert-That -Condition ($null -eq (Get-SummaryNothingToProtect -Protection (Get-SummaryProtection -Name 'mixed'))) -Message 'mixed: the fleet would show it has nothing to protect'
 
 # Schedules that couldn't be read still say so, before anything is left out.
 $unread = New-Volume -Name 'unread' -UsedGiB 1
@@ -92,6 +105,18 @@ $unread.SnapEvery = $null
 $volumeLatest['unread'] = [pscustomobject]@{ At = 1800000000; Volumes = @($unread) }
 $p = Get-SummaryProtection -Name 'unread'
 Assert-That -Condition (-not $p.available -and $p.reason -like '*snapshot schedules couldn''t be read*' -and -not $p.Contains('excluded')) -Message "unread: available $($p.available), reason '$($p.reason)'"
+
+# Month over month: unprotected data is compared only with a day kept on the same basis (online volumes, not
+# replicas); a day kept before (no protectionBasis, as loaded from summary-notes.json) shows no earlier figure.
+$now = [ordered]@{ arrays = 2; capacityBytes = $null; usedBytes = $null; savedBytes = $null; ratio = $null; iops = $null; throughput = $null
+                  unprotectedPct = 4.0; attentionNow = 0; attentionPlan = 0; behind = 0; supportCases = 0; protectionBasis = 'online' }
+foreach ($case in @(
+        @{ Name = 'same basis'; Before = @{ arrays = 2; unprotectedPct = 6.0; protectionBasis = 'online' }; Want = @('6.0%', ([char]0x2212 + '2.0 pts')) }
+        @{ Name = 'older day'; Before = @{ arrays = 2; unprotectedPct = 30.0 }; Want = @('—', '—') }
+    )) {
+    $row = @(Get-FleetChangeRow -Change @{ before = $case.Before; now = $now }) | Where-Object -FilterScript { $_.label -eq 'Unprotected data' }
+    Assert-That -Condition ($null -ne $row -and $row.before -eq $case.Want[0] -and $row.change -eq $case.Want[1] -and $row.now -eq '4.0%') -Message "month over month, $($case.Name): unprotected data '$($row.before)' to '$($row.now)', change '$($row.change)'; expected '$($case.Want[0])' to '4.0%', '$($case.Want[1])'"
+}
 
 if ($problems.Count) {
     $problems | ForEach-Object -Process { Write-Host "FAIL: $_" }

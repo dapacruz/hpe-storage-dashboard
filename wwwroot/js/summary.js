@@ -512,7 +512,7 @@ function renderFleet(f, hrefOf, combined) {
     tr.append(name);
     for (const k of ['capacity', 'performance', 'protection', 'software', 'health']) {
       const td = el('td', `lvl ${r[k].level}`, r[k].text);
-      td.title = LEVEL_TEXT[r[k].level];
+      td.title = r[k].title || LEVEL_TEXT[r[k].level];
       tr.append(td);
     }
     tr.append(el('td', 'num', String(r.cases)), el('td', 'rec', r.recommendation));

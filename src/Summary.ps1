@@ -180,6 +180,17 @@ function Get-SummaryAppName {
     $policy
 }
 
+# The protection an array of replicas and offline volumes only shows in place of a share (its data protection isn't
+# available, but its volumes were read): 'Replicas only', 'Offline only' or 'Replicas and offline only'; $null for
+# any other array.
+function Get-SummaryNothingToProtect {
+    param($Protection)
+    $excluded = Get-FieldValue -Object $Protection -Name 'excluded'
+    if ($null -eq $excluded -or $Protection.available) { return $null }
+    $replicas = [int](Get-FieldValue -Object $excluded -Name 'replicas'); $offline = [int](Get-FieldValue -Object $excluded -Name 'offline')
+    if ($replicas -and $offline) { 'Replicas and offline only' } elseif ($offline) { 'Offline only' } else { 'Replicas only' }
+}
+
 # Data protection by application: each application's share of data by snapshot interval, by local retention, and
 # by disaster recovery (replicated, local snapshots only, unprotected). Shares are of the application's used data
 # (total_usage_bytes, volumes and snapshots); an application with no used data is weighed by volume count.
@@ -1277,7 +1288,7 @@ function Invoke-SummaryMailSend {
             $used = if ($null -ne $s.capacity.usedPct) { '{0}%' -f [math]::Round($s.capacity.usedPct) } else { '—' }
             $dr   = if ($s.savings.available -and $s.savings.ratio) { '{0}x' -f (Format-SummaryNumber -Value $s.savings.ratio -Decimals 2) } else { '—' }
             $rec  = $s.recommendation.headline + $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' })
-            $unp  = if ($s.protection.available) { Format-SummaryShare $s.protection.all.unprotected } else { '—' }
+            $unp  = if ($s.protection.available) { Format-SummaryShare $s.protection.all.unprotected } else { $n = Get-SummaryNothingToProtect -Protection $s.protection; if ($n) { $n } else { '—' } }
             [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
                 (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $unp)))
             [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, unprotected {4}' -f $s.group, $used, $dr, $rec, $unp))

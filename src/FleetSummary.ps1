@@ -83,7 +83,8 @@ function Get-FleetArrayStatus {
     $unprotected = if ($prot.available) { [double]$prot.all.unprotected } else { $null }
     $protLevel = if ($null -eq $unprotected) { 'na' } elseif ($unprotected -ge $FleetUnprotectedCrit) { 'crit' } elseif ($unprotected -ge $FleetUnprotectedWarn) { 'warn' } else { 'ok' }
     # An array of replicas and offline volumes only (excluded, with no data counted) has nothing of its own to protect.
-    $protText = if ($null -eq $unprotected) { if ($null -ne (Get-FieldValue -Object $prot -Name 'excluded')) { 'Replicas only' } else { 'Not read' } } elseif ($unprotected -le 0) { 'All protected' } else { '{0} unprotected' -f (Format-SummaryShare $unprotected) }
+    $nothing  = Get-SummaryNothingToProtect -Protection $prot
+    $protText = if ($null -eq $unprotected) { if ($nothing) { $nothing } else { 'Not read' } } elseif ($unprotected -le 0) { 'All protected' } else { '{0} unprotected' -f (Format-SummaryShare $unprotected) }
     if ($protLevel -in 'crit', 'warn') {
         & $item $protLevel 'protection' ('{0} of the data ({1} volume{2}) has no snapshot schedule.' -f (Format-SummaryShare $unprotected), $prot.all.unprotectedVolumes, $(if ($prot.all.unprotectedVolumes -ne 1) { 's' } else { '' })) 'Add the volumes to a protection schedule'
     }
@@ -131,7 +132,7 @@ function Get-FleetArrayStatus {
             status         = $s.status
             capacity       = [ordered]@{ level = $capLevel; text = $capText }
             performance    = [ordered]@{ level = $perfLevel; text = $perfText }
-            protection     = [ordered]@{ level = $protLevel; text = $protText }
+            protection     = [ordered]@{ level = $protLevel; text = $protText; title = $(if ($nothing) { 'No online volumes of its own to protect: replicas are protected through their source volumes, and offline volumes serve no data' }) }
             software       = [ordered]@{ level = $osLevel; text = $osText }
             health         = [ordered]@{ level = $healthLevel; text = $healthText }
             cases          = $s.support.cases
@@ -707,7 +708,7 @@ function Get-FleetLegend {
     $t = $Fleet.thresholds
     ('Red: act now. Amber: plan. Capacity: red when full within {0} days or at the critical free space, amber within {1} days or at the warning level. ' +
      'Performance: average latency (business hours); amber from {2} ms average, {3} ms p95 or 80% CPU. Protection: share of data with no snapshot ' +
-     'schedule; amber from {4}%, red from {5}%. NimbleOS: amber when a newer release is offered. Health: red when the array couldn''t be read, ' +
+     'schedule, counting online volumes that aren''t replicas; amber from {4}%, red from {5}%. NimbleOS: amber when a newer release is offered. Health: red when the array couldn''t be read, ' +
      'has a critical alarm or a hardware problem.') -f $t.runwayCritDays, $t.runwayWarnDays, ($t.latencyAvgUs / 1000), ($t.latencyP95Us / 1000), $t.unprotectedWarn, $t.unprotectedCrit
 }
 

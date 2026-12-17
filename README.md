@@ -181,7 +181,7 @@ the detail. Open it from **Executive Summaries** (**Fleet overview**) or the **S
 * **Levels**: capacity is red when an array is full within 90 days or at `-CriticalPercent`, amber within 180 days or
   at `-WarningPercent`; performance amber from 3 ms average or 10 ms p95 latency or 80% CPU (red from 5 ms, 20 ms or
   90%); protection (share of data with no snapshot schedule, counting online volumes that aren't replicas) amber
-  from 10%, red from 50%, and n/a ("Replicas only") on an array holding nothing else; NimbleOS amber when a
+  from 10%, red from 50%, and n/a ("Replicas only", "Offline only") on an array holding nothing else; NimbleOS amber when a
   newer release is offered (not counting releases on HPE's denied list); health red when the array couldn't be read,
   has a critical alarm or a hardware problem. An InfoSight recommendation typed into an array's notes is listed too.
 * **Month over month**: once a day the fleet's headline figures (capacity, used, saved, IOPS, throughput, unprotected
