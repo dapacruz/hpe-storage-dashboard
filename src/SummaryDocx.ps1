@@ -604,6 +604,9 @@ function New-SummaryDocxBody {
         [void]$body.Append((& $muted 'Volumes are grouped into applications by their performance policy''s application category. Each value is the share of that application''s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'))
         [void]$body.Append((New-DocxProtectionTable -Protection $prot))
         [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume''s collection, retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.' -Color $c.Muted -Size 8)))
+        $excluded = Get-FieldValue -Object $prot -Name 'excluded'
+        $excludedText = if ($null -ne $excluded) { Get-FieldValue -Object $excluded -Name 'text' }
+        if ($excludedText) { [void]$body.Append((New-DocxParagraph -Before 2 -Runs (New-DocxRun -Text $excludedText -Color $c.Muted -Size 8))) }
         [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text 'What the table shows')))
         foreach ($note in $s.protectionNotes) { [void]$body.Append((New-DocxBullet -Item $note)) }
     }

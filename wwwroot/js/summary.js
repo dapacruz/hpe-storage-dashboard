@@ -243,6 +243,7 @@ function renderArray(s, { edit = false, id = '' } = {}) {
     page.append(protectionTable(prot));
     page.append(el('p', 'legend', '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume\'s collection, ' +
       'retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.'));
+    if (prot.excluded?.text) page.append(el('p', 'legend', prot.excluded.text));
     page.append(el('h3', '', 'What the table shows'));
     const ul = el('ul', 'bullets');
     for (const n of s.protectionNotes) ul.append(bullet(n));
@@ -511,7 +512,7 @@ function renderFleet(f, hrefOf, combined) {
     tr.append(name);
     for (const k of ['capacity', 'performance', 'protection', 'software', 'health']) {
       const td = el('td', `lvl ${r[k].level}`, r[k].text);
-      td.title = LEVEL_TEXT[r[k].level];
+      td.title = r[k].title || LEVEL_TEXT[r[k].level];
       tr.append(td);
     }
     tr.append(el('td', 'num', String(r.cases)), el('td', 'rec', r.recommendation));

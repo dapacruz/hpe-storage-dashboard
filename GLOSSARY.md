@@ -29,7 +29,7 @@ An online volume, not a downstream replica, exposed by its volume collection's p
 _Avoid_: Affected volume
 
 **Unprotected volume**:
-An online volume, not a downstream replica, with no snapshot schedule: in no volume collection, or in one without a schedule. Connected or not.
+An online volume, not a downstream replica, with no snapshot schedule: in no volume collection, or in one without a schedule. Connected or not. The summary's unprotected data is these volumes' share of the used data of online volumes that aren't replicas; offline volumes and replicas aren't counted either way.
 _Avoid_: Unscheduled volume, orphan (that's an unconnected volume)
 
 **Protection level**:

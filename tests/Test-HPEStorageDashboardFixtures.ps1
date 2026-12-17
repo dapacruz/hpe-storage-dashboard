@@ -592,6 +592,7 @@ try {
 
     # ----- Executive summaries ----------------------------------------------------------------------------
 
+    $excludedSeen = $false
     foreach ($scenario in $scenarios) {
         $summary = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($scenario.Target))"
         if ($null -eq $summary) { continue }
@@ -635,6 +636,14 @@ try {
                 $total = [double]$all.local + [double]$all.replicated + [double]$all.unprotected
                 Assert-That -Condition ([math]::Abs($total - 100) -lt 0.01) -Message "$label protection adds up to $total%, not 100%"
                 Assert-That -Condition (@($summary.protection.freqColumns).Count -ge 1) -Message "$label has no snapshot interval columns"
+                # Only online volumes that aren't replicas are counted; the rest are given as excluded, with a footnote.
+                $mine     = @($volumes.volumes | Where-Object -FilterScript { $_.a -eq $scenario.Target })
+                $replicas = @($mine | Where-Object -FilterScript { "$($_.rr)" -match 'downstream' }).Count
+                $offline  = @($mine | Where-Object -FilterScript { "$($_.rr)" -notmatch 'downstream' -and $_.on -eq $false }).Count
+                $ex = $summary.protection.excluded
+                Assert-That -Condition ([int]$all.volumes -eq $mine.Count - $replicas - $offline -and [int]$ex.replicas -eq $replicas -and [int]$ex.offline -eq $offline) -Message "$label protection counts $($all.volumes) volumes, excluding $($ex.offline) offline and $($ex.replicas) replicas; expected $($mine.Count - $replicas - $offline), $offline and $replicas"
+                Assert-That -Condition ([bool]$ex.text -eq [bool]($replicas + $offline) -and (-not $ex.text -or $ex.text -like 'Not counted: *')) -Message "$label protection footnote is '$($ex.text)' with $offline offline and $replicas replicas"
+                if ($offline) { $excludedSeen = $true }
             }
         }
         if ($scenario.Expect -eq 'restDown') {
@@ -657,6 +666,9 @@ try {
                 try { $xml = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
                 if ($entry.FullName -eq 'word/document.xml') {
                     Assert-That -Condition ($xml.OuterXml -match [regex]::Escape([System.Security.SecurityElement]::Escape($summary.group))) -Message "$label .docx doesn't name $($summary.group)"
+                    if ($summary.protection.available -and $summary.protection.excluded.text) {
+                        Assert-That -Condition ($xml.OuterXml -match [regex]::Escape([System.Security.SecurityElement]::Escape($summary.protection.excluded.text))) -Message "$label .docx has no protection footnote ('$($summary.protection.excluded.text)')"
+                    }
                 }
             }
             $zip.Dispose()
@@ -665,6 +677,7 @@ try {
             Assert-That -Condition $false -Message "$label .docx is not a valid package: $($_.Exception.Message)"
         }
     }
+    Assert-That -Condition $excludedSeen -Message 'No summary left offline volumes out of its protection: the fixtures no longer test it'
 
     # Notes: saved, cleaned, and used in the summary; JSON only; numbers checked.
     $noteTarget = $scenarios[0].Target
@@ -825,6 +838,20 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         Assert-That -Condition ($mail.Recipients -contains $mailTo) -Message "The alert email went to $($mail.Recipients -join ', '), expected $mailTo"
         Assert-That -Condition ($mail.Body -match [regex]::Escape($alertScenario.Target) -and $mail.Body -match 'A disk has failed \(fixture fault\)') -Message "The alert email's body doesn't name the array and alarm: $($mail.Body)"
         Assert-That -Condition ($mail.Html -match 'New critical alarm') -Message "The alert email has no HTML view naming the alarm"
+
+        # A summary email for an array whose data protection isn't available (its volume collections can't be read):
+        # it's sent, its table showing no unprotected share.
+        $alertScenario.Faults = @('protread')
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($alertScenario)
+        Invoke-DetailRound
+        $prot = (Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($alertScenario.Target))").protection
+        Assert-That -Condition (-not $prot.available) -Message "With protread, the summary's protection is available, so the summary email below doesn't test an array without it"
+        $before = @(Get-RelayMessage -Relay $relay).Count
+        $asked  = Invoke-WebRequest -Uri "$($dashboard.Base)/api/summary/email" -Method POST -ContentType 'application/json' -Body (@{ arrays = @($alertScenario.Target) } | ConvertTo-Json) -SkipHttpErrorCheck -TimeoutSec 30
+        Assert-That -Condition ($asked.StatusCode -eq 200) -Message "The summary email was refused ($($asked.StatusCode)): $($asked.Content)"
+        Wait-Until -What 'the summary email' -Condition { @(Get-RelayMessage -Relay $relay).Count -gt $before }
+        $summaryMail = @(Get-RelayMessage -Relay $relay)[-1]
+        Assert-That -Condition ($summaryMail.Body -match 'unprotected —') -Message "The summary email's text doesn't show '—' for unprotected data: $($summaryMail.Body)"
 
         $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The alert email run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"

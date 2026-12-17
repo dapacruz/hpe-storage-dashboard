@@ -180,9 +180,23 @@ function Get-SummaryAppName {
     $policy
 }
 
+# The protection an array of replicas and offline volumes only shows in place of a share (its data protection isn't
+# available, but its volumes were read): 'Replicas only', 'Offline only' or 'Replicas and offline only'; $null for
+# any other array.
+function Get-SummaryNothingToProtect {
+    param($Protection)
+    $excluded = Get-FieldValue -Object $Protection -Name 'excluded'
+    if ($null -eq $excluded -or $Protection.available) { return $null }
+    $replicas = [int](Get-FieldValue -Object $excluded -Name 'replicas'); $offline = [int](Get-FieldValue -Object $excluded -Name 'offline')
+    if ($replicas -and $offline) { 'Replicas and offline only' } elseif ($offline) { 'Offline only' } else { 'Replicas only' }
+}
+
 # Data protection by application: each application's share of data by snapshot interval, by local retention, and
 # by disaster recovery (replicated, local snapshots only, unprotected). Shares are of the application's used data
 # (total_usage_bytes, volumes and snapshots); an application with no used data is weighed by volume count.
+# Only online volumes that aren't downstream replicas are counted (see Unprotected volume in GLOSSARY.md): a replica
+# is protected through its source, which is counted on its own array, and an offline volume serves no data. Those
+# left out are given in excluded (and its text, the footnote under the table).
 function Get-SummaryProtection {
     param([string]$Name)
 
@@ -195,6 +209,25 @@ function Get-SummaryProtection {
     $volumes = @($latest.Volumes)
     if (@($volumes | Where-Object -FilterScript { $null -eq (Get-FieldValue -Object $_ -Name 'SnapEvery') }).Count) {
         $result.reason = 'The array''s snapshot schedules couldn''t be read in the last collection, so protection is unknown.'
+        return $result
+    }
+
+    $isReplica = { param($v) "$(Get-FieldValue -Object $v -Name 'ReplicationRole')" -match 'downstream' }
+    $replicas  = @($volumes | Where-Object -FilterScript { & $isReplica $_ })
+    $offline   = @($volumes | Where-Object -FilterScript { -not (& $isReplica $_) -and (Get-FieldValue -Object $_ -Name 'Online') -eq $false })
+    $excludedBytes = 0.0
+    foreach ($v in @($replicas) + @($offline)) { $excludedBytes += [math]::Max(0, [double](Get-FieldValue -Object $v -Name 'UsedBytes')) }
+    $result.excluded = [ordered]@{ replicas = $replicas.Count; offline = $offline.Count; bytes = $excludedBytes; text = $null }
+    if ($replicas.Count + $offline.Count) {
+        $what = @(
+            if ($offline.Count) { '{0} offline volume{1}' -f $offline.Count, $(if ($offline.Count -ne 1) { 's' } else { '' }) }
+            if ($replicas.Count) { '{0} replica{1}' -f $replicas.Count, $(if ($replicas.Count -ne 1) { 's' } else { '' }) }
+        )
+        $result.excluded.text = 'Not counted: {0} ({1}). A replica is protected through its source volume, counted on its own array, and an offline volume serves no data.' -f (Join-SummaryList $what), (Format-SummarySize -Bytes $excludedBytes)
+    }
+    $volumes = @($volumes | Where-Object -FilterScript { -not (& $isReplica $_) -and (Get-FieldValue -Object $_ -Name 'Online') -ne $false })
+    if ($volumes.Count -eq 0) {
+        $result.reason = 'Every volume on this array is a replica or offline, so it holds no data of its own to protect. A replica is protected through its source volume, counted on its own array.'
         return $result
     }
 
@@ -886,7 +919,8 @@ function Get-SummaryFinding {
         }
     }
     elseif ($prot.reason) {
-        [ordered]@{ lead = 'Data protection not available.'; text = $prot.reason }
+        $lead = if ($null -ne (Get-FieldValue -Object $prot -Name 'excluded')) { 'No data of its own to protect.' } else { 'Data protection not available.' }
+        [ordered]@{ lead = $lead; text = $prot.reason }
     }
 
     # Volumes no host is connected to
@@ -1254,10 +1288,12 @@ function Invoke-SummaryMailSend {
             $used = if ($null -ne $s.capacity.usedPct) { '{0}%' -f [math]::Round($s.capacity.usedPct) } else { '—' }
             $dr   = if ($s.savings.available -and $s.savings.ratio) { '{0}x' -f (Format-SummaryNumber -Value $s.savings.ratio -Decimals 2) } else { '—' }
             $rec  = $s.recommendation.headline + $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' })
-            $unp  = if ($s.protection.available) { Format-SummaryShare $s.protection.all.unprotected } else { '—' }
+            $none = Get-SummaryNothingToProtect -Protection $s.protection
+            $unp  = if ($s.protection.available) { Format-SummaryShare $s.protection.all.unprotected } elseif ($none) { $none } else { '—' }
             [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
                 (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $unp)))
-            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, unprotected {4}' -f $s.group, $used, $dr, $rec, $unp))
+            $unpText = if ($none) { 'nothing to protect ({0})' -f $none.ToLowerInvariant() } else { "unprotected $unp" }
+            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, {4}' -f $s.group, $used, $dr, $rec, $unpText))
             if ($fleet) { continue }
             if ($Pending.Format -eq 'pdf') {
                 $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[$i].Path)
