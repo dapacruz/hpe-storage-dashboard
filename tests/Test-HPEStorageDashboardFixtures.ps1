@@ -15,8 +15,10 @@ detail round and checks that exactly one alert email was sent. A third dashboard
 through fixture faults, checking the protection route each round: a missed snapshot, replication from on time to
 warning to critical, protection that can't be read (Not read, keeping the last level, stale), and back. A fourth
 runs an array with its monitored replication partner: the partner paused and unreachable (the reason it's behind),
-impacted volumes, one volume lagging the rest, and each volume's lag and protection level. One line per problem;
-exits with 1 if it found any.
+impacted volumes, one volume lagging the rest, and each volume's lag and protection level. A fifth emails protection
+through the fake relay: one baseline email, not sent again after a restart, then one email per level change and none
+on unchanged rounds; and none at all without protection in -NotifyKinds. One line per problem; exits with 1 if it
+found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -246,6 +248,15 @@ function Start-FakeSmtpRelay {
         }
     }
     [pscustomobject]@{ Port = $listener.LocalEndpoint.Port; Listener = $listener; Captured = $captured; Job = $job }
+}
+
+function Wait-RelayMessage {
+    # Every message the fake relay has received (Get-RelayMessage), once the dashboard has nothing left to email:
+    # its queue empty and no send in progress.
+    param($Relay)
+    Wait-Until -What 'the email queue to empty' -Condition { -not ((Get-Page -Path '/api/status').Content | ConvertFrom-Json).notify.queued }
+    Start-Sleep -Seconds 1    # time for a send already started to reach the relay
+    Get-RelayMessage -Relay $Relay
 }
 
 function Stop-FakeSmtpRelay {
@@ -846,7 +857,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         Invoke-DetailRound
         $prot = (Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($alertScenario.Target))").protection
         Assert-That -Condition (-not $prot.available) -Message "With protread, the summary's protection is available, so the summary email below doesn't test an array without it"
-        $before = @(Get-RelayMessage -Relay $relay).Count
+        $before = @(Wait-RelayMessage -Relay $relay).Count    # the alarm's Cleared email first
         $asked  = Invoke-WebRequest -Uri "$($dashboard.Base)/api/summary/email" -Method POST -ContentType 'application/json' -Body (@{ arrays = @($alertScenario.Target) } | ConvertTo-Json) -SkipHttpErrorCheck -TimeoutSec 30
         Assert-That -Condition ($asked.StatusCode -eq 200) -Message "The summary email was refused ($($asked.StatusCode)): $($asked.Content)"
         Wait-Until -What 'the summary email' -Condition { @(Get-RelayMessage -Relay $relay).Count -gt $before }
@@ -1038,6 +1049,99 @@ elseif (@($partnerScenarios | Where-Object -FilterScript { -not (Test-Path -Lite
     }
     finally {
         if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+    }
+}
+
+# ----- Protection alerts ---------------------------------------------------------------------------------------
+# A fifth dashboard on array1, email on through the fake relay, volcoll-2's partner paused from the start: the first
+# judged round sends one baseline email listing volcoll-2 (warning, behind: partner paused, its impacted volumes),
+# and nothing more on an unchanged round or after a restart.
+
+$alertScenario = @{ Fixture = 'array1'; Faults = @('partnerpaused'); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenario.Fixture) -PathType Container) {
+    $alertWork = Join-Path -Path $work -ChildPath 'protection-alerts'
+    $mailTo    = 'storage-team@example.com'
+    $relay     = $null
+    $dashboard = $null
+    try {
+        $null  = New-Item -Path $alertWork -ItemType Directory
+        $relay = Start-FakeSmtpRelay
+        $mailArguments = "-SmtpServer localhost -SmtpPort $($relay.Port) -MailTo $mailTo"
+        Start-FixtureDashboard -Work $alertWork -Scenarios @($alertScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        Wait-Until -What 'the baseline email' -Condition { @(Get-RelayMessage -Relay $relay).Count }
+        Invoke-DetailRound
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 1) -Message "The first judged round and an unchanged one sent $($sent.Count) emails, expected 1 baseline email: $(@($sent | ForEach-Object -Process { $_.Subject }) -join '; ')"
+        $baseline = $sent[0]
+        Assert-That -Condition ($baseline.Subject -match 'Protection baseline') -Message "The baseline email's subject is '$($baseline.Subject)'"
+        Assert-That -Condition ($baseline.Body -match 'volcoll-2' -and $baseline.Body -notmatch 'volcoll-1') -Message "The baseline email doesn't list only volcoll-2 (warning): $($baseline.Body)"
+        Assert-That -Condition ($baseline.Body -match 'behind: partner paused' -and $baseline.Html -match 'behind: partner paused') -Message "The baseline email doesn't give the partner reason: $($baseline.Body)"
+        Assert-That -Condition ($baseline.Body -match 'vol-31, vol-32, vol-34' -and $baseline.Html -match 'vol-31, vol-32, vol-34') -Message "The baseline email doesn't list the impacted volumes: $($baseline.Body)"
+
+        # A restart doesn't send the baseline again.
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Start-FixtureDashboard -Work $alertWork -Scenarios @($alertScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        Invoke-DetailRound
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 1) -Message "After a restart, $($sent.Count - 1) more email(s) were sent, expected none: $(@($sent | Select-Object -Skip 1 | ForEach-Object -Process { $_.Subject }) -join '; ')"
+
+        # Changes only: each change of volcoll-2's level is one email, an unchanged round none. The first recovery
+        # comes after the restart, so who was told about the warning is kept across it.
+        foreach ($step in @(
+                @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Warning -> On time' }
+                @{ Faults = @(); Change = $null }
+                @{ Faults = @('replbehind'); Change = 'Warning'; Text = 'volcoll-2: On time -> Warning (behind, lag 14 h)' }
+                @{ Faults = @('replcritical'); Change = 'Critical'; Text = 'volcoll-2: Warning -> Critical (behind, lag 30 h)' }
+                @{ Faults = @('replcritical'); Change = $null }
+                @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Critical -> On time' }
+            )) {
+            $label = "Protection alerts [$($step.Faults -join ',')]"
+            $before = $sent.Count
+            $alertScenario.Faults = $step.Faults
+            Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($alertScenario)
+            Invoke-DetailRound
+            $sent = @(Wait-RelayMessage -Relay $relay)
+            $new  = @($sent | Select-Object -Skip $before)
+            Assert-That -Condition ($new.Count -eq [int]($null -ne $step.Change)) -Message "${label}: $($new.Count) email(s), expected $([int]($null -ne $step.Change)): $(@($new | ForEach-Object -Process { $_.Subject }) -join '; ')"
+            if ($null -eq $step.Change -or $new.Count -ne 1) { continue }
+            $mail = $new[0]
+            Assert-That -Condition ($mail.Subject -notmatch 'baseline' -and $mail.Body -match "$($step.Change)\s.*\[protection\]\s+$([regex]::Escape($step.Text))") -Message "${label}: the email doesn't report '$($step.Text)' as $($step.Change): $($mail.Body)"
+            $impacted = $mail.Body -match 'Impacted volumes: vol-31, vol-32, vol-34'
+            Assert-That -Condition ($impacted -eq ($step.Change -ne 'Cleared')) -Message "${label}: the email $(if ($impacted) { 'lists' } else { "doesn't list" }) the impacted volumes: $($mail.Body)"
+        }
+
+        # Each change is in the event timeline, as a protection event about volcoll-2.
+        $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.subject -eq 'volcoll-2' })
+        Assert-That -Condition ($recorded.Count -eq 4) -Message "/api/events has $($recorded.Count) protection events about volcoll-2, expected 4: $(@($recorded | ForEach-Object -Process { $_.text }) -join '; ')"
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+
+        # Without protection in -NotifyKinds: no baseline email and no change emailed, though the change is recorded.
+        $quietWork = Join-Path -Path $work -ChildPath 'protection-quiet'
+        $null = New-Item -Path $quietWork -ItemType Directory
+        $before = $sent.Count
+        $alertScenario.Faults = @('replbehind')
+        Start-FixtureDashboard -Work $quietWork -Scenarios @($alertScenario) -Arguments "$mailArguments -NotifyKinds status,capacity,alarm,hardware,performance"
+        Wait-FirstCollection
+        $alertScenario.Faults = @('replcritical')
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($alertScenario)
+        Invoke-DetailRound
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq $before) -Message "Without protection in -NotifyKinds, $($sent.Count - $before) email(s) were sent, expected none: $(@($sent | Select-Object -Skip $before | ForEach-Object -Process { $_.Subject }) -join '; ')"
+        $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.text -like 'volcoll-2: Warning -> Critical*' })
+        Assert-That -Condition ($recorded.Count -eq 1) -Message "Without protection in -NotifyKinds, /api/events has $($recorded.Count) 'Warning -> Critical' events for volcoll-2, expected 1"
+
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The protection alert run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Protection alerts: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+        Stop-FakeSmtpRelay -Relay $relay
     }
 }
 

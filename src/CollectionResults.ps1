@@ -69,8 +69,19 @@ function Receive-ArrayCollection {
             catch {
                 Write-DashboardLog -Level Warning -Message "Event timeline update failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))"
             }
+            # Protection as judged before this round, to compare with after it (judged from the snapshot).
+            $previousProtection = $null
+            try { $previousProtection = Get-FleetProtection }
+            catch { Write-DashboardLog -Level Warning -Message "Protection judgement before the round failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))" }
 
             $script:snapshot     = [pscustomobject]@{ GeneratedAt = Get-Date; Rows = $rows }
+            try {
+                Update-ProtectionEvent -Previous $previousProtection -Current (Get-FleetProtection)
+                Save-EventTimeline
+            }
+            catch {
+                Write-DashboardLog -Level Warning -Message "Protection events failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))"
+            }
             $script:collectError = $null
             $counts = $rows | Group-Object -Property Status -NoElement | ForEach-Object -Process { '{0} {1}' -f $_.Count, $_.Name }
             Write-DashboardLog -Message ('Collected in {0:N1} s; {1}.' -f

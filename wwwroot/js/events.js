@@ -25,7 +25,7 @@ export function renderEventsList() {
   const input = $('eventsFilter');
   input.classList.toggle('invalid', !!(tf && tf.error));
   input.title = tf && tf.error ? 'Invalid regex, matching literally: ' + tf.error
-                               : 'Matches array, kind (status, capacity, alarm, hardware, performance), level and text. Prefix with ! to exclude.';
+                               : 'Matches array, kind (status, capacity, alarm, hardware, performance, protection), level and text. Prefix with ! to exclude.';
   const LEVEL_WORD = { crit: 'critical', warn: 'warning', ok: 'ok cleared recovered', info: 'info' };
   const scoped = state.events.list.filter(e => inScope(e.array));
   const list = tf ? scoped.filter(e => passes(tf, [e.array, e.kind, e.level, LEVEL_WORD[e.level], e.text])) : scoped;
@@ -44,7 +44,7 @@ export function renderEventsList() {
       scrollToTable();
     });
     const what = el('span', 'what', arrows(e.text));
-    what.title = `${e.kind} event`;
+    what.title = e.volumes && e.volumes.length ? `${e.kind} event\nImpacted volumes: ${e.volumes.join(', ')}` : `${e.kind} event`;
     li.append(el('span', 'when', eventWhen(e.t)), el('span', 'dot ' + e.level), who, what);
     ul.append(li);
   }
