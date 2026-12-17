@@ -592,6 +592,7 @@ try {
 
     # ----- Executive summaries ----------------------------------------------------------------------------
 
+    $excludedSeen = $false
     foreach ($scenario in $scenarios) {
         $summary = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($scenario.Target))"
         if ($null -eq $summary) { continue }
@@ -635,6 +636,14 @@ try {
                 $total = [double]$all.local + [double]$all.replicated + [double]$all.unprotected
                 Assert-That -Condition ([math]::Abs($total - 100) -lt 0.01) -Message "$label protection adds up to $total%, not 100%"
                 Assert-That -Condition (@($summary.protection.freqColumns).Count -ge 1) -Message "$label has no snapshot interval columns"
+                # Only online volumes that aren't replicas are counted; the rest are given as excluded, with a footnote.
+                $mine     = @($volumes.volumes | Where-Object -FilterScript { $_.a -eq $scenario.Target })
+                $replicas = @($mine | Where-Object -FilterScript { "$($_.rr)" -match 'downstream' }).Count
+                $offline  = @($mine | Where-Object -FilterScript { "$($_.rr)" -notmatch 'downstream' -and $_.on -eq $false }).Count
+                $ex = $summary.protection.excluded
+                Assert-That -Condition ([int]$all.volumes -eq $mine.Count - $replicas - $offline -and [int]$ex.replicas -eq $replicas -and [int]$ex.offline -eq $offline) -Message "$label protection counts $($all.volumes) volumes, excluding $($ex.offline) offline and $($ex.replicas) replicas; expected $($mine.Count - $replicas - $offline), $offline and $replicas"
+                Assert-That -Condition ([bool]$ex.text -eq [bool]($replicas + $offline) -and (-not $ex.text -or $ex.text -like 'Not counted: *')) -Message "$label protection footnote is '$($ex.text)' with $offline offline and $replicas replicas"
+                if ($offline) { $excludedSeen = $true }
             }
         }
         if ($scenario.Expect -eq 'restDown') {
@@ -657,6 +666,9 @@ try {
                 try { $xml = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
                 if ($entry.FullName -eq 'word/document.xml') {
                     Assert-That -Condition ($xml.OuterXml -match [regex]::Escape([System.Security.SecurityElement]::Escape($summary.group))) -Message "$label .docx doesn't name $($summary.group)"
+                    if ($summary.protection.available -and $summary.protection.excluded.text) {
+                        Assert-That -Condition ($xml.OuterXml -match [regex]::Escape([System.Security.SecurityElement]::Escape($summary.protection.excluded.text))) -Message "$label .docx has no protection footnote ('$($summary.protection.excluded.text)')"
+                    }
                 }
             }
             $zip.Dispose()
@@ -665,6 +677,7 @@ try {
             Assert-That -Condition $false -Message "$label .docx is not a valid package: $($_.Exception.Message)"
         }
     }
+    Assert-That -Condition $excludedSeen -Message 'No summary left offline volumes out of its protection: the fixtures no longer test it'
 
     # Notes: saved, cleaned, and used in the summary; JSON only; numbers checked.
     $noteTarget = $scenarios[0].Target

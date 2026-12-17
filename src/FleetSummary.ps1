@@ -82,7 +82,8 @@ function Get-FleetArrayStatus {
     # Protection
     $unprotected = if ($prot.available) { [double]$prot.all.unprotected } else { $null }
     $protLevel = if ($null -eq $unprotected) { 'na' } elseif ($unprotected -ge $FleetUnprotectedCrit) { 'crit' } elseif ($unprotected -ge $FleetUnprotectedWarn) { 'warn' } else { 'ok' }
-    $protText = if ($null -eq $unprotected) { 'Not read' } elseif ($unprotected -le 0) { 'All protected' } else { '{0} unprotected' -f (Format-SummaryShare $unprotected) }
+    # An array of replicas and offline volumes only (excluded, with no data counted) has nothing of its own to protect.
+    $protText = if ($null -eq $unprotected) { if ($null -ne (Get-FieldValue -Object $prot -Name 'excluded')) { 'Replicas only' } else { 'Not read' } } elseif ($unprotected -le 0) { 'All protected' } else { '{0} unprotected' -f (Format-SummaryShare $unprotected) }
     if ($protLevel -in 'crit', 'warn') {
         & $item $protLevel 'protection' ('{0} of the data ({1} volume{2}) has no snapshot schedule.' -f (Format-SummaryShare $unprotected), $prot.all.unprotectedVolumes, $(if ($prot.all.unprotectedVolumes -ne 1) { 's' } else { '' })) 'Add the volumes to a protection schedule'
     }
@@ -312,6 +313,9 @@ function Get-FleetHeadline {
         iops           = $Fleet.performance.iops
         throughput     = $Fleet.performance.throughput
         unprotectedPct = $Fleet.protection.unprotectedPct
+        # Unprotected data counts online volumes that aren't replicas since this was added; a day kept before then
+        # (no protectionBasis) counted every volume, so it isn't compared (see Get-FleetChangeRow).
+        protectionBasis = 'online'
         attentionNow   = $Fleet.attention.now
         attentionPlan  = $Fleet.attention.plan
         behind         = $Fleet.software.behind
@@ -413,7 +417,7 @@ function Get-FleetChangeRow {
     & $add 'Data reduction' $b['ratio'] $n.ratio { param($v) '{0}x' -f (Format-SummaryNumber -Value $v -Decimals 2) } 'ratio'
     & $add 'IOPS (business hours, all arrays)' $b['iops'] $n.iops { param($v) Format-SummaryNumber -Value $v } 'rel'
     & $add 'Throughput (business hours, all arrays)' $b['throughput'] $n.throughput { param($v) Format-SummaryRate $v } 'rel'
-    & $add 'Unprotected data' $b['unprotectedPct'] $n.unprotectedPct { param($v) '{0}%' -f (Format-SummaryNumber -Value $v -Decimals 1) } 'pct'
+    & $add 'Unprotected data' $(if ($b['protectionBasis'] -eq $n.protectionBasis) { $b['unprotectedPct'] }) $n.unprotectedPct { param($v) '{0}%' -f (Format-SummaryNumber -Value $v -Decimals 1) } 'pct'
     & $add 'Items to act on now' $b['attentionNow'] $n.attentionNow $count 'count'
     & $add 'Items to plan' $b['attentionPlan'] $n.attentionPlan $count 'count'
     & $add 'Arrays behind on NimbleOS' $b['behind'] $n.behind $count 'count'

@@ -180,13 +180,15 @@ the detail. Open it from **Executive Summaries** (**Fleet overview**) or the **S
   performance table and latency chart, data reduction per array, and the NimbleOS versions in use.
 * **Levels**: capacity is red when an array is full within 90 days or at `-CriticalPercent`, amber within 180 days or
   at `-WarningPercent`; performance amber from 3 ms average or 10 ms p95 latency or 80% CPU (red from 5 ms, 20 ms or
-  90%); protection (share of data with no snapshot schedule) amber from 10%, red from 50%; NimbleOS amber when a
+  90%); protection (share of data with no snapshot schedule, counting online volumes that aren't replicas) amber
+  from 10%, red from 50%, and n/a ("Replicas only") on an array holding nothing else; NimbleOS amber when a
   newer release is offered (not counting releases on HPE's denied list); health red when the array couldn't be read,
   has a critical alarm or a hardware problem. An InfoSight recommendation typed into an array's notes is listed too.
 * **Month over month**: once a day the fleet's headline figures (capacity, used, saved, IOPS, throughput, unprotected
   data, attention items, arrays behind on NimbleOS, support cases) are kept in `summary-notes.json` for 400 days. The
   summary compares today with the day nearest 30 days ago (at least 21 days ago), so the comparison starts three
-  weeks after upgrading.
+  weeks after upgrading. Unprotected data is compared only with days kept since it stopped counting offline volumes
+  and replicas, so for the first weeks after that upgrade it shows no earlier figure.
 * **One document**: **Include each array's summary** puts every array's summary after the overview, and the names
   jump to them (each links back). **Word (.docx)** downloads that document, and **Email fleet summary** in Executive
   Summaries (or **Email…** on the fleet page) sends it as one PDF or Word attachment; the PDF keeps the links.
@@ -234,7 +236,7 @@ Where the figures come from:
 | --- | --- |
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
 | Capacity and performance | Used/free, the growth forecast; performance = the last 30 days (`-SummaryDays`), weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency; average and peak), and spikes. Until 30 days are collected, it says how many days it covers. |
-| Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space. |
+| Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space, counting online volumes that aren't replicas (a replica is protected through its source, an offline volume serves no data); those left out are given under the table. |
 | Key findings: thin provisioning | The volumes' provisioned sizes against the array's capacity, and against capacity x the data reduction ratio. |
 | Key findings: snapshot overhead | The group's snapshot and volume usage (after compression, before deduplication); the application with the most snapshot data and its usual retention. |
 | Key findings: unconnected volumes | Online volumes with no host connections, and offline volumes, leaving out replicas on a replication destination. |
@@ -320,6 +322,7 @@ hour over the history kept (30 days).
 | `tests\Test-HPEStorageDashboardFixtures.ps1` | Starts the dashboard against the fixtures and checks what it serves. |
 | `tests\Connect-FixtureGroup.ps1` | Stands in for `Connect-HPEGroup.ps1` in that test: answers from a fixture folder. |
 | `tests\Test-ProtectionSchedule.ps1` | Checks the schedule judgement behind replication lag and missed snapshots, with fixed times. |
+| `tests\Test-SummaryProtection.ps1` | Checks which volumes the summary's data protection counts (online, not replicas). |
 | `tests\stubs\` | An empty `HPEStorage` module, so the test also runs where the toolkit isn't installed. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
 | `jsconfig.json`, `types\` | Turns on VS Code's JavaScript checking for `wwwroot\js`. |
@@ -411,6 +414,10 @@ Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judge
 fixed times: a weekday schedule on Monday morning, hours past midnight, daylight-saving changes, replicate-every,
 the threshold boundaries, the 24- and 48-hour caps, new schedules before their first expected run, and missed
 snapshots.
+
+Run `.\tests\Test-SummaryProtection.ps1` after changing the summary's data protection. It checks, on hand-made
+volume lists, that only online volumes that aren't replicas are counted, the rest given under the table, and that
+an array of replicas and offline volumes only has no shares of its own.
 
 ## Deploying from a zip
 

@@ -243,6 +243,7 @@ function renderArray(s, { edit = false, id = '' } = {}) {
     page.append(protectionTable(prot));
     page.append(el('p', 'legend', '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume\'s collection, ' +
       'retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.'));
+    if (prot.excluded?.text) page.append(el('p', 'legend', prot.excluded.text));
     page.append(el('h3', '', 'What the table shows'));
     const ul = el('ul', 'bullets');
     for (const n of s.protectionNotes) ul.append(bullet(n));
