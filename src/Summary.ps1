@@ -1288,10 +1288,12 @@ function Invoke-SummaryMailSend {
             $used = if ($null -ne $s.capacity.usedPct) { '{0}%' -f [math]::Round($s.capacity.usedPct) } else { '—' }
             $dr   = if ($s.savings.available -and $s.savings.ratio) { '{0}x' -f (Format-SummaryNumber -Value $s.savings.ratio -Decimals 2) } else { '—' }
             $rec  = $s.recommendation.headline + $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' })
-            $unp  = if ($s.protection.available) { Format-SummaryShare $s.protection.all.unprotected } else { $n = Get-SummaryNothingToProtect -Protection $s.protection; if ($n) { $n } else { '—' } }
+            $none = Get-SummaryNothingToProtect -Protection $s.protection
+            $unp  = if ($s.protection.available) { Format-SummaryShare $s.protection.all.unprotected } elseif ($none) { $none } else { '—' }
             [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
                 (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $unp)))
-            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, unprotected {4}' -f $s.group, $used, $dr, $rec, $unp))
+            $unpText = if ($none) { 'nothing to protect ({0})' -f $none.ToLowerInvariant() } else { "unprotected $unp" }
+            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, {4}' -f $s.group, $used, $dr, $rec, $unpText))
             if ($fleet) { continue }
             if ($Pending.Format -eq 'pdf') {
                 $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[$i].Path)

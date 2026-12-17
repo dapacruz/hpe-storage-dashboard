@@ -839,6 +839,20 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         Assert-That -Condition ($mail.Body -match [regex]::Escape($alertScenario.Target) -and $mail.Body -match 'A disk has failed \(fixture fault\)') -Message "The alert email's body doesn't name the array and alarm: $($mail.Body)"
         Assert-That -Condition ($mail.Html -match 'New critical alarm') -Message "The alert email has no HTML view naming the alarm"
 
+        # A summary email for an array whose data protection isn't available (its volume collections can't be read):
+        # it's sent, its table showing no unprotected share.
+        $alertScenario.Faults = @('protread')
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($alertScenario)
+        Invoke-DetailRound
+        $prot = (Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($alertScenario.Target))").protection
+        Assert-That -Condition (-not $prot.available) -Message "With protread, the summary's protection is available, so the summary email below doesn't test an array without it"
+        $before = @(Get-RelayMessage -Relay $relay).Count
+        $asked  = Invoke-WebRequest -Uri "$($dashboard.Base)/api/summary/email" -Method POST -ContentType 'application/json' -Body (@{ arrays = @($alertScenario.Target) } | ConvertTo-Json) -SkipHttpErrorCheck -TimeoutSec 30
+        Assert-That -Condition ($asked.StatusCode -eq 200) -Message "The summary email was refused ($($asked.StatusCode)): $($asked.Content)"
+        Wait-Until -What 'the summary email' -Condition { @(Get-RelayMessage -Relay $relay).Count -gt $before }
+        $summaryMail = @(Get-RelayMessage -Relay $relay)[-1]
+        Assert-That -Condition ($summaryMail.Body -match 'unprotected —') -Message "The summary email's text doesn't show '—' for unprotected data: $($summaryMail.Body)"
+
         $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The alert email run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
