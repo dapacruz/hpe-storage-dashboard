@@ -8,19 +8,29 @@ Runs the dashboard against the recorded arrays in tests\fixtures, to try the pag
 .DESCRIPTION
 Uses the stub HPEStorage module in tests\stubs and tests\Connect-FixtureGroup.ps1 in place of Connect-HPEGroup.ps1,
 so nothing real is contacted. Two arrays: 127.0.0.1 (healthy) and localhost (a failed disk and a critical alarm).
+With -Replication, instead two arrays that replicate to each other: 127.0.0.1 (array2) and localhost (array4, its
+monitored partner), with the faults on array2, to show replication problems in the Protection panel and Volumes view.
 Runtime files go to a temporary folder, not the repo. Open http://localhost:<Port>/ and press Ctrl+C to stop.
 
 .PARAMETER Port
 TCP port to serve on. Defaults to 8080.
 
 .PARAMETER Faults
-Faults for the second array (localhost); see tests\Connect-FixtureGroup.ps1 for the list.
+Faults for the faulted array: localhost, or with -Replication array2 (127.0.0.1); see tests\Connect-FixtureGroup.ps1
+for the list. Without -Replication defaults to disk and alarm; with it, to none. The replication faults (replbehind,
+replcritical, partnerpaused, partnerdown, vollag, replica) need -Replication: localhost's array doesn't replicate.
+
+.PARAMETER Replication
+Serves array2 and array4, which replicate to each other, in place of the healthy and faulted arrays.
 
 .EXAMPLE
 ./tools/Start-HPEStorageDemo.ps1
 
 .EXAMPLE
-./tools/Start-HPEStorageDemo.ps1 -Port 8090 -Faults replbehind, alarm
+./tools/Start-HPEStorageDemo.ps1 -Port 8090 -Faults psu, alarm
+
+.EXAMPLE
+./tools/Start-HPEStorageDemo.ps1 -Replication -Faults partnerpaused, vollag
 #>
 
 [CmdletBinding()]
@@ -28,7 +38,9 @@ param(
     [ValidateRange(1, 65535)]
     [int]$Port = 8080,
 
-    [string[]]$Faults = @('disk', 'alarm')
+    [string[]]$Faults,
+
+    [switch]$Replication
 )
 
 Set-StrictMode -Version Latest
@@ -41,9 +53,21 @@ $null     = New-Item -ItemType Directory -Path $work -Force
 
 $env:PSModulePath = (Join-Path -Path $repo -ChildPath 'tests/stubs') + [System.IO.Path]::PathSeparator + $env:PSModulePath
 
-$plan = [ordered]@{
-    '127.0.0.1' = @{ fixture = (Join-Path -Path $fixtures -ChildPath 'array1'); faults = @() }
-    'localhost' = @{ fixture = (Join-Path -Path $fixtures -ChildPath 'array3'); faults = @($Faults) }
+# A comma list in one argument (pwsh -File from another shell passes it so) is several faults.
+$Faults = @($Faults | ForEach-Object -Process { $_ -split ',' } | ForEach-Object -Process { $_.Trim() } | Where-Object -FilterScript { $_ })
+
+$plan = if ($Replication) {
+    [ordered]@{
+        '127.0.0.1' = @{ fixture = (Join-Path -Path $fixtures -ChildPath 'array2'); faults = @($Faults) }
+        'localhost' = @{ fixture = (Join-Path -Path $fixtures -ChildPath 'array4'); faults = @() }
+    }
+}
+else {
+    if (-not $PSBoundParameters.ContainsKey('Faults')) { $Faults = @('disk', 'alarm') }
+    [ordered]@{
+        '127.0.0.1' = @{ fixture = (Join-Path -Path $fixtures -ChildPath 'array1'); faults = @() }
+        'localhost' = @{ fixture = (Join-Path -Path $fixtures -ChildPath 'array3'); faults = @($Faults) }
+    }
 }
 $planFile = Join-Path -Path $work -ChildPath 'plan.json'
 Set-Content -LiteralPath $planFile -Value (ConvertTo-Json -InputObject $plan -Depth 5)
