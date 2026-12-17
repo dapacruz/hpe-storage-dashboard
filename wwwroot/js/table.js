@@ -377,9 +377,10 @@ export function renderVolumeRows() {
     cells.protection = el('td', 'dim');
     if (prot) cells.protection.append(el('span', 'dot ' + (PROTECTION_DOT[prot] || '')), ' ', prot);
     else cells.protection.append(el('span', 'muted', '—'));
-    cells.protection.title = prot === 'unprotected' ? 'In no volume collection: no snapshots or replication'
+    cells.protection.title = prot === 'unprotected' ? (v.Collection ? 'Its volume collection has no snapshot schedule' : 'In no volume collection') + ': no snapshots or replication'
+      : prot === 'not read' ? 'Its volume collection\'s protection couldn\'t be read this round; see the Protection panel'
       : prot ? 'Judged with its volume collection; see the Protection panel'
-      : 'Not judged: offline, a downstream replica, or the array didn\'t say';
+      : 'Not judged: offline, a downstream replica, or the array didn\'t say (its volume collection, or the collection\'s schedules, weren\'t read)';
     cells.lag = el('td', 'num dim', v.ReplicationLag != null ? durationText(v.ReplicationLag) : '—');
     if (v.ReplicationLag != null) cells.lag.title = 'Time since the newest replicated snapshot (or, where it doesn\'t replicate, the newest snapshot)';
     cells.size = el('td', 'num dim', sizeOrDash(v.SizeBytes));

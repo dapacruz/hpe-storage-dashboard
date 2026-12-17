@@ -50,12 +50,15 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     given). `freepct:warning` (or `ok`, `critical`) finds the level an array or volume is at now, not a forecast that
     mentions it; `lag:warning` likewise finds volumes whose protection is at warning. `protection:critical` (or
     `warning`, `"on time"`, `"not read"`, `synchronous`, `new`) searches a volume's protection level, its volume
-    collection's, as the Protection panel words it; `protection:unprotected` finds online volumes in no volume
-    collection; volumes that aren't judged (offline, downstream replicas) have neither. `replicated:true` finds
+    collection's, as the Protection panel words it (`protectionlevel:` works too); `protection:unprotected` finds
+    unprotected volumes (see the [glossary](GLOSSARY.md)): online volumes, not replicas, in no volume collection or
+    in one without a snapshot schedule (`protection:"no snapshot schedule"` finds the latter); volumes that aren't
+    judged (offline, downstream replicas) have neither. `replicated:true` finds
     volumes that replicate (to their partner, or are a replica from it), `replicated:false` the rest; `yes`, `no`
     and `replica` work too. Suggestions offer field names as you type, then the values present or a number
-    field's examples. Several terms must all match. Plain text still searches every column (plus a
-    volume's description or an array's message). In a volume's details, the search button beside a value finds
+    field's examples. Several terms must all match. Plain text still searches every column, hidden ones
+    included (plus a volume's description or an array's message), so `critical` also finds volumes whose
+    protection is critical. In a volume's details, the search button beside a value finds
     the volumes with the same value.
   * Show, hide and reorder columns with **Columns**; each view keeps its own choice. **Export CSV** saves the rows
     as filtered and sorted: **Shown columns** as the table shows them, or **All fields**: every column, hidden

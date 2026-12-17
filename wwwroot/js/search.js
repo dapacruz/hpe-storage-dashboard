@@ -20,7 +20,7 @@ export function searchFields(view = state.tview) {
   if (!fieldCache.has(view)) {
     const v = VIEWS[view];
     fieldCache.set(view, [...v.columns, ...v.fields].map(f => ({
-      key: f.key, label: f.label, text: f.text, measure: f.measure, examples: f.examples || [], free: !!f.free, column: v.columns.includes(f),
+      key: f.key, label: f.label, text: f.text, term: f.term, measure: f.measure, examples: f.examples || [], free: !!f.free, column: v.columns.includes(f),
       names: [...new Set([f.key.toLowerCase(), ...(f.aliases || []), slug(f.label)])]
     })));
   }
@@ -146,7 +146,7 @@ export function parseSearch(text, view = state.tview) {
     if (!r.field) { errors.push(r.error); free.push(t.raw); continue; }
     fieldTerms++;
     const value = unquote(m[3]);
-    const n = levelTerm(value, r.field) || numberTerm(value, r.field);
+    const n = r.field.term?.(value) || levelTerm(value, r.field) || numberTerm(value, r.field);
     if (n?.test) { terms.push({ field: r.field, test: n.test, negate: !!m[1], start: t.start, end: t.end }); continue; }
     if (n?.error) errors.push(n.error);
     const f = compileFilter(value);
