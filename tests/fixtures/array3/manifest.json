@@ -53,7 +53,7 @@
     },
     {
       "file": "rest-volumes-fields-0.json",
-      "call": "volumes/detail?fields=name,avg_stats_last_5mins,size,total_usage_bytes,snap_usage_uncompressed_bytes,num_snaps,num_connections,perfpolicy_name,online,pool_name,folder_name,vol_usage_uncompressed_bytes,encryption_cipher,serial_number,volcoll_name,replication_role,description,target_name,dedupe_enabled,limit&startRow=0",
+      "call": "volumes/detail?fields=name,avg_stats_last_5mins,size,total_usage_bytes,snap_usage_uncompressed_bytes,num_snaps,num_connections,perfpolicy_name,online,pool_name,folder_name,vol_usage_uncompressed_bytes,encryption_cipher,serial_number,volcoll_name,replication_role,description,target_name,dedupe_enabled,limit,last_snap,last_replicated_snap&startRow=0",
       "rows": 134,
       "keptRows": 20,
       "startRow": 0,
@@ -108,6 +108,15 @@
       "endRow": 6,
       "totalRows": 6,
       "note": "Written by hand, not captured: the three newest snapshot collections of each schedule, a period apart, the newest shortly before the capture (times are moved forward by the capture's age, as events are). On replicating schedules all three have replicated (the newest too, so replication stays on time at any time of day). Every request is answered from this one page, filtered by its sched_id and repl_status."
+    },
+    {
+      "file": "rest-replication_partners-0.json",
+      "call": "replication_partners/detail?fields=id,name,paused,is_alive&startRow=0",
+      "rows": 0,
+      "startRow": 0,
+      "endRow": 0,
+      "totalRows": 0,
+      "note": "Written by hand, not captured: one partner for each replication partner the volume collection page names, none paused, all alive."
     },
     {
       "file": "rest-events-critical-0.json",

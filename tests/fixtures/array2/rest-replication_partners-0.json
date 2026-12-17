@@ -1,0 +1,19 @@
+{
+  "startRow": 0,
+  "endRow": 2,
+  "totalRows": 2,
+  "data": [
+    {
+      "id": "id-partner-1",
+      "name": "owned-by-group-1",
+      "paused": false,
+      "is_alive": true
+    },
+    {
+      "id": "id-partner-2",
+      "name": "array4",
+      "paused": false,
+      "is_alive": true
+    }
+  ]
+}

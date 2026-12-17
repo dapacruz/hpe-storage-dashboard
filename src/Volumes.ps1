@@ -227,7 +227,15 @@ function Get-VolumesJson {
     [OutputType([string])]
     param()
 
-    if ($script:volumeJson.Version -eq $script:volumeVersion -and $null -ne $script:volumeJson.Body) { return $script:volumeJson.Body }
+    # Built again when the volumes or their protection (judged on detail rounds) change. Protection that can't be
+    # judged leaves the volumes without it rather than failing the list.
+    try { $protectionOf = Get-VolumeProtection; $protectionVersion = $script:fleetProtection.Value.version }
+    catch {
+        Write-DashboardLog -Level Warning -Message "Volume protection failed: $($_.Exception.Message) (at $(Get-ErrorLocation -ErrorRecord $_))"
+        $protectionOf = [System.Collections.Generic.Dictionary[string, object]]::new(); $protectionVersion = 'none'
+    }
+    $version = '{0}/{1}' -f $script:volumeVersion, $protectionVersion
+    if ($script:volumeJson.Version -eq $version -and $null -ne $script:volumeJson.Body) { return $script:volumeJson.Body }
     $now  = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $slot = [long][math]::Floor($now / $VolumeSlotSeconds)
     $thread  = [System.Threading.Thread]::CurrentThread
@@ -259,6 +267,11 @@ function Get-VolumesJson {
                 [void]$sb.Append(',"rt":').Append((ConvertTo-JsonValue $v.ReadThroughput)).Append(',"wt":').Append((ConvertTo-JsonValue $v.WriteThroughput))
                 [void]$sb.Append(',"rl":').Append((ConvertTo-JsonValue $v.ReadLatency)).Append(',"wl":').Append((ConvertTo-JsonValue $v.WriteLatency))
                 [void]$sb.Append(',"at":').Append($entry.At)
+                # Protection: lag in seconds and level, for lag:>6h and protection:warning; null when not judged.
+                $prot = $null
+                [void]$protectionOf.TryGetValue((Get-VolumeKey -Array $array -Name $v.Name), [ref]$prot)
+                if ($null -ne $prot) { [void]$sb.Append(',"lag":').Append((ConvertTo-JsonValue $prot.Lag)).Append(',"pl":').Append((ConvertTo-JsonValue $prot.Level)) }
+                else { [void]$sb.Append(',"lag":null,"pl":null') }
                 $h = $null
                 if ($script:volumeHist.TryGetValue((Get-VolumeKey -Array $array -Name $v.Name), [ref]$h)) {
                     [void]$sb.Append(',"s":[[').Append((ConvertTo-JsonList -Values (Get-VolumeWindow -Ring $h.Iops -Last $h.Last -Slot $slot)))
@@ -269,7 +282,7 @@ function Get-VolumesJson {
             }
         }
         [void]$sb.Append(']}')
-        $script:volumeJson = @{ Version = $script:volumeVersion; Body = $sb.ToString() }
+        $script:volumeJson = @{ Version = $version; Body = $sb.ToString() }
         $script:volumeJson.Body
     }
     catch {

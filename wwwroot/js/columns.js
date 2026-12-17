@@ -1,5 +1,5 @@
 // Table columns for both views (Arrays, Volumes), CSV export, column order and visibility.
-import { $, SEV_RANK, STATUS_LABEL, TIB, countedAlarms, el, forecastInfo, hwSev, iopsText, latText, onOff, pctText, qdText, rate, rowSev, size, tib, trendInfo } from './format.js';
+import { $, SEV_RANK, STATUS_LABEL, TIB, countedAlarms, durationText, el, forecastInfo, hwSev, iopsText, latText, onOff, pctText, qdText, rate, rowSev, size, tib, trendInfo } from './format.js';
 import { state } from './state.js';
 import { visibleRows } from './filters.js';
 import { render } from './main.js';
@@ -114,6 +114,22 @@ export const VOL_COLUMNS = [
   { key: 'partner', label: 'Replication partner', sort: v => (v.ReplicationPartner || '').toLowerCase(),
     text: v => [v.ReplicationPartner || '—', volReplication(v)],
     csv: v => [['Replication partner', v.ReplicationPartner || ''], ['Replication', volReplication(v)]] },
+  // csvTail: in the All fields export these come after the details (where lag and protection were before they were
+  // columns), in this order, so the other fields keep their places.
+  { key: 'replicated', label: 'Replicated', csvTail: 3, sort: v => REPLICATED_RANK[volReplicated(v)] ?? -1,
+    text: v => [REPLICATED_WORD[volReplicated(v)] || '—'],
+    term: value => { const t = value.trim().toLowerCase(); return t === 'true' || t === 'false' ? { test: v => { const r = volReplicated(v); return !!r && (r !== 'no') === (t === 'true'); } } : null; },
+    csv: v => [['Replicated', REPLICATED_WORD[volReplicated(v)] || '']] },
+  // Protection, judged with its volume collection (see the Protection panel): lag is the collection's replication
+  // lag (or missed snapshots' age), a volume lagging the rest of its collection its own.
+  { key: 'protection', label: 'Protection', csvTail: 2, aliases: ['prot', 'protectionlevel'], sort: v => PROTECTION_RANK[volProtection(v)] ?? -1,
+    text: v => v.ProtectionLevel === 'none' ? ['unprotected', 'no snapshot schedule'] : [volProtection(v) || '—'],
+    csv: v => [['Protection level', volProtection(v) || '']] },
+  { key: 'lag',        label: 'Replication lag', csvTail: 1, num: true, sort: v => v.ReplicationLag ?? -1,
+    text: v => [v.ReplicationLag != null ? durationText(v.ReplicationLag) : '—'],
+    measure: { kind: 'duration', unit: 'h', get: v => v.ReplicationLag, level: v => ['ok', 'warning', 'critical'].includes(v.ProtectionLevel) ? v.ProtectionLevel : '' },
+    examples: [['lag:>6h', 'replicated over 6 hours ago'], ['lag:>2d', 'over 2 days'], ['lag:warning', 'at warning now'], ['lag:critical', 'at critical now']],
+    csv: v => [['Replication lag (h)', v.ReplicationLag != null ? (v.ReplicationLag / 3600).toFixed(1) : '']] },
   { key: 'size',   label: 'Size',   num: true,
     measure: { kind: 'bytes', unit: 'GiB', get: v => v.SizeBytes }, examples: [['size:>=2TiB', '2 TiB or more'], ['size:<100', 'under 100 GiB']],
     sort: v => v.SizeBytes ?? -1, text: v => [sizeOrDash(v.SizeBytes)],
@@ -180,6 +196,29 @@ const VOL_FIELDS = [
     csv: v => [['Volume limit (% of size)', v.LimitPercent ?? '']] }
 ];
 
+// A volume's protection level in words, as the Protection panel says it: on time, warning, critical, not read,
+// synchronous, new; unprotected (see GLOSSARY.md) for an online volume, not a replica, with no snapshot schedule: in
+// a collection without one (the panel's "no snapshot schedule", which also finds it), or in no volume collection;
+// null for the rest, which aren't judged (offline, replicas, or the array didn't say: no replication role means
+// the volume's collection fields weren't read either).
+const PROTECTION_WORD = { ok: 'on time', warning: 'warning', critical: 'critical', unread: 'not read', synchronous: 'synchronous', new: 'new', none: 'unprotected' };
+export const volProtection = v => v.ProtectionLevel ? PROTECTION_WORD[v.ProtectionLevel] || v.ProtectionLevel
+  : !v.Collection && v.ReplicationRole && v.Online !== false && volReplicated(v) !== 'replica' ? 'unprotected' : null;
+// The Protection column's sort, worst first when descending: the panel's order (critical, warning, not read, then
+// the judged levels), with unprotected after warning, as it's a standing gap rather than a reading problem.
+const PROTECTION_RANK = { critical: 7, warning: 6, unprotected: 5, 'not read': 4, 'on time': 3, synchronous: 2, new: 1 };
+// The Protection column's dot (see table.js); not read and new have none to show, as nothing is known to be wrong.
+export const PROTECTION_DOT = { 'on time': 'ok', synchronous: 'ok', warning: 'warn', unprotected: 'warn', critical: 'crit' };
+
+// Whether a volume replicates, from its replication role: 'yes' (to its partner), 'replica' (a copy from it),
+// 'no', or null when the array didn't say. replicated:true finds yes and replica, replicated:false no.
+export function volReplicated(v) {
+  const r = v.ReplicationRole;
+  return !r ? null : r.endsWith('_upstream') ? 'yes' : r.endsWith('_downstream') ? 'replica' : 'no';
+}
+const REPLICATED_WORD = { yes: 'Yes', replica: 'Replica', no: 'No' };
+const REPLICATED_RANK = { no: 0, replica: 1, yes: 2 };
+
 // The All fields export's last fields: what the details show that no column or field above has.
 const VOL_CSV_MORE = v => [
   ['Read IOPS', v.ReadIops != null ? Math.round(v.ReadIops) : ''], ['Write IOPS', v.WriteIops != null ? Math.round(v.WriteIops) : ''],
@@ -241,7 +280,7 @@ export const VIEWS = {
   // that), less defaultHidden. fields: details searchable by name besides the columns.
   arrays:  { columns: ARRAY_COLUMNS, fields: ARRAY_FIELDS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
   volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   csvMore: VOL_CSV_MORE, ls: 'Vol', file: 'HPEVolumes',
-             defaultHidden: ['pool', 'folder', 'policy', 'enc', 'serial', 'volcoll', 'partner', 'conns'] }
+             defaultHidden: ['pool', 'folder', 'policy', 'enc', 'serial', 'volcoll', 'partner', 'replicated', 'protection', 'lag', 'conns'] }
 };
 
 // Switches the column set the table, column menu and CSV export use.
@@ -265,8 +304,10 @@ export function csvCell(v) {
 
 export function exportCsv(all = false) {
   const view = VIEWS[state.tview];
-  const cols = orderedColumns().filter(c => all || !state.hiddenCols.has(c.key));
-  const extra = all ? [...view.fields.filter(f => f.csv).map(f => f.csv), ...(view.csvMore ? [view.csvMore] : [])] : [];
+  const shown = orderedColumns().filter(c => all || !state.hiddenCols.has(c.key));
+  const cols = all ? shown.filter(c => !c.csvTail) : shown;
+  const tail = all ? shown.filter(c => c.csvTail).sort((a, b) => a.csvTail - b.csvTail).map(c => c.csv) : [];
+  const extra = all ? [...view.fields.filter(f => f.csv).map(f => f.csv), ...tail, ...(view.csvMore ? [view.csvMore] : [])] : [];
   const rows = visibleRows();
   const checked = r => r.isVolume ? (r.At ? new Date(r.At).toLocaleString() : '') : (r.CheckedAt ? new Date(r.CheckedAt).toLocaleString() : '');
   const fieldsOf = r => cols.flatMap(c => c.csv(r)).concat(extra.flatMap(f => f(r)), [['Checked at', checked(r)]]);

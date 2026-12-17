@@ -25,14 +25,15 @@ A schedule whose newest snapshot is older than the schedule allows, given its da
 _Avoid_: Stale snapshot (Stale already means an array that answers ping but can't be read)
 
 **Impacted volume**:
-A volume in a volume collection that is behind on replication or has a missed snapshot.
+An online volume, not a downstream replica, exposed by its volume collection's problem: in a collection at warning or critical (behind on replication or a missed snapshot), or alone in lagging the rest of its collection (its own last replicated snapshot well behind theirs) while the collection is on time.
+_Avoid_: Affected volume
 
 **Unprotected volume**:
 An online volume, not a downstream replica, with no snapshot schedule: in no volume collection, or in one without a schedule. Connected or not.
 _Avoid_: Unscheduled volume, orphan (that's an unconnected volume)
 
 **Protection level**:
-An array's protection judgement: the worse of its share of unprotected data and its worst volume collection's level.
+An array's protection judgement: the worse of its share of unprotected data and its worst volume collection's level. A volume's is its volume collection's level (warning for one lagging the rest of an on-time collection).
 _Avoid_: Protection score, compliance
 
 ## Alerting

@@ -207,6 +207,17 @@ export const shortName = name => {
 // A filter that matches exactly this text (an array, volume or log summary), not names that contain it.
 export const exactFilterText = s => '^' + escapeRe(s) + '$';
 
+// A length of time in seconds, short: 45m, 6h 20m, 14h, 3d 4h.
+export function durationText(s) {
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (h < 10) return mm ? `${h}h ${mm}m` : `${h}h`;
+  if (h < 48) return `${Math.round(m / 60)}h`;
+  const d = Math.floor(h / 24), hh = h % 24;
+  return hh ? `${d}d ${hh}h` : `${d}d`;
+}
+
 export const onOff = b => b == null ? null : b ? 'On' : 'Off';
 
 // Latency colour: amber at 3 ms, red at 10 ms (microseconds in).

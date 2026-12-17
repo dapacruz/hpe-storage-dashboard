@@ -1,9 +1,12 @@
 // Protection panel.
-// Every volume collection the arrays judge (from /api/protection), worst first: its array, partner, replication lag
-// or missed snapshots, and level (or Not read, Synchronous, new). The status payload carries the counts and a version; the list is fetched when the version changes.
+// Every volume collection the arrays judge (from /api/protection), worst first: its array, partner (and its health:
+// paused, unreachable), replication lag or missed snapshots, level (or Not read, Synchronous, new), and impacted
+// volumes. The status payload carries the counts and a version; the list is fetched when the version changes.
 // The header counts the whole fleet (like the tiles); the list follows the global filter, and is drawn only while
 // the panel is open (opening it draws it from what was already fetched).
-import { $, addReason, el } from './format.js';
+import { $, FAILED, STATUS_LABEL, addReason, durationText, el } from './format.js';
+import { searchFor } from './search.js';
+import { showVolumesFor } from './table.js';
 import { state } from './state.js';
 import { inScope } from './filters.js';
 import { openArrayDetail } from './detail.js';
@@ -23,17 +26,6 @@ const LEVEL = {
 const SYNC = { in_sync: 'in sync', out_of_sync: 'out of sync', unknown: 'state unknown', not_applicable: 'state not applicable' };
 const syncText = c => SYNC[c.syncState] || (c.syncState ? String(c.syncState).replace(/_/g, ' ') : 'state not reported');
 
-// A length of time in seconds, short: 45m, 6h 20m, 14h, 3d 4h.
-export function durationText(s) {
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60), mm = m % 60;
-  if (h < 10) return mm ? `${h}h ${mm}m` : `${h}h`;
-  if (h < 48) return `${Math.round(m / 60)}h`;
-  const d = Math.floor(h / 24), hh = h % 24;
-  return hh ? `${d}d ${hh}h` : `${d}d`;
-}
-
 // What a judgement says: "replicated 14h ago, schedule replicates every 6h", or for missed snapshots,
 // "last snapshot 3h ago, schedule takes one every 1h".
 function judgementText(j) {
@@ -43,6 +35,24 @@ function judgementText(j) {
   }
   const when = j.lag == null ? 'never replicated' : `replicated ${durationText(j.lag)} ago`;
   return `${when}, schedule replicates every ${durationText(j.interval)}`;
+}
+
+// A paused or unreachable partner, as the array reports it ('' when healthy or not reported), and the cross-check
+// when the dashboard monitors the partner: "partner paused", "partner array-x unreachable from here".
+function partnerText(c) {
+  const h = c.partnerHealth;
+  if (!h) return '';
+  const own = h.paused ? 'partner paused' : h.alive === false ? 'partner unreachable' : '';
+  const here = h.array && FAILED.has(h.arrayStatus) ? `partner ${h.array} can't be read here (${STATUS_LABEL[h.arrayStatus] || h.arrayStatus})` : '';
+  return [own, here].filter(Boolean).join('; ');
+}
+
+// The impacted volumes, as one line: "Impacted: vol-1, vol-2 (vol-3 replicated 30h ago, the rest sooner)".
+function impactedText(c) {
+  const list = c.impacted || [];
+  if (!list.length) return '';
+  const shown = list.slice(0, 6).map(v => v.outlier ? `${v.name} (replicated ${v.lag != null ? durationText(v.lag) + ' ago' : 'never'}, behind the rest)` : v.name);
+  return `Impacted: ${shown.join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`;
 }
 
 // What a collection's line says.
@@ -55,7 +65,9 @@ export function protectionText(c) {
   }
   const late = c.level === 'warning' || c.level === 'critical';
   const what = late && c.problem === 'snapshots' ? 'missed snapshots: ' : '';
-  return what + judgementText(c);
+  const partner = partnerText(c);
+  return (partner && late && c.problem !== 'snapshots' ? `behind, ${partner}: ` : what) + judgementText(c) +
+    (partner && !(late && c.problem !== 'snapshots') ? ` (${partner})` : '');
 }
 
 // Why a collection is amber or red, first in its tooltip (empty when it isn't colored):
@@ -119,7 +131,21 @@ export function renderProtectionList() {
     const what = el('span', 'what');
     const line = el('div');
     line.append(el('span', 'obj', c.name), c.partner ? ` → ${c.partner}` : '');
+    const health = partnerText(c);
+    if (health) line.append(el('span', 'partner-bad', ` (${health})`));
     what.append(line, el('div', 'sub ' + lv.dot, protectionReason(c) || protectionText(c)));
+    const impacted = impactedText(c);
+    if (impacted) {
+      // The impacted volumes, and a link to the collection's volumes in the Volumes view.
+      const row = el('div', 'sub impacted', impacted + ' ');
+      row.title = (c.impacted || []).map(v => `${v.name}: ${v.lag != null ? `replicated ${durationText(v.lag)} ago` : 'never replicated'}${v.outlier ? ', behind the rest of its collection' : ''}`).join('\n');
+      const show = el('button', 'linkbtn', 'Show volumes');
+      show.type = 'button';
+      show.title = `Show ${c.name}'s volumes in the Volumes view`;
+      show.addEventListener('click', () => { showVolumesFor(c.array); searchFor('volcoll', c.name); });
+      row.append(show);
+      what.append(row);
+    }
     // Synchronous isn't judged: green only while the array reports it in sync.
     const dot = el('span', 'dot ' + (c.level === 'synchronous' && c.syncState !== 'in_sync' ? '' : lv.dot));
     dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', lv.word);

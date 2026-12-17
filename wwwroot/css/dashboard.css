@@ -763,4 +763,6 @@ button.kvsearch:hover { background: var(--hover); color: var(--text); }
 .prot-list .sub { color: var(--muted); font-size: 12px; }
 .prot-list .sub.warn { color: var(--warn); } .prot-list .sub.crit { color: var(--crit); }
 .prot-list .obj { font-weight: 600; }
+.prot-list .partner-bad { color: var(--warn); }
+.prot-list .sub.impacted { color: var(--text); }
 .prot-list li.stale .when, .prot-list li.stale .what { opacity: .65; }

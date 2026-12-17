@@ -32,8 +32,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 * **Panels** (collapsible):
   * **Alarms**: every array's alarms, acknowledged ones marked.
   * **Protection**: every volume collection an array owns (upstream; collections holding only downstream replicas
-    are the partner's), with its array, replication partner, replication lag or missed snapshots, and level, worst
-    first. Its header counts the fleet's collections at warning and critical, and any Not read. See below.
+    are the partner's), with its array, replication partner (marked when paused or unreachable), replication lag or
+    missed snapshots, level and impacted volumes, worst first; **Show volumes** lists the collection's volumes in
+    the Volumes view. Its header counts the fleet's collections at warning and critical, and any Not read. See below.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
   * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
@@ -45,10 +46,19 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     e.g. `desc:exchange`, `!compression:on`, `volcoll:gold`, `desc:"two words"`. Field names are the column names
     (any unambiguous start works); press ↓ in the box for the list. Number fields compare numbers, with an
     optional unit: `iops:>10000`, `lat:>2` (ms), `tp:>=1GiB`, `size:>=2TiB` (volume sizes default to GiB, array
-    sizes to TiB), `conns:0`, `snap:0` (no snapshots). `freepct:warning` (or `ok`, `critical`) finds the level an array or volume is at
-    now, not a forecast that mentions it. Suggestions offer field names as you type, then the values
-    present or a number field's examples. Several terms must all match. Plain text still searches every column (plus a
-    volume's description or an array's message). In a volume's details, the search button beside a value finds
+    sizes to TiB), `conns:0`, `snap:0` (no snapshots), `lag:>6h` (replication lag, in hours unless `m` or `d` is
+    given). `freepct:warning` (or `ok`, `critical`) finds the level an array or volume is at now, not a forecast that
+    mentions it; `lag:warning` likewise finds volumes whose protection is at warning. `protection:critical` (or
+    `warning`, `"on time"`, `"not read"`, `synchronous`, `new`) searches a volume's protection level, its volume
+    collection's, as the Protection panel words it (`protectionlevel:` works too); `protection:unprotected` finds
+    unprotected volumes (see the [glossary](GLOSSARY.md)): online volumes, not replicas, in no volume collection or
+    in one without a snapshot schedule (`protection:"no snapshot schedule"` finds the latter); volumes that aren't
+    judged (offline, downstream replicas) have neither. `replicated:true` finds
+    volumes that replicate (to their partner, or are a replica from it), `replicated:false` the rest; `yes`, `no`
+    and `replica` work too. Suggestions offer field names as you type, then the values present or a number
+    field's examples. Several terms must all match. Plain text still searches every column, hidden ones
+    included (plus a volume's description or an array's message), so `critical` also finds volumes whose
+    protection is critical. In a volume's details, the search button beside a value finds
     the volumes with the same value.
   * Show, hide and reorder columns with **Columns**; each view keeps its own choice. **Export CSV** saves the rows
     as filtered and sorted: **Shown columns** as the table shows them, or **All fields**: every column, hidden
@@ -60,8 +70,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   (IOPS, throughput, latency, queue depth; read and write).
 * **Volume details** (click a row in the Volumes view): the volume's details (description, target IQN), capacity as
   the array shows it (with its volume limit, compression and deduplication), and the same 24-hour, 7-day or 30-day charts.
-  Encryption, serial number, volume collection and replication partner are columns, hidden until turned on in
-  **Columns**; the partner comes from the volume's collection, and compression from its performance policy.
+  Encryption, serial number, volume collection, replication partner, Replicated (Yes, Replica or No), Protection (the
+  level, or unprotected) and Replication lag are columns, hidden until turned on in **Columns**; the partner comes from
+  the volume's collection, and compression from its performance policy.
 * **Global filter** (top of the page): narrows the table and every panel to the matching arrays. The tiles and
   fleet totals stay fleet-wide, so a filter left on never hides a problem from the summary.
 * **Themes**: a color theme picker at the top of the page.
@@ -71,8 +82,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
 ### Protection: replication lag and missed snapshots
 
 Each detail round reads every array's protection schedules (with `replicate_every` and `creation_time`), volume
-collections (with `replication_type`, partner and `synchronous_replication_state`), and for each schedule its newest
-snapshot collection and newest replicated one.
+collections (with `replication_type`, partner and `synchronous_replication_state`), for each schedule its newest
+snapshot collection and newest replicated one, the replication partners, and each volume's own last replicated
+snapshot.
 Each replicating schedule is judged on its **replication lag**, the time since its newest replicated snapshot
 collection was taken, against how often it replicates: its period × replicate-every (an hourly schedule that
 replicates every 4th snapshot replicates every 4 hours). Only the days and hours the schedule runs count, in the
@@ -106,6 +118,19 @@ above 36 hours and red above 48; a weekly one amber above 10.5 days and red abov
 are half and twice `-ProtectionCritHours`.
 
 The Register script passes the three parameters on when given.
+
+**Impacted volumes** are the volumes a collection's problem exposes: every online volume in a collection at warning
+or critical, leaving out offline volumes and downstream replicas, plus any single volume whose own last replicated
+snapshot (the volume's `last_replicated_snap`) lags the newest of the rest of its collection by more than its most
+frequent replicating schedule's amber margin, even when the collection is on time. Such a volume is listed with its
+own lag and searches as warning; the others carry the collection's lag and level. The Volumes view's `lag:` and
+`protection:` fields search them.
+
+**Replication partners** are read too (`paused`, `is_alive`). A collection whose partner is paused or unreachable
+shows it, and when it is behind the partner is its reason: `behind: partner paused`, `behind: partner unreachable`.
+When the partner is itself monitored by the dashboard (its group name matches), it is cross-checked: the panel says
+when that array can't be read here, and a collection behind for no reported reason gives `behind: partner array
+down`. Failing to read the partners leaves the array's protection Not read, like the rest.
 
 ## What the colors mean
 
@@ -288,6 +313,7 @@ hour over the history kept (30 days).
 | `Register-HPEStorageDashboardTask.ps1` | Registers the server as a scheduled task. |
 | `src\*.ps1` | The server's code, one file per area (see below). |
 | `tools\Test-HPEStorageDashboard.ps1` | Checks syntax and file references without starting the dashboard. |
+| `tools\Start-HPEStorageDemo.ps1` | Runs the dashboard against the recorded arrays in `tests\fixtures` (no toolkit or array needed); `-Replication` runs two partner arrays, to show replication faults. |
 | `tools\Export-HPEStorageFixture.ps1` | Captures scrubbed sample responses from live arrays into `tests\fixtures`. |
 | `shared\` | A copy of `Connect-HPEGroup.ps1` and `HPEArrayMap.psd1`, for setting up another workstation. |
 | `tests\fixtures\` | Scrubbed sample array responses for testing without an array. |
@@ -344,7 +370,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | --- | --- |
 | `Logging.ps1` | The dashboard log, and `Get-ErrorLocation` for file:line in messages. |
 | `Common.ps1` | Shared helpers: `Get-FieldValue` (a field that may be missing) and `Save-FileAtomic` (temp file and swap). |
-| `Protection.ps1` | Judging replication lag and missed snapshots per schedule and volume collection, and the `/api/protection` data. |
+| `Protection.ps1` | Judging replication lag and missed snapshots per schedule and volume collection, partner health, impacted volumes and each volume's protection (for `/api/volumes`), and the `/api/protection` data. |
 | `Collector.ps1` | The script block the collection thread job runs: ping, connect, read each array. |
 | `Capacity.ps1` | Capacity history and the days-to-full forecast. |
 | `PerfHistory.ps1` | Per-array performance history. |
@@ -375,8 +401,11 @@ alert email, and a third that drives one array's protection through fixture faul
 collection's two schedules (`snapmissed`), replication from on time to warning to critical (`replbehind`,
 `replcritical`), protection that can't be read (`protread`, and a failed snapshot collection request, `snaperror`,
 rather than reading every snapshot collection) showing Not read with the last level kept and marked stale, and back;
-and restarts it to check the protection version survives a restart. The fixtures also hold a synchronous collection,
-checked to show as Synchronous and never judged on lag. It takes a few seconds.
+and restarts it to check the protection version survives a restart. A fourth runs one array with its monitored
+partner: the partner paused (`partnerpaused`) or unreachable (`partnerdown`), the reason it's behind; impacted
+volumes leaving out offline ones and a member reporting itself a replica (`replica`); one volume lagging the rest of
+an on-time collection (`vollag`); and each volume's lag and protection level in `/api/volumes`. The fixtures also
+hold a synchronous collection, checked to show as Synchronous and never judged on lag. It takes a few seconds.
 
 Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judged. It calls the judgement with
 fixed times: a weekday schedule on Monday morning, hours past midnight, daylight-saving changes, replicate-every,

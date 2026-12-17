@@ -13,8 +13,10 @@ and their fallbacks, a rejected login), and every route. Then it starts a second
 a fake SMTP relay inside this script, runs a clean round, switches on an alarm in the fixture plan, forces a
 detail round and checks that exactly one alert email was sent. A third dashboard drives one array's protection
 through fixture faults, checking the protection route each round: a missed snapshot, replication from on time to
-warning to critical, protection that can't be read (Not read, keeping the last level, stale), and back. One line
-per problem; exits with 1 if it found any.
+warning to critical, protection that can't be read (Not read, keeping the last level, stale), and back. A fourth
+runs an array with its monitored replication partner: the partner paused and unreachable (the reason it's behind),
+impacted volumes, one volume lagging the rest, and each volume's lag and protection level. One line per problem;
+exits with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -879,6 +881,11 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
                 Assert-That -Condition ($c.stale -and $c.lastLevel -eq 'critical' -and $c.error) -Message "${label}: unread volcoll-2 keeps last level '$($c.lastLevel)' (stale: $($c.stale)), expected critical, stale"
             }
             else { Assert-That -Condition (-not $c.stale) -Message "${label}: volcoll-2 is marked stale" }
+            # Its three volumes share the same (captured, long-past) last replicated snapshot, so none lags the rest:
+            # they're impacted only while the collection is behind, and a Not read collection keeps its last list.
+            $impacted = (@($c.impacted | ForEach-Object -Process { $_.name } | Sort-Object) -join ',')
+            $want = if ($step.Level -in 'warning', 'critical' -or ($step.Level -eq 'unread' -and $c.lastLevel -eq 'critical')) { 'vol-31,vol-32,vol-34' } else { '' }
+            Assert-That -Condition ($impacted -eq $want) -Message "${label}: volcoll-2's impacted volumes are '$impacted', expected '$want'"
             if ($null -ne $step.Hours) {
                 Assert-That -Condition ($c.problem -eq 'replication' -and [math]::Abs($c.lag - $step.Hours * 3600) -lt 600) -Message "${label}: volcoll-2's $($c.problem) lag is $($c.lag) s, expected replication about $($step.Hours) hours"
                 Assert-That -Condition ($c.interval -eq 6 * 3600 -and $c.critAt -eq 24 * 3600) -Message "${label}: volcoll-2 interval $($c.interval) s, critical at $($c.critAt) s; expected 6 and 24 hours"
@@ -920,6 +927,87 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
     }
     catch {
         $problems.Add("Protection steps: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+    }
+}
+
+# ----- Impacted volumes and partner health ---------------------------------------------------------------------
+# A fourth dashboard on array2 with array4, the partner its volcoll-3 replicates to (so the partner is monitored and
+# cross-checked), each step after a detail round: on time with every partner healthy; the partner paused (its
+# replication stops: warning, "behind: partner paused") with one member reporting itself a downstream replica; the
+# partner unreachable; and one volume's own last replicated snapshot 30 hours behind the rest of an on-time collection.
+# Impacted volumes are every online, upstream volume of a collection at warning or critical (volcoll-3's vol-170,
+# vol-225 and vol-157 are offline), plus a single volume lagging the rest; none in an on-time collection otherwise.
+
+$partnerScenarios = @(
+    @{ Fixture = 'array2'; Faults = @(); Target = $targets[0] }
+    @{ Fixture = 'array4'; Faults = @(); Target = $(if ($targets.Count -ge 2) { $targets[1] }) }
+)
+if ($targets.Count -lt 2) { Write-Warning 'Only one name answers a ping here; skipping the impacted volume and partner steps.' }
+elseif (@($partnerScenarios | Where-Object -FilterScript { -not (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $_.Fixture) -PathType Container) }).Count -eq 0) {
+    $partnerWork = Join-Path -Path $work -ChildPath 'partner'
+    $dashboard   = $null
+    $upstream    = $partnerScenarios[0]
+    try {
+        $null = New-Item -Path $partnerWork -ItemType Directory
+        Start-FixtureDashboard -Work $partnerWork -Scenarios $partnerScenarios
+        Wait-FirstCollection
+        foreach ($step in @(
+                @{ Faults = @(); Level = 'ok'; Paused = $false; Alive = $true; Reason = $null; Impacted = '' }
+                @{ Faults = @('partnerpaused', 'replica'); Level = 'warning'; Paused = $true; Alive = $true; Reason = 'behind: partner paused'; Impacted = 'vol-119,vol-132,vol-141,vol-187' }
+                @{ Faults = @('partnerdown'); Level = 'warning'; Paused = $false; Alive = $false; Reason = 'behind: partner unreachable'; Impacted = 'vol-119,vol-132,vol-141,vol-187,vol-199' }
+                @{ Faults = @('vollag'); Level = 'ok'; Paused = $false; Alive = $true; Reason = $null; Impacted = 'vol-119'; Outlier = 'vol-119' }
+            )) {
+            $upstream.Faults = $step.Faults
+            Set-FixturePlan -Path $dashboard.PlanFile -Scenarios $partnerScenarios
+            Invoke-DetailRound
+            $label = "Partner step [$($step.Faults -join ',')]"
+            $fleetProtection = Get-Api -Path '/api/protection'
+            $found = @($fleetProtection.collections | Where-Object -FilterScript { $_.array -eq $upstream.Target -and $_.name -eq 'volcoll-3' })
+            Assert-That -Condition ($found.Count -eq 1) -Message "${label}: /api/protection lists array2's volcoll-3 $($found.Count) times"
+            if ($found.Count -ne 1) { continue }
+            $c = $found[0]
+            Assert-That -Condition ($c.level -eq $step.Level) -Message "${label}: volcoll-3 is $($c.level), expected $($step.Level)"
+            Assert-That -Condition ($null -ne $c.partnerHealth -and $c.partnerHealth.name -eq 'array4' -and $c.partnerHealth.paused -eq $step.Paused -and $c.partnerHealth.alive -eq $step.Alive) -Message "${label}: volcoll-3's partner health is $($c.partnerHealth | ConvertTo-Json -Compress); expected array4, paused $($step.Paused), alive $($step.Alive)"
+            Assert-That -Condition ("$($c.reason)" -eq "$($step.Reason)") -Message "${label}: volcoll-3's reason is '$($c.reason)', expected '$($step.Reason)'"
+            $impacted = (@($c.impacted | ForEach-Object -Process { $_.name } | Sort-Object) -join ',')
+            Assert-That -Condition ($impacted -eq $step.Impacted) -Message "${label}: volcoll-3's impacted volumes are '$impacted', expected '$($step.Impacted)'"
+            foreach ($v in @($c.impacted)) {
+                if ($step.ContainsKey('Outlier') -and $v.name -eq $step.Outlier) {
+                    Assert-That -Condition ($v.outlier -and [math]::Abs($v.lag - 30 * 3600) -lt 600) -Message "${label}: lagging $($v.name) is listed with outlier $($v.outlier), lag $($v.lag) s; expected its own lag, about 30 hours"
+                }
+                else {
+                    Assert-That -Condition (-not $v.outlier -and [math]::Abs($v.lag - 14 * 3600) -lt 600) -Message "${label}: $($v.name) is listed with outlier $($v.outlier), lag $($v.lag) s; expected the collection's lag, about 14 hours"
+                }
+            }
+            # The volume list carries each judged volume's lag and protection level (what lag:>6h and protection:warning
+            # search): an impacted one its lag and the collection's level, a lagging one its own and warning; an
+            # offline volume or a replica none, as volumes outside any collection.
+            $listed = @{}
+            foreach ($v in @((Get-Api -Path '/api/volumes').volumes | Where-Object -FilterScript { $_.a -eq $upstream.Target })) { $listed[$v.n] = $v }
+            foreach ($name in 'vol-119', 'vol-132', 'vol-170', 'vol-199', 'vol-91') {
+                $v = $listed[$name]
+                $wantLevel = if ($name -in 'vol-170', 'vol-91' -or ($name -eq 'vol-199' -and $step.Faults -contains 'replica')) { $null }
+                             elseif ($name -eq 'vol-119' -and $step.ContainsKey('Outlier')) { 'warning' }
+                             else { $step.Level }
+                $wantHours = if ($null -eq $wantLevel) { $null } elseif ($name -eq 'vol-119' -and $step.ContainsKey('Outlier')) { 30 } elseif ($step.Level -eq 'warning') { 14 } else { 0 }
+                $lagOk = if ($null -eq $wantHours) { $null -eq $v.lag } elseif ($wantHours) { [math]::Abs($v.lag - $wantHours * 3600) -lt 600 } else { $null -ne $v.lag -and $v.lag -lt 6 * 3600 }
+                Assert-That -Condition ($null -ne $v -and "$($v.pl)" -eq "$wantLevel" -and $lagOk) -Message "${label}: /api/volumes $name has protection level '$($v.pl)', lag $($v.lag) s; expected '$wantLevel', $(if ($null -eq $wantHours) { 'no lag' } elseif ($wantHours) { "about $wantHours hours" } else { 'under 6 hours' })"
+            }
+
+            # The partner is monitored: the cross-check names it and its state as this dashboard sees it.
+            Assert-That -Condition ($c.partnerHealth.array -eq $partnerScenarios[1].Target -and $c.partnerHealth.arrayStatus -eq 'Up') -Message "${label}: volcoll-3's partner cross-check is array '$($c.partnerHealth.array)' ($($c.partnerHealth.arrayStatus)); expected $($partnerScenarios[1].Target), Up"
+            # array2's other collection replicating to array4 is affected by the same partner; one to an unmonitored partner isn't cross-checked.
+            $sync = @($fleetProtection.collections | Where-Object -FilterScript { $_.array -eq $upstream.Target -and $_.name -eq 'volcoll-2' }) | Select-Object -First 1
+            Assert-That -Condition ($null -ne $sync -and $sync.partnerHealth.name -eq 'owned-by-group-1' -and $null -eq $sync.partnerHealth.array) -Message "${label}: synchronous volcoll-2's partner health is $($sync.partnerHealth | ConvertTo-Json -Compress); expected owned-by-group-1, not monitored"
+        }
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The partner steps' dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Partner steps: $($_.Exception.Message)")
     }
     finally {
         if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }

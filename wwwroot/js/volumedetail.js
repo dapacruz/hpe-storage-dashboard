@@ -2,9 +2,9 @@
 // still here) and more: where it lives and its settings, capacity, the last 5 minutes' performance and its
 // history (the same stacked charts as an array's: IOPS, throughput, latency and queue depth, read and write,
 // 24 hours, 7 days or 30 days, from /api/volumeseries).
-import { el, iopsText, latText, onOff, qdOf, qdText, rate, size, stamp } from './format.js';
+import { durationText, el, iopsText, latText, onOff, qdOf, qdText, rate, size, stamp } from './format.js';
 import { state } from './state.js';
-import { COLUMNS, volEncryption, volFree, volFreePct, volFreeSev, volReplication, volStale, volUsed } from './columns.js';
+import { COLUMNS, volEncryption, volFree, volFreePct, volFreeSev, volProtection, volReplication, volStale, volUsed } from './columns.js';
 import { closeDetails, renderRows, rowAnim, showArray, untilLoaded } from './table.js';
 import { dcard, kv, perfSeriesCard } from './detail.js';
 
@@ -162,6 +162,8 @@ export function volumeDetailRow(v) {
     ['Volume collection', v.Collection, ['volcoll', v.Collection]],
     ['Replication', v.ReplicationRole === 'no_replication' ? 'None' : volReplication(v)],
     ['Replication partner', v.ReplicationPartner, ['partner', v.ReplicationPartner]],
+    ['Protection', volProtection(v) && (volProtection(v) + (v.ReplicationLag != null ? `, lag ${durationText(v.ReplicationLag)}` : '')),
+      ['protection', volProtection(v)]],
     ['Connections', v.Connections ?? null],
     [v.Target?.startsWith('iqn.') ? 'Target IQN' : 'Target', v.Target, ['target', v.Target]],
     ['Read', at ? stamp(at) : null]
