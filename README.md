@@ -307,6 +307,7 @@ hour over the history kept (30 days).
 | `Register-HPEStorageDashboardTask.ps1` | Registers the server as a scheduled task. |
 | `src\*.ps1` | The server's code, one file per area (see below). |
 | `tools\Test-HPEStorageDashboard.ps1` | Checks syntax and file references without starting the dashboard. |
+| `tools\Start-HPEStorageDemo.ps1` | Runs the dashboard against the recorded arrays in `tests\fixtures` (no toolkit or array needed). |
 | `tools\Export-HPEStorageFixture.ps1` | Captures scrubbed sample responses from live arrays into `tests\fixtures`. |
 | `shared\` | A copy of `Connect-HPEGroup.ps1` and `HPEArrayMap.psd1`, for setting up another workstation. |
 | `tests\fixtures\` | Scrubbed sample array responses for testing without an array. |
