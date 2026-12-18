@@ -1139,6 +1139,18 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
         Assert-That -Condition ($sent.Count -eq $before) -Message "With -NotifyLevel Critical, a baseline of warnings sent $($sent.Count - $before) email(s), expected none"
         Test-ProtectionAlertStep -Relay $relay -Scenario $protectionScenario -Label 'Protection alerts at -NotifyLevel Critical' -Steps @(
             @{ Faults = @('replcritical'); Change = 'Critical'; Text = 'volcoll-2: Warning -> Critical (behind)'; Lag = '30h' }
+        )
+        # A restart without the cache file (no judgement to compare with) goes by what was emailed: still critical is no
+        # change, so nothing is emailed; its recovery still is.
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Remove-Item -LiteralPath (Join-Path -Path $criticalWork -ChildPath 'cache.json')
+        $before = @(Get-RelayMessage -Relay $relay).Count
+        Start-FixtureDashboard -Work $criticalWork -Scenarios @($protectionScenario) -Arguments "$mailArguments -NotifyLevel Critical"
+        Wait-FirstCollection
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq $before) -Message "After a restart without the cache, a still-critical collection sent $($sent.Count - $before) email(s), expected none: $(@($sent | Select-Object -Skip $before | ForEach-Object -Process { $_.Subject }) -join '; ')"
+        Test-ProtectionAlertStep -Relay $relay -Scenario $protectionScenario -Label 'Protection alerts at -NotifyLevel Critical, after losing the cache' -Steps @(
             @{ Faults = @('replbehind'); Change = $null }
             @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Warning -> On time'; Lag = '\d+[mh]' }
             @{ Faults = @('replbehind'); Change = $null }
