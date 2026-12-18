@@ -559,11 +559,15 @@ function Update-ProtectionEvent {
     foreach ($c in $judged) {
         $key = Get-CollectionKey -Array $c.array -Name $c.name
         # Not judged before this round: its last level kept (levels), or on time if its array was judged (a new
-        # collection). Otherwise the array is new and has no changes.
+        # collection). An array with no levels yet but its baseline sent (an event file from before levels were kept)
+        # goes by the level emailed, else on time. Otherwise the array is new and has no changes.
         $old = if ($before.ContainsKey($key)) { $before[$key] }
                elseif ($judgedBefore.Contains([string]$c.array)) { 'ok' }
                elseif ($levels.ContainsKey($key)) { $levels[$key] }
                elseif ($knownArrays.Contains([string]$c.array)) { 'ok' }
+               elseif ($script:protectionAlerts.baseline.ContainsKey([string]$c.array)) {
+                   if ($script:protectionAlerts.emailed.ContainsKey($key)) { $script:protectionAlerts.emailed[$key] } else { 'ok' }
+               }
                else { $null }
         $new = Get-ProtectionAlertLevel -Level $c.level
         if (-not $levels.ContainsKey($key) -or $levels[$key] -ne $new) { $levels[$key] = $new; $script:eventsDirty = $true }
