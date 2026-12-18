@@ -144,7 +144,7 @@ function Get-QueryHours {
     24
 }
 
-# Events from the last -Days days, newest first, as the /api/events JSON.
+# Events from the last -Days days, newest first, as the /api/events JSON, with the kinds there are (for the filter's hint).
 function Get-EventsJson {
     [CmdletBinding()]
     param(
@@ -158,7 +158,7 @@ function Get-EventsJson {
         if ([long]$script:events[$i].t -lt $since) { break }
         $list.Add($script:events[$i])
     }
-    [ordered]@{ days = $Days; events = $list } | ConvertTo-Json -Depth 4 -Compress
+    [ordered]@{ days = $Days; kinds = $script:EventKinds; events = $list } | ConvertTo-Json -Depth 4 -Compress
 }
 
 # One array's detail panel data as the /api/detail JSON: details, alarms, logs, capacity history and its

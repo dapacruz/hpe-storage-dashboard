@@ -1121,8 +1121,11 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
             @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Critical -> On time'; Lag = '\d+[mh]' }
         )
 
-        # Each change is in the event timeline, as a protection event about volcoll-2 with its detail.
-        $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.subject -eq 'volcoll-2' })
+        # Each change is in the event timeline, as a protection event about volcoll-2 with its detail, and protection is
+        # one of the kinds the Events panel's filter hint names.
+        $timeline = Get-Api -Path '/api/events?days=1'
+        Assert-That -Condition ((@($timeline.kinds) -join ',') -eq 'status,capacity,alarm,hardware,performance,protection') -Message "/api/events lists kinds '$(@($timeline.kinds) -join ',')'"
+        $recorded = @($timeline.events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.subject -eq 'volcoll-2' })
         Assert-That -Condition ($recorded.Count -eq 4 -and @($recorded | Where-Object -FilterScript { $_.detail -like 'Lag *' }).Count -eq 4) -Message "/api/events has $($recorded.Count) protection events about volcoll-2, expected 4 with a lag: $(@($recorded | ForEach-Object -Process { '{0} [{1}]' -f $_.text, $_.detail }) -join '; ')"
         $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Stop-FixtureDashboard -Dashboard $dashboard
@@ -1155,6 +1158,16 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
             @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Warning -> On time'; Lag = '\d+[mh]' }
             @{ Faults = @('replbehind'); Change = $null }
         )
+        # Again without the cache, now at warning (never emailed at this level): no change, so nothing is recorded either.
+        $changes = { @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.subject -eq 'volcoll-2' }).Count }
+        $recordedBefore = & $changes
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Remove-Item -LiteralPath (Join-Path -Path $criticalWork -ChildPath 'cache.json')
+        Start-FixtureDashboard -Work $criticalWork -Scenarios @($protectionScenario) -Arguments "$mailArguments -NotifyLevel Critical"
+        Wait-FirstCollection
+        $recordedAfter = & $changes
+        Assert-That -Condition ($recordedAfter -eq $recordedBefore) -Message "After a restart without the cache, a collection still at warning added $($recordedAfter - $recordedBefore) protection event(s), expected none"
         $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Stop-FixtureDashboard -Dashboard $dashboard
 
