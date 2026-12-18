@@ -209,8 +209,9 @@ Address the emails link to. Defaults to this listener's address, with + or * rep
 Send a test email when the dashboard starts, to check the relay and recipients.
 
 .PARAMETER EventFile
-Where the event timeline is kept, with which arrays' protection baseline email has gone out and which volume
-collections' problems were emailed (so their recovery is). Defaults to events.json next to this script. Pass an empty
+Where the event timeline is kept, with which arrays' protection baseline email has gone out, which volume
+collections' problems were emailed (so their recovery is) and each volume collection's last protection level (what
+changes are judged against after a restart). Defaults to events.json next to this script. Pass an empty
 string to keep events in memory only (lost on restart, when the baseline email is sent again).
 
 .PARAMETER SummaryNotesFile

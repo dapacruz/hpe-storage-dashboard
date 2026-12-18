@@ -16,7 +16,7 @@ export const state = {
   rowByName: new Map(),
   tileFilter: null,                    // summary tile clicked to filter the table: online|down|warning|critical|alarms
   openFilter: null,                    // column key whose popover is open
-  events: { summary: null, list: [], days: 1, open: false, loadedVersion: null, loadedDays: null, text: '' },
+  events: { summary: null, list: [], kinds: [], days: 1, open: false, loadedVersion: null, loadedDays: null, text: '' },
   // Active alarms panel: built from the status payload (each array's current alarms), so it needs no fetch of its own.
   alarms: { open: false, text: '', hideAcked: false },
   // Protection panel: counts and version from the status payload, collections fetched from /api/protection.

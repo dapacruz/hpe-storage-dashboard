@@ -12,14 +12,18 @@ $EventKinds = 'status', 'capacity', 'alarm', 'hardware', 'performance', 'protect
 
 $events      = [System.Collections.Generic.List[object]]::new()
 $eventsDirty = $false
-# Protection email state, kept in the event file so a restart neither resends the baseline email nor forgets who
-# was emailed about a problem: baseline, the arrays whose baseline email has gone out (array -> Unix seconds), and
-# emailed, the volume collections emailed at warning or critical and not yet as back on time (Get-CollectionKey ->
-# the level emailed), so their recovery is emailed however long ago that was (docs/adr/0001), and so they have a last
-# known level when there is no judgement before a round to compare with.
+# Protection alert state, kept in the event file so a restart neither resends the baseline email, forgets who was
+# emailed about a problem, nor loses what changes are judged against:
+#   baseline: the arrays whose baseline email has gone out (array -> Unix seconds).
+#   emailed:  the volume collections emailed at warning or critical and not yet as back on time (Get-CollectionKey ->
+#             the level emailed), so their recovery is emailed however long ago that was (docs/adr/0001).
+#   levels:   every judged volume collection's last alert level (Get-CollectionKey -> ok, warning or critical), what
+#             a round compares with when it has no judgement from before it (the cache file lost, or rewritten by a
+#             run on other arrays).
 $protectionAlerts = @{
     baseline = [System.Collections.Generic.Dictionary[string, long]]::new([System.StringComparer]::OrdinalIgnoreCase)
     emailed  = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    levels   = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 }
 # Arrays whose baseline email is queued but not sent yet: marked in baseline once it is, so a restart before then
 # sends it.
@@ -34,8 +38,12 @@ if ($EventFile -and (Test-Path -LiteralPath $EventFile -PathType Leaf)) {
             $savedAlerts = Get-FieldValue -Object $savedEvents -Name 'protection'
             $saved = Get-FieldValue -Object $savedAlerts -Name 'baseline'
             if ($null -ne $saved) { foreach ($p in $saved.PSObject.Properties) { $protectionAlerts.baseline[$p.Name] = [long]$p.Value } }
-            $saved = Get-FieldValue -Object $savedAlerts -Name 'emailed'
-            if ($null -ne $saved) { foreach ($p in $saved.PSObject.Properties) { $protectionAlerts.emailed[$p.Name] = if ($p.Value -eq 'critical') { 'critical' } else { 'warning' } } }
+            # Levels only (emailed: warning or critical); anything else (hand-edited, or from a development build) is left out.
+            foreach ($kept in @{ Name = 'emailed'; Levels = 'warning', 'critical' }, @{ Name = 'levels'; Levels = 'ok', 'warning', 'critical' }) {
+                $saved = Get-FieldValue -Object $savedAlerts -Name $kept.Name
+                if ($null -eq $saved) { continue }
+                foreach ($p in $saved.PSObject.Properties) { if ($p.Value -in $kept.Levels) { $protectionAlerts[$kept.Name][$p.Name] = ([string]$p.Value).ToLowerInvariant() } }
+            }
         }
         Write-DashboardLog -Message "Loaded $($events.Count) events from $EventFile."
     }
@@ -500,8 +508,9 @@ function Get-ProtectionAlertLevel {
 # (Get-FleetProtection, before and after a round) as a protection event at its new level: warning or critical, or
 # Cleared when back on time (critical -> warning is a warning). Only the alert level counts (Get-ProtectionAlertLevel),
 # so nothing is emailed while it stays the same. A collection Not read now is skipped (a read failure is never a
-# change), and one Not read before is compared by its last level. Arrays not judged before (first run, newly added)
-# have no changes. The event's text gives the change and its reason; its detail the lag and impacted volumes.
+# change), and one Not read before is compared by its last level. With no judgement from before the round, each
+# collection is compared with its last level kept in the event file (levels); arrays never judged (first run, newly
+# added) have no changes. The event's text gives the change and its reason; its detail the lag and impacted volumes.
 #
 # The first time an array's protection is judged with protection emailed (-NotifyKinds), it gets its baseline: every
 # collection already at warning or critical goes into the next email, once (marked in the event file when it is sent,
@@ -544,18 +553,24 @@ function Update-ProtectionEvent {
         }
     }
 
+    $levels = $script:protectionAlerts.levels
+    $knownArrays = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($key in $levels.Keys) { [void]$knownArrays.Add($key.Split('|')[0]) }
     foreach ($c in $judged) {
         $key = Get-CollectionKey -Array $c.array -Name $c.name
-        # Not judged before: on time if its array was (a new collection). An array judged in an earlier run but with no
-        # judgement before this round (cache lost, or a run on other arrays) goes by what was last emailed: the level
-        # emailed, else on time. Otherwise the array is new and has no changes.
+        # Not judged before this round: its last level kept (levels), or on time if its array was judged (a new
+        # collection). An array with no levels yet but its baseline sent (an event file from before levels were kept)
+        # goes by the level emailed, else on time. Otherwise the array is new and has no changes.
         $old = if ($before.ContainsKey($key)) { $before[$key] }
                elseif ($judgedBefore.Contains([string]$c.array)) { 'ok' }
+               elseif ($levels.ContainsKey($key)) { $levels[$key] }
+               elseif ($knownArrays.Contains([string]$c.array)) { 'ok' }
                elseif ($script:protectionAlerts.baseline.ContainsKey([string]$c.array)) {
                    if ($script:protectionAlerts.emailed.ContainsKey($key)) { $script:protectionAlerts.emailed[$key] } else { 'ok' }
                }
                else { $null }
         $new = Get-ProtectionAlertLevel -Level $c.level
+        if (-not $levels.ContainsKey($key) -or $levels[$key] -ne $new) { $levels[$key] = $new; $script:eventsDirty = $true }
         if ($null -eq $old -or $old -eq $new) { continue }
         Add-DashboardEvent -Array $c.array -Kind protection -Level $(if ($new -eq 'ok') { 'ok' } else { ConvertTo-EventLevel -Severity $new }) `
             -Text ('{0}: {1} -> {2}{3}' -f $c.name, $levelName[$old], $levelName[$new], (& $reasonText $c $new)) `
@@ -567,8 +582,10 @@ function Update-ProtectionEvent {
     $listed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($c in @($Current.collections)) { if ($null -ne $c) { [void]$listed.Add((Get-CollectionKey -Array $c.array -Name $c.name)) } }
     $judgedArrays = @($judged | ForEach-Object -Process { [string]$_.array } | Sort-Object -Unique)
-    foreach ($key in @($script:protectionAlerts.emailed.Keys)) {
-        if ($judgedArrays -contains $key.Split('|')[0] -and -not $listed.Contains($key)) { [void]$script:protectionAlerts.emailed.Remove($key); $script:eventsDirty = $true }
+    foreach ($kept in $script:protectionAlerts.emailed, $levels) {
+        foreach ($key in @($kept.Keys)) {
+            if ($judgedArrays -contains $key.Split('|')[0] -and -not $listed.Contains($key)) { [void]$kept.Remove($key); $script:eventsDirty = $true }
+        }
     }
 
     # Baseline emails: marked sent when they are (Send-PendingNotification); an array with nothing to list at once.

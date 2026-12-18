@@ -24,7 +24,7 @@ export function renderEventsList() {
   const tf = compileFilter(state.events.text);
   const input = $('eventsFilter');
   input.classList.toggle('invalid', !!(tf && tf.error));
-  const kinds = [...new Set(state.events.list.map(e => e.kind))].sort().join(', ');
+  const kinds = state.events.kinds.join(', ');
   input.title = tf && tf.error ? 'Invalid regex, matching literally: ' + tf.error
                                : `Matches array, kind${kinds ? ` (${kinds})` : ''}, level and text. Prefix with ! to exclude.`;
   const LEVEL_WORD = { crit: 'critical', warn: 'warning', ok: 'ok cleared recovered', info: 'info' };
@@ -61,6 +61,7 @@ export async function loadEvents(force) {
     if (!res.ok) throw new Error(`Server returned ${res.status}`);
     const d = await res.json();
     ev.list = d.events || [];
+    ev.kinds = d.kinds || [];
     ev.loadedVersion = version; ev.loadedDays = ev.days;
   } catch (e) {
     ev.list = [];
