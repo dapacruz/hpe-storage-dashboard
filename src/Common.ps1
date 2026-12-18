@@ -25,6 +25,22 @@ function Get-FieldValue {
     if ($null -ne $property) { $property.Value } else { $null }
 }
 
+# A duration as the page writes it (format.js durationText): 45m, 3h 20m, 14h, 2d 6h.
+function Format-DurationText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [double]$Seconds)
+    $minutes = [long][math]::Floor($Seconds / 60 + 0.5)
+    if ($minutes -lt 60) { return "${minutes}m" }
+    $hours = [math]::Floor($minutes / 60)
+    $rest  = $minutes % 60
+    if ($hours -lt 10) { return $(if ($rest) { "${hours}h ${rest}m" } else { "${hours}h" }) }
+    if ($hours -lt 48) { return '{0}h' -f [math]::Floor($minutes / 60 + 0.5) }
+    $days = [math]::Floor($hours / 24)
+    $dayHours = $hours % 24
+    if ($dayHours) { "${days}d ${dayHours}h" } else { "${days}d" }
+}
+
 # Writes -Path through a temp file that is then swapped in, so a process killed mid-write never leaves a
 # half-written file behind. -Text returns the content (written as UTF-8); -Stream writes to the open temp
 # file itself (for binary files). Either runs with the invariant culture, so numbers always get a decimal

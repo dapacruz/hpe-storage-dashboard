@@ -310,7 +310,8 @@ are recorded in the Events panel but left out of the email, since the baseline l
   `protection` (default: all).
 * **Cleared** events are sent only for an array that was emailed about (warning or critical) in the last 24 hours,
   so a recovery is never news about something nobody was told. A volume collection's recovery is sent when its
-  problem was emailed (a change or the baseline), however long ago; that is kept in the event file across restarts.
+  problem was emailed (a change or the baseline), however long ago; that is kept in the event file across restarts
+  (see `docs/adr/0001-protection-recovery-emailed-per-collection.md`).
 * **Repeats**: the same message for the same array isn't sent again within 60 minutes
   (`-NotifyRepeatMinutes`), so a flapping array doesn't flood the inbox.
 * **Restarts**: the first round after a restart compares with the saved snapshot, so changes while the dashboard

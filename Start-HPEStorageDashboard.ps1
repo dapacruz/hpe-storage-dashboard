@@ -408,7 +408,7 @@ param(
     [ValidateSet('Warning', 'Critical')]
     [string]$NotifyLevel = 'Warning',
 
-    [string[]]$NotifyKinds = @('status', 'capacity', 'alarm', 'hardware', 'performance', 'protection'),
+    [string[]]$NotifyKinds,
 
     [ValidateRange(0, 1440)]
     [int]$NotifyRepeatMinutes = 60,
