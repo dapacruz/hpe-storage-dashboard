@@ -43,5 +43,5 @@ A time-limited, reasoned instruction not to email about one subject (for now, on
 _Avoid_: Mute, snooze, acknowledge (acknowledge is the array's own alarm action)
 
 **Baseline email**:
-The one email, sent the first time protection is judged, listing every volume collection already at warning or critical. After it, protection emails go out on changes only.
+The one email, sent the first time an array's protection is judged (with protection emailed), listing every volume collection on it already at warning or critical. After it, protection emails go out on changes only.
 _Avoid_: Initial report, digest

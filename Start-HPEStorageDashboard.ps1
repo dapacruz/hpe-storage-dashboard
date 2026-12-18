@@ -169,8 +169,10 @@ normal, or throughput at least 100 MiB/s above normal.
 .PARAMETER SmtpServer
 SMTP relay for email notifications. Notifications are on when this and -MailTo are both set. Each collection
 round sends at most one email, holding every new event at or above -NotifyLevel: an array going down or
-recovering, new alarms, hardware problems and controller failovers, capacity crossing a level, and performance
-spikes. A problem that clears is reported for arrays that were emailed about in the last 24 hours. The same
+recovering, new alarms, hardware problems and controller failovers, capacity crossing a level, performance
+spikes, and a volume collection's protection level changing. A problem that clears is reported for arrays that
+were emailed about in the last 24 hours (a volume collection's recovery whenever it was emailed about). The first
+time an array's protection is judged, one baseline email lists its collections already at warning or critical. The same
 message for the same array isn't repeated within -NotifyRepeatMinutes. Sending never holds up the dashboard;
 if the relay can't be reached, the events wait and are retried with the next round.
 
@@ -194,8 +196,8 @@ scheduled task's command line).
 Warning (default) emails warnings and criticals; Critical emails criticals only.
 
 .PARAMETER NotifyKinds
-Which kinds of event to email, separated by commas: status, capacity, alarm, hardware, performance. Defaults to
-all of them.
+Which kinds of event to email, separated by commas: status, capacity, alarm, hardware, performance, protection. Defaults to
+all of them; an empty string emails none.
 
 .PARAMETER NotifyRepeatMinutes
 How long the same message for the same array is held back after it was emailed. Defaults to 60.
@@ -207,8 +209,9 @@ Address the emails link to. Defaults to this listener's address, with + or * rep
 Send a test email when the dashboard starts, to check the relay and recipients.
 
 .PARAMETER EventFile
-Where the event timeline is kept. Defaults to events.json next to this script. Pass an empty
-string to keep events in memory only (lost on restart).
+Where the event timeline is kept, with which arrays' protection baseline email has gone out and which volume
+collections' problems were emailed (so their recovery is). Defaults to events.json next to this script. Pass an empty
+string to keep events in memory only (lost on restart, when the baseline email is sent again).
 
 .PARAMETER SummaryNotesFile
 Where the notes typed in on executive summary pages are kept (support cases, InfoSight's recommendation,
@@ -405,7 +408,7 @@ param(
     [ValidateSet('Warning', 'Critical')]
     [string]$NotifyLevel = 'Warning',
 
-    [string[]]$NotifyKinds = @('status', 'capacity', 'alarm', 'hardware', 'performance'),
+    [string[]]$NotifyKinds,
 
     [ValidateRange(0, 1440)]
     [int]$NotifyRepeatMinutes = 60,

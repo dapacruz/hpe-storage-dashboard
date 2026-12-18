@@ -142,6 +142,17 @@ function Get-ScheduleRun {
     $null
 }
 
+# A volume collection's key across the fleet: its array and name (as Get-VolumeKey is a volume's).
+function Get-CollectionKey {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Name
+    )
+    "$Array|$Name"
+}
+
 # The array's time zone (schedules run on the group's clock), or this server's when the name isn't known here.
 function Get-ProtectionTimeZone {
     [CmdletBinding()]

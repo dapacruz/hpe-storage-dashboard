@@ -270,10 +270,22 @@ event in the Events panel; the ones below are also emailed.
 | `hardware` | Hardware problem cleared | Cleared |
 | `performance` | Latency, IOPS or throughput spike: at least 3× (`-SpikeFactor`) the array's normal for that hour of day | Critical at 5× or more, or latency of 10 ms or more; otherwise Warning |
 | `performance` | Spike back to normal (with its duration and peak) | Cleared |
+| `protection` | A volume collection's level changes to warning or critical (on time → warning, warning → critical, critical → warning, ...), with its reason (e.g. `behind: partner paused`), its lag and its impacted volumes | Critical or Warning, by the new level |
+| `protection` | A volume collection back on time | Cleared |
+| `protection` | Baseline email: the first time an array's protection is judged, every volume collection already at warning or critical, in one email (with `-NotifyLevel Critical`, the critical ones only) | Critical or Warning, by each one's level |
 
 A spike also needs a meaningful absolute level: latency of at least 2 ms with at least 100 IOPS, IOPS at least
 1,000 above normal, or throughput at least 100 MiB/s above normal. "Normal" is that array's median for the same
 hour over the history kept (30 days).
+
+Protection is judged on detail rounds (see [Protection](#protection-replication-lag-and-missed-snapshots)), and
+emailed on changes only: a collection that stays at warning or critical is never emailed again, however long it
+stays. A collection's level counts only as on time, warning or critical (new, synchronous and no schedule count as
+on time). The **baseline email** brings existing problems to your attention once: it is sent the first time an
+array's protection is judged with `protection` emailed (first start, an array added, or `protection` added to
+`-NotifyKinds`), and marked in the event file once sent, so a restart doesn't send it again (one that couldn't be
+sent before a restart is sent after it). That round's changes on the array
+are recorded in the Events panel but left out of the email, since the baseline lists them.
 
 ### What is never emailed
 
@@ -282,6 +294,10 @@ hour over the history kept (30 days).
 * Capacity forecasts (days to full).
 * Info-level events: alarms acknowledged, alarms that were already acknowledged when they appeared, and
   info-severity alarms.
+* Protection reminders: a volume collection still at warning or critical after its change (or baseline) was
+  emailed.
+* Protection that can't be read (Not read): it's never a change, so neither a problem nor a recovery is emailed;
+  the next round that reads it is compared with the level it had when last read.
 
 ### How emails are sent
 
@@ -290,10 +306,12 @@ hour over the history kept (30 days).
   `[HPE arrays] 1 critical, 2 warnings - nimble03: Online -> Unreachable (...)`. The body is a table (time,
   level, array, kind, event) with a link to the dashboard (`-DashboardUrl`).
 * **Level**: `-NotifyLevel Warning` (the default) sends warnings and criticals; `Critical` sends criticals only.
-* **Kinds**: `-NotifyKinds` limits it to some of `status`, `capacity`, `alarm`, `hardware`, `performance`
-  (default: all).
+* **Kinds**: `-NotifyKinds` limits it to some of `status`, `capacity`, `alarm`, `hardware`, `performance`,
+  `protection` (default: all).
 * **Cleared** events are sent only for an array that was emailed about (warning or critical) in the last 24 hours,
-  so a recovery is never news about something nobody was told.
+  so a recovery is never news about something nobody was told. A volume collection's recovery is sent when its
+  problem was emailed (a change or the baseline), however long ago; that is kept in the event file across restarts
+  (see `docs/adr/0001-protection-recovery-emailed-per-collection.md`).
 * **Repeats**: the same message for the same array isn't sent again within 60 minutes
   (`-NotifyRepeatMinutes`), so a flapping array doesn't flood the inbox.
 * **Restarts**: the first round after a restart compares with the saved snapshot, so changes while the dashboard
@@ -383,7 +401,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | `ArrayLogs.ps1` | Array log collection and its cache. |
 | `CollectionResults.ps1` | Taking in a finished round, last-good data, the collection schedule. |
 | `Fleet.ps1` | Fleet totals, the log summary and the `/api/status` payload. |
-| `Events.ps1` | The event timeline and email notifications. |
+| `Events.ps1` | The event timeline and email notifications, including protection level changes and the baseline email. |
 | `Summary.ps1` | Executive summaries: the figures and findings, the typed-in notes, emailing them. |
 | `SummaryDocx.ps1` | An executive summary as a Word document (OpenXML, with native charts). |
 | `FleetSummary.ps1` | The fleet summary: every array's summary rolled up, month over month, and its Word document. |

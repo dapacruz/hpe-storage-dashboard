@@ -3,16 +3,40 @@
 # and shares its $script: state, so files load in the order listed there.
 
 # ----- Event timeline ---------------------------------------------------------------------------------------
-# Events are { t = unix seconds; array; kind = status|capacity|hardware|alarm|performance|test; level = crit|warn|ok|info|test; text }.
+# Events are { t = unix seconds; array; kind = one of $EventKinds, or test; level = crit|warn|ok|info|test; text },
+# and optionally subject (what on the array it's about: a protection event's volume collection) and detail (more
+# for its email and tooltip: a protection event's lag and impacted volumes).
+
+# The kinds of event, which -NotifyKinds chooses from (all of them by default).
+$EventKinds = 'status', 'capacity', 'alarm', 'hardware', 'performance', 'protection'
 
 $events      = [System.Collections.Generic.List[object]]::new()
 $eventsDirty = $false
+# Protection email state, kept in the event file so a restart neither resends the baseline email nor forgets who
+# was emailed about a problem: baseline, the arrays whose baseline email has gone out (array -> Unix seconds), and
+# emailed, the volume collections emailed at warning or critical and not yet as back on time (Get-CollectionKey ->
+# the level emailed), so their recovery is emailed however long ago that was (docs/adr/0001), and so they have a last
+# known level when there is no judgement before a round to compare with.
+$protectionAlerts = @{
+    baseline = [System.Collections.Generic.Dictionary[string, long]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    emailed  = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+}
+# Arrays whose baseline email is queued but not sent yet: marked in baseline once it is, so a restart before then
+# sends it.
+$protectionBaselineQueued = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $statusLabel = @{ Up = 'Online'; Stale = 'Stale'; Down = 'Unreachable'; LoginFailed = 'Login failed'; Error = 'Error'; Checking = 'Checking' }
 
 if ($EventFile -and (Test-Path -LiteralPath $EventFile -PathType Leaf)) {
     try {
         $savedEvents = Get-Content -LiteralPath $EventFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
         foreach ($savedEvent in @($savedEvents.events)) { $events.Add($savedEvent) }
+        & {
+            $savedAlerts = Get-FieldValue -Object $savedEvents -Name 'protection'
+            $saved = Get-FieldValue -Object $savedAlerts -Name 'baseline'
+            if ($null -ne $saved) { foreach ($p in $saved.PSObject.Properties) { $protectionAlerts.baseline[$p.Name] = [long]$p.Value } }
+            $saved = Get-FieldValue -Object $savedAlerts -Name 'emailed'
+            if ($null -ne $saved) { foreach ($p in $saved.PSObject.Properties) { $protectionAlerts.emailed[$p.Name] = if ($p.Value -eq 'critical') { 'critical' } else { 'warning' } } }
+        }
         Write-DashboardLog -Message "Loaded $($events.Count) events from $EventFile."
     }
     catch {
@@ -31,9 +55,11 @@ if ($SmtpServer -or $MailTo) {
     foreach ($address in $recipients) {
         try { [void][System.Net.Mail.MailAddress]::new($address) } catch { throw "-MailTo: '$address' is not a valid email address." }
     }
-    $kinds = @($NotifyKinds | ForEach-Object -Process { $_ -split '[,;\s]+' } | Where-Object -FilterScript { $_ } | ForEach-Object -Process { $_.ToLowerInvariant() })
-    $badKinds = @($kinds | Where-Object -FilterScript { $_ -notin 'status', 'capacity', 'alarm', 'hardware', 'performance' })
-    if ($badKinds.Count) { throw "-NotifyKinds: unknown kind(s) $($badKinds -join ', '). Use status, capacity, alarm, hardware, performance." }
+    # Not given: every kind. Given empty: none.
+    $kinds = if ($null -eq $NotifyKinds) { @($EventKinds) }
+             else { @($NotifyKinds | ForEach-Object -Process { $_ -split '[,;\s]+' } | Where-Object -FilterScript { $_ } | ForEach-Object -Process { $_.ToLowerInvariant() }) }
+    $badKinds = @($kinds | Where-Object -FilterScript { $_ -notin $EventKinds })
+    if ($badKinds.Count) { throw "-NotifyKinds: unknown kind(s) $($badKinds -join ', '). Use $($EventKinds -join ', ')." }
 
     $smtpCredential = $null
     if ($SmtpCredentialPath) {
@@ -64,26 +90,58 @@ if ($SmtpServer -or $MailTo) {
 }
 
 function Add-NotificationEvent {
-    # Decides whether a newly recorded event goes into the next email.
+    # Decides whether a newly recorded event goes into the next email. A failure is logged, never thrown.
     param($Entry)
-    $n = $script:notify
-    if ($null -eq $n -or $Entry.kind -notin $n.Kinds) { return }
-    $now = Get-Date
-    switch ($Entry.level) {
-        'crit' { }
-        'warn' { if ($n.Critical) { return } }
-        'ok' {
-            # A recovery only matters if we told someone about the problem.
-            if (-not $n.Notified.ContainsKey($Entry.array) -or ($now - $n.Notified[$Entry.array]).TotalHours -gt 24) { return }
+    try {
+        $n = $script:notify
+        if ($null -eq $n -or $Entry.kind -notin $n.Kinds) { return }
+        $now = Get-Date
+        switch ($Entry.level) {
+            'crit' { }
+            'warn' { if ($n.Critical) { return } }
+            'ok' { if (-not (Test-RecoveryNews -Entry $Entry -Now $now)) { return } }
+            default { return }
         }
-        default { return }
+        $key = '{0}|{1}' -f $Entry.array, $Entry.text
+        if ($NotifyRepeatMinutes -gt 0 -and $n.Recent.ContainsKey($key) -and ($now - $n.Recent[$key]).TotalMinutes -lt $NotifyRepeatMinutes) { return }
+        $n.Recent[$key] = $now
+        Register-EmailedEvent -Entry $Entry -Now $now
+        $n.Queue.Add($Entry)
+        # At most 200 waiting (the relay down a long time): the oldest go first, baseline emails last, since nothing
+        # would queue them again. Not those in a send in progress (Send-PendingNotification removes them when sent).
+        while ($n.Queue.Count -gt 200) {
+            $sending = if ($null -ne $n.Pending) { $n.Pending.Items } else { @() }
+            $drop = @($n.Queue | Where-Object -FilterScript { $sending -notcontains $_ })
+            $oldest = @($drop | Where-Object -FilterScript { -not (Get-FieldValue -Object $_ -Name 'baseline') }) + $drop | Select-Object -First 1
+            if ($null -eq $oldest) { break }
+            [void]$n.Queue.Remove($oldest)
+        }
     }
-    $key = '{0}|{1}' -f $Entry.array, $Entry.text
-    if ($NotifyRepeatMinutes -gt 0 -and $n.Recent.ContainsKey($key) -and ($now - $n.Recent[$key]).TotalMinutes -lt $NotifyRepeatMinutes) { return }
-    $n.Recent[$key] = $now
-    if ($Entry.level -ne 'ok') { $n.Notified[$Entry.array] = $now }
-    $n.Queue.Add($Entry)
-    if ($n.Queue.Count -gt 200) { $n.Queue.RemoveRange(0, $n.Queue.Count - 200) }
+    catch { Write-DashboardLog -Level Warning -Message "Notification queueing failed: $($_.Exception.Message)" }
+}
+
+# Whether a Cleared event is news: someone was emailed about the problem. A volume collection's recovery is news
+# whenever its problem was emailed (docs/adr/0001); an array's other recoveries only within 24 hours.
+function Test-RecoveryNews {
+    param($Entry, [datetime]$Now)
+    if ($Entry.kind -eq 'protection') {
+        return $script:protectionAlerts.emailed.ContainsKey((Get-CollectionKey -Array $Entry.array -Name $Entry.subject))
+    }
+    $notified = $script:notify.Notified
+    $notified.ContainsKey($Entry.array) -and ($Now - $notified[$Entry.array]).TotalHours -le 24
+}
+
+# Remembers an event going into an email, for Test-RecoveryNews: a problem on the array (warning or critical), or a
+# volume collection's protection until it is emailed back on time (kept in the event file).
+function Register-EmailedEvent {
+    param($Entry, [datetime]$Now)
+    if ($Entry.kind -eq 'protection') {
+        $key = Get-CollectionKey -Array $Entry.array -Name $Entry.subject
+        if ($Entry.level -eq 'ok') { [void]$script:protectionAlerts.emailed.Remove($key) }
+        else { $script:protectionAlerts.emailed[$key] = if ($Entry.level -eq 'crit') { 'critical' } else { 'warning' } }
+        $script:eventsDirty = $true
+    }
+    elseif ($Entry.level -ne 'ok') { $script:notify.Notified[$Entry.array] = $Now }
 }
 
 function Get-NotificationUrl {
@@ -120,8 +178,15 @@ function Send-PendingNotification {
             $n.LastSent = Get-Date
             $n.LastError = $null
             $n.Sent++
-            $n.Queue.RemoveRange(0, [math]::Min($p.Count, $n.Queue.Count))
+            foreach ($e in $p.Items) {
+                [void]$n.Queue.Remove($e)
+                if (-not (Get-FieldValue -Object $e -Name 'baseline')) { continue }
+                $script:protectionAlerts.baseline[[string]$e.array] = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                [void]$script:protectionBaselineQueued.Remove([string]$e.array)
+                $script:eventsDirty = $true
+            }
             Write-DashboardLog -Message "Notification emailed to $($n.Recipients -join ', '): $($p.Subject)"
+            Save-EventTimeline
         }
         try { $p.Message.Dispose() } catch { Write-Verbose "Disposing a sent email failed: $($_.Exception.Message)" }
         try { $p.Client.Dispose() } catch { Write-Verbose "Disposing the SMTP client failed: $($_.Exception.Message)" }
@@ -145,7 +210,9 @@ function Send-PendingNotification {
     if ($ok) { $parts += "$ok cleared" }
     $headline = '{0}: {1}' -f ($first.array -replace '\..*$', ''), $first.text
     if ($headline.Length -gt 110) { $headline = $headline.Substring(0, 107) + '...' }
-    $subject = if ($test -and $items.Count -eq $test) { '[HPE arrays] Test notification' } else { '[HPE arrays] {0} - {1}' -f ($parts -join ', '), $headline }
+    $baseline = @($items | Where-Object -FilterScript { Get-FieldValue -Object $_ -Name 'baseline' }).Count
+    $subject = if ($test -and $items.Count -eq $test) { '[HPE arrays] Test notification' }
+               else { '[HPE arrays] {0}{1} - {2}' -f $(if ($baseline -eq $items.Count - $test) { 'Protection baseline: ' } else { '' }), ($parts -join ', '), $headline }
 
     $url = Get-NotificationUrl
     $enc = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
@@ -154,14 +221,23 @@ function Send-PendingNotification {
     $html = [System.Text.StringBuilder]::new()
     [void]$html.Append('<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#18202c">')
     [void]$html.Append("<p style=""margin:0 0 12px"">$(& $enc ($parts -join ', ')) from the HPE Storage Dashboard.</p>")
+    $text = [System.Text.StringBuilder]::new()
+    if ($baseline) {
+        $note = 'Protection baseline: the volume collections listed as protection (baseline) were already at warning or critical when their protection was first judged. From now on, protection is emailed only when a collection''s level changes.'
+        [void]$html.Append("<p style=""margin:0 0 12px"">$(& $enc $note)</p>")
+        [void]$text.AppendLine($note).AppendLine()
+    }
     [void]$html.Append('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px">')
     [void]$html.Append('<tr style="background:#f3f5f8;text-align:left"><th>Time</th><th>Level</th><th>Array</th><th>Kind</th><th>Event</th></tr>')
-    $text = [System.Text.StringBuilder]::new()
     foreach ($e in ($items | Sort-Object -Property @{ Expression = { @{ crit = 0; warn = 1; test = 2; ok = 3 }[$_.level] } }, t)) {
         $when = [DateTimeOffset]::FromUnixTimeSeconds([long]$e.t).LocalDateTime.ToString('g')
-        [void]$html.Append(('<tr style="border-top:1px solid #e2e6ec"><td style="white-space:nowrap">{0}</td><td style="color:{1};font-weight:600">{2}</td><td>{3}</td><td>{4}</td><td>{5}</td></tr>' -f
-            (& $enc $when), $color[$e.level], $label[$e.level], (& $enc $e.array), (& $enc $e.kind), (& $enc ($e.text -replace ' -> ', ' → '))))
-        [void]$text.AppendLine(('{0}  {1,-8}  {2}  [{3}]  {4}' -f $when, $label[$e.level], $e.array, $e.kind, $e.text))
+        $kind = if (Get-FieldValue -Object $e -Name 'baseline') { "$($e.kind) (baseline)" } else { $e.kind }
+        $detail = [string](Get-FieldValue -Object $e -Name 'detail')
+        [void]$html.Append(('<tr style="border-top:1px solid #e2e6ec"><td style="white-space:nowrap">{0}</td><td style="color:{1};font-weight:600">{2}</td><td>{3}</td><td>{4}</td><td>{5}{6}</td></tr>' -f
+            (& $enc $when), $color[$e.level], $label[$e.level], (& $enc $e.array), (& $enc $kind), (& $enc ($e.text -replace ' -> ', ' → ')),
+            $(if ($detail) { '<br><span style="color:#5b6573">{0}</span>' -f (& $enc $detail) } else { '' })))
+        [void]$text.AppendLine(('{0}  {1,-8}  {2}  [{3}]  {4}' -f $when, $label[$e.level], $e.array, $kind, $e.text))
+        if ($detail) { [void]$text.AppendLine("    $detail") }
     }
     [void]$html.Append("</table><p style=""margin:14px 0 0""><a href=""$(& $enc $url)"">Open the dashboard</a></p></div>")
     [void]$text.AppendLine().AppendLine("Dashboard: $url")
@@ -179,7 +255,7 @@ function Send-PendingNotification {
         if ($null -ne $n.Credential) { $client.Credentials = $n.Credential.GetNetworkCredential() }
         $n.Pending = [pscustomobject]@{
             Task = $client.SendMailAsync($message); Client = $client; Message = $message
-            Count = $items.Count; Subject = $subject; Started = Get-Date
+            Items = $items; Subject = $subject; Started = Get-Date
         }
     }
     catch {
@@ -196,27 +272,51 @@ if ($null -ne $notify -and $SendTestNotification) {
     })
 }
 
-function Add-DashboardEvent {
+# A new event (see the top of this file), its text cut to 240 characters.
+function New-DashboardEvent {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [string]$Array,
-        [Parameter(Mandatory)] [ValidateSet('status', 'capacity', 'alarm', 'performance', 'hardware')] [string]$Kind,
+        [Parameter(Mandatory)] [ValidateScript({ $_ -in $script:EventKinds })] [string]$Kind,
         [Parameter(Mandatory)] [ValidateSet('crit', 'warn', 'ok', 'info')] [string]$Level,
-        [Parameter(Mandatory)] [string]$Text
+        [Parameter(Mandatory)] [string]$Text,
+        [string]$Subject,
+        [string]$Detail
     )
 
     if ($Text.Length -gt 240) { $Text = $Text.Substring(0, 237) + '...' }
-    $script:events.Add([pscustomobject]@{
+    $entry = [ordered]@{
         t     = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         array = $Array
         kind  = $Kind
         level = $Level
         text  = $Text
-    })
+    }
+    if ($Subject) { $entry.subject = $Subject }
+    if ($Detail) { $entry.detail = $Detail }
+    [pscustomobject]$entry
+}
+
+# Records an event in the timeline and, unless -NoNotify, offers it to the next email.
+function Add-DashboardEvent {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Array,
+        [Parameter(Mandatory)] [string]$Kind,
+        [Parameter(Mandatory)] [string]$Level,
+        [Parameter(Mandatory)] [string]$Text,
+        [string]$Subject,
+        [string]$Detail,
+        [switch]$NoNotify
+    )
+
+    $fields = @{} + $PSBoundParameters
+    $fields.Remove('NoNotify')
+    $entry = New-DashboardEvent @fields
+    $script:events.Add($entry)
     $script:eventsDirty = $true
-    Write-DashboardLog -Message ('Event {0} [{1}]: {2}' -f $Array, $Kind, $Text)
-    try { Add-NotificationEvent -Entry $script:events[$script:events.Count - 1] }
-    catch { Write-DashboardLog -Level Warning -Message "Notification queueing failed: $($_.Exception.Message)" }
+    Write-DashboardLog -Message ('Event {0} [{1}]: {2}' -f $Array, $Kind, $entry.text)
+    if (-not $NoNotify) { Add-NotificationEvent -Entry $entry }
 }
 
 # Compares each array's new row with its previous one. Arrays with no previous row (first collection with no
@@ -341,7 +441,7 @@ function Save-EventTimeline {
 
     if ($EventFile) {
         $saved = Save-FileAtomic -Path $EventFile -Description 'event file' -Text {
-            [ordered]@{ version = 1; events = $script:events } | ConvertTo-Json -Depth 4 -Compress
+            [ordered]@{ version = 1; events = $script:events; protection = $script:protectionAlerts } | ConvertTo-Json -Depth 4 -Compress
         }
         if (-not $saved) { return }
     }
@@ -382,5 +482,112 @@ function Get-EventSummary {
         last24h = $recent
         latest  = $latest
         version = if ($latest) { '{0}-{1}' -f $script:events.Count, $latest.t } else { '0' }
+    }
+}
+
+# ----- Protection events -------------------------------------------------------------------------------------
+
+# A volume collection's level as alerts see it: critical, warning, or ok (on time; new, synchronous and no schedule
+# count as on time).
+function Get-ProtectionAlertLevel {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()] [AllowEmptyString()] [string]$Level)
+    if ($Level -in 'critical', 'warning') { $Level } else { 'ok' }
+}
+
+# Records each volume collection whose level changed between two judgements of the fleet's protection
+# (Get-FleetProtection, before and after a round) as a protection event at its new level: warning or critical, or
+# Cleared when back on time (critical -> warning is a warning). Only the alert level counts (Get-ProtectionAlertLevel),
+# so nothing is emailed while it stays the same. A collection Not read now is skipped (a read failure is never a
+# change), and one Not read before is compared by its last level. Arrays not judged before (first run, newly added)
+# have no changes. The event's text gives the change and its reason; its detail the lag and impacted volumes.
+#
+# The first time an array's protection is judged with protection emailed (-NotifyKinds), it gets its baseline: every
+# collection already at warning or critical goes into the next email, once (marked in the event file when it is sent,
+# so a restart doesn't send it again). That round's changes on the array are recorded but not emailed, since the
+# baseline already lists them.
+function Update-ProtectionEvent {
+    [CmdletBinding()]
+    param(
+        [AllowNull()] [object]$Previous,
+        [Parameter(Mandatory)] [object]$Current
+    )
+
+    $levelName = @{ ok = 'On time'; warning = 'Warning'; critical = 'Critical' }
+    $reasonText = { param($Collection, [string]$Level) if ($Level -ne 'ok' -and $Collection.reason) { " ($($Collection.reason))" } else { '' } }
+    $detailText = {
+        param($Collection)
+        $volumes = @($Collection.impacted | ForEach-Object -Process { [string]$_.name })
+        $lines = @('Lag ' + $(if ($null -ne $Collection.lag) { Format-DurationText -Seconds $Collection.lag } else { 'unknown: nothing taken yet' }))
+        if ($volumes.Count) { $lines += 'Impacted volumes: ' + ($volumes -join ', ') }
+        $lines -join '. '
+    }
+
+    $before = @{}
+    $judgedBefore = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($c in @(Get-FieldValue -Object $Previous -Name 'collections')) {
+        if ($null -eq $c) { continue }
+        $level = if ($c.level -eq 'unread') { $c.lastLevel } else { $c.level }
+        if ($null -eq $level) { continue }
+        $before[(Get-CollectionKey -Array $c.array -Name $c.name)] = Get-ProtectionAlertLevel -Level $level
+        [void]$judgedBefore.Add([string]$c.array)
+    }
+
+    $judged = @(@($Current.collections) | Where-Object -FilterScript { $null -ne $_ -and $_.level -ne 'unread' })
+    $n = $script:notify
+    $baselineArrays = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $n -and $n.Kinds -contains 'protection') {
+        foreach ($c in $judged) {
+            $array = [string]$c.array
+            if (-not ($script:protectionAlerts.baseline.ContainsKey($array) -or $script:protectionBaselineQueued.Contains($array))) { [void]$baselineArrays.Add($array) }
+        }
+    }
+
+    foreach ($c in $judged) {
+        $key = Get-CollectionKey -Array $c.array -Name $c.name
+        # Not judged before: on time if its array was (a new collection). An array judged in an earlier run but with no
+        # judgement before this round (cache lost, or a run on other arrays) goes by what was last emailed: the level
+        # emailed, else on time. Otherwise the array is new and has no changes.
+        $old = if ($before.ContainsKey($key)) { $before[$key] }
+               elseif ($judgedBefore.Contains([string]$c.array)) { 'ok' }
+               elseif ($script:protectionAlerts.baseline.ContainsKey([string]$c.array)) {
+                   if ($script:protectionAlerts.emailed.ContainsKey($key)) { $script:protectionAlerts.emailed[$key] } else { 'ok' }
+               }
+               else { $null }
+        $new = Get-ProtectionAlertLevel -Level $c.level
+        if ($null -eq $old -or $old -eq $new) { continue }
+        Add-DashboardEvent -Array $c.array -Kind protection -Level $(if ($new -eq 'ok') { 'ok' } else { ConvertTo-EventLevel -Severity $new }) `
+            -Text ('{0}: {1} -> {2}{3}' -f $c.name, $levelName[$old], $levelName[$new], (& $reasonText $c $new)) `
+            -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))
+    }
+
+    # Collections no longer there (deleted or renamed) on an array judged now are forgotten. Arrays not monitored now
+    # keep theirs: a run on some arrays (-ArrayNameOrIPAddress) mustn't lose the others' state.
+    $listed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($c in @($Current.collections)) { if ($null -ne $c) { [void]$listed.Add((Get-CollectionKey -Array $c.array -Name $c.name)) } }
+    $judgedArrays = @($judged | ForEach-Object -Process { [string]$_.array } | Sort-Object -Unique)
+    foreach ($key in @($script:protectionAlerts.emailed.Keys)) {
+        if ($judgedArrays -contains $key.Split('|')[0] -and -not $listed.Contains($key)) { [void]$script:protectionAlerts.emailed.Remove($key); $script:eventsDirty = $true }
+    }
+
+    # Baseline emails: marked sent when they are (Send-PendingNotification); an array with nothing to list at once.
+    foreach ($array in $baselineArrays) {
+        $entries = @()
+        foreach ($c in @($judged | Where-Object -FilterScript { $_.array -eq $array -and (Get-ProtectionAlertLevel -Level $_.level) -ne 'ok' })) {
+            $entry = New-DashboardEvent -Array $array -Kind protection -Level (ConvertTo-EventLevel -Severity $c.level) `
+                -Text ('{0} is {1}{2}' -f $c.name, $levelName[$c.level], (& $reasonText $c $c.level)) -Subject $c.name -Detail (& $detailText $c)
+            $entry | Add-Member -NotePropertyName baseline -NotePropertyValue $true
+            Add-NotificationEvent -Entry $entry
+            $entries += $entry
+        }
+        if (@($entries | Where-Object -FilterScript { $n.Queue -contains $_ }).Count) {
+            [void]$script:protectionBaselineQueued.Add($array)
+            Write-DashboardLog -Message "Protection baseline email for $array queued."
+        }
+        else {
+            $script:protectionAlerts.baseline[$array] = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $script:eventsDirty = $true
+        }
     }
 }

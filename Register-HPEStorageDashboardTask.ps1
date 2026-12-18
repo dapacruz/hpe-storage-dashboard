@@ -60,7 +60,7 @@ Passed to -MailTo. Several addresses are passed comma-separated.
 Passed to -NotifyLevel: Warning (default) or Critical.
 
 .PARAMETER NotifyKinds
-Passed to -NotifyKinds, for example status, hardware. Defaults to all kinds.
+Passed to -NotifyKinds, for example status, hardware, protection. Defaults to all kinds.
 
 .PARAMETER DashboardUrl
 Passed to -DashboardUrl, the address the emails link to.
