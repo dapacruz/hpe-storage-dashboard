@@ -318,7 +318,8 @@ are recorded in the Events panel but left out of the email, since the baseline l
   was stopped are reported. With no saved snapshot (first ever run, or a new array), nothing is reported until
   the second round. Protection also keeps each volume collection's last level in the event file, so it is compared
   with that when the snapshot is missing (or was saved by a run on other arrays), rather than reporting nothing or
-  everything again.
+  everything again. Those levels were judged with the thresholds of the run that kept them: a restart without the
+  snapshot and with new `-Protection*` thresholds reports the collections the new thresholds move as changes.
 * **Failures**: sending never holds up the dashboard. If the relay can't be reached or times out (60 seconds), the
   events wait and are retried 5 minutes later; up to 200 are kept. Failures are logged and shown on the page.
 * **Relay**: port 25 by default (`-SmtpPort`), STARTTLS with `-SmtpUseSsl`, and a login with

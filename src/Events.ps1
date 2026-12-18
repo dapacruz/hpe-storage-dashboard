@@ -38,11 +38,11 @@ if ($EventFile -and (Test-Path -LiteralPath $EventFile -PathType Leaf)) {
             $savedAlerts = Get-FieldValue -Object $savedEvents -Name 'protection'
             $saved = Get-FieldValue -Object $savedAlerts -Name 'baseline'
             if ($null -ne $saved) { foreach ($p in $saved.PSObject.Properties) { $protectionAlerts.baseline[$p.Name] = [long]$p.Value } }
-            # Levels only; anything else (hand-edited, or from a development build) is left out.
-            foreach ($name in 'emailed', 'levels') {
-                $saved = Get-FieldValue -Object $savedAlerts -Name $name
+            # Levels only (emailed: warning or critical); anything else (hand-edited, or from a development build) is left out.
+            foreach ($kept in @{ Name = 'emailed'; Levels = 'warning', 'critical' }, @{ Name = 'levels'; Levels = 'ok', 'warning', 'critical' }) {
+                $saved = Get-FieldValue -Object $savedAlerts -Name $kept.Name
                 if ($null -eq $saved) { continue }
-                foreach ($p in $saved.PSObject.Properties) { if ($p.Value -in 'ok', 'warning', 'critical') { $protectionAlerts[$name][$p.Name] = [string]$p.Value } }
+                foreach ($p in $saved.PSObject.Properties) { if ($p.Value -in $kept.Levels) { $protectionAlerts[$kept.Name][$p.Name] = ([string]$p.Value).ToLowerInvariant() } }
             }
         }
         Write-DashboardLog -Message "Loaded $($events.Count) events from $EventFile."
