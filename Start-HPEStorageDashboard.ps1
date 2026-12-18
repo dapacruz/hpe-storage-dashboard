@@ -197,7 +197,7 @@ Warning (default) emails warnings and criticals; Critical emails criticals only.
 
 .PARAMETER NotifyKinds
 Which kinds of event to email, separated by commas: status, capacity, alarm, hardware, performance, protection. Defaults to
-all of them.
+all of them; an empty string emails none.
 
 .PARAMETER NotifyRepeatMinutes
 How long the same message for the same array is held back after it was emailed. Defaults to 60.

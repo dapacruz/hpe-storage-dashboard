@@ -272,7 +272,7 @@ event in the Events panel; the ones below are also emailed.
 | `performance` | Spike back to normal (with its duration and peak) | Cleared |
 | `protection` | A volume collection's level changes to warning or critical (on time → warning, warning → critical, critical → warning, ...), with its reason (e.g. `behind: partner paused`), its lag and its impacted volumes | Critical or Warning, by the new level |
 | `protection` | A volume collection back on time | Cleared |
-| `protection` | Baseline email: the first time an array's protection is judged, every volume collection already at warning or critical, in one email | Critical or Warning, by each one's level |
+| `protection` | Baseline email: the first time an array's protection is judged, every volume collection already at warning or critical, in one email (with `-NotifyLevel Critical`, the critical ones only) | Critical or Warning, by each one's level |
 
 A spike also needs a meaningful absolute level: latency of at least 2 ms with at least 100 IOPS, IOPS at least
 1,000 above normal, or throughput at least 100 MiB/s above normal. "Normal" is that array's median for the same

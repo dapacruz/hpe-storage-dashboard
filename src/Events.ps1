@@ -29,11 +29,13 @@ if ($EventFile -and (Test-Path -LiteralPath $EventFile -PathType Leaf)) {
     try {
         $savedEvents = Get-Content -LiteralPath $EventFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
         foreach ($savedEvent in @($savedEvents.events)) { $events.Add($savedEvent) }
-        $savedAlerts = Get-FieldValue -Object $savedEvents -Name 'protection'
-        foreach ($name in @('baseline', 'emailed')) {
-            $saved = Get-FieldValue -Object $savedAlerts -Name $name
-            if ($null -eq $saved) { continue }
-            foreach ($p in $saved.PSObject.Properties) { $protectionAlerts[$name][$p.Name] = [long]$p.Value }
+        & {
+            $savedAlerts = Get-FieldValue -Object $savedEvents -Name 'protection'
+            foreach ($name in @('baseline', 'emailed')) {
+                $saved = Get-FieldValue -Object $savedAlerts -Name $name
+                if ($null -eq $saved) { continue }
+                foreach ($p in $saved.PSObject.Properties) { $protectionAlerts[$name][$p.Name] = [long]$p.Value }
+            }
         }
         Write-DashboardLog -Message "Loaded $($events.Count) events from $EventFile."
     }
@@ -53,8 +55,9 @@ if ($SmtpServer -or $MailTo) {
     foreach ($address in $recipients) {
         try { [void][System.Net.Mail.MailAddress]::new($address) } catch { throw "-MailTo: '$address' is not a valid email address." }
     }
-    $kinds = @($NotifyKinds | ForEach-Object -Process { $_ -split '[,;\s]+' } | Where-Object -FilterScript { $_ } | ForEach-Object -Process { $_.ToLowerInvariant() })
-    if (-not $kinds.Count) { $kinds = @($EventKinds) }
+    # Not given: every kind. Given empty: none.
+    $kinds = if ($null -eq $NotifyKinds) { @($EventKinds) }
+             else { @($NotifyKinds | ForEach-Object -Process { $_ -split '[,;\s]+' } | Where-Object -FilterScript { $_ } | ForEach-Object -Process { $_.ToLowerInvariant() }) }
     $badKinds = @($kinds | Where-Object -FilterScript { $_ -notin $EventKinds })
     if ($badKinds.Count) { throw "-NotifyKinds: unknown kind(s) $($badKinds -join ', '). Use $($EventKinds -join ', ')." }
 
@@ -104,7 +107,15 @@ function Add-NotificationEvent {
         $n.Recent[$key] = $now
         Register-EmailedEvent -Entry $Entry -Now $now
         $n.Queue.Add($Entry)
-        if ($n.Queue.Count -gt 200) { $n.Queue.RemoveRange(0, $n.Queue.Count - 200) }
+        # At most 200 waiting (the relay down a long time): the oldest go first, baseline emails last, since nothing
+        # would queue them again. Not those in a send in progress (Send-PendingNotification removes them when sent).
+        while ($n.Queue.Count -gt 200) {
+            $sending = if ($null -ne $n.Pending) { $n.Pending.Items } else { @() }
+            $drop = @($n.Queue | Where-Object -FilterScript { $sending -notcontains $_ })
+            $oldest = @($drop | Where-Object -FilterScript { -not (Get-FieldValue -Object $_ -Name 'baseline') }) + $drop | Select-Object -First 1
+            if ($null -eq $oldest) { break }
+            [void]$n.Queue.Remove($oldest)
+        }
     }
     catch { Write-DashboardLog -Level Warning -Message "Notification queueing failed: $($_.Exception.Message)" }
 }
@@ -167,14 +178,13 @@ function Send-PendingNotification {
             $n.LastSent = Get-Date
             $n.LastError = $null
             $n.Sent++
-            $sentCount = [math]::Min($p.Count, $n.Queue.Count)
-            foreach ($e in $n.Queue.GetRange(0, $sentCount)) {
+            foreach ($e in $p.Items) {
+                [void]$n.Queue.Remove($e)
                 if (-not (Get-FieldValue -Object $e -Name 'baseline')) { continue }
                 $script:protectionAlerts.baseline[[string]$e.array] = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
                 [void]$script:protectionBaselineQueued.Remove([string]$e.array)
                 $script:eventsDirty = $true
             }
-            $n.Queue.RemoveRange(0, $sentCount)
             Write-DashboardLog -Message "Notification emailed to $($n.Recipients -join ', '): $($p.Subject)"
             Save-EventTimeline
         }
@@ -213,7 +223,7 @@ function Send-PendingNotification {
     [void]$html.Append("<p style=""margin:0 0 12px"">$(& $enc ($parts -join ', ')) from the HPE Storage Dashboard.</p>")
     $text = [System.Text.StringBuilder]::new()
     if ($baseline) {
-        $note = 'Protection baseline: these volume collections were already at warning or critical when their protection was first judged. From now on, protection is emailed only when a collection''s level changes.'
+        $note = 'Protection baseline: the volume collections listed as protection (baseline) were already at warning or critical when their protection was first judged. From now on, protection is emailed only when a collection''s level changes.'
         [void]$html.Append("<p style=""margin:0 0 12px"">$(& $enc $note)</p>")
         [void]$text.AppendLine($note).AppendLine()
     }
@@ -245,7 +255,7 @@ function Send-PendingNotification {
         if ($null -ne $n.Credential) { $client.Credentials = $n.Credential.GetNetworkCredential() }
         $n.Pending = [pscustomobject]@{
             Task = $client.SendMailAsync($message); Client = $client; Message = $message
-            Count = $items.Count; Subject = $subject; Started = Get-Date
+            Items = $items; Subject = $subject; Started = Get-Date
         }
     }
     catch {
@@ -536,7 +546,11 @@ function Update-ProtectionEvent {
 
     foreach ($c in $judged) {
         $key = Get-CollectionKey -Array $c.array -Name $c.name
-        $old = if ($before.ContainsKey($key)) { $before[$key] } elseif ($judgedBefore.Contains([string]$c.array)) { 'ok' } else { $null }
+        # Not judged before: on time if its array was (a new collection), or had its baseline (judged in an earlier run,
+        # nothing to compare with this time); otherwise the array is new and has no changes.
+        $old = if ($before.ContainsKey($key)) { $before[$key] }
+               elseif ($judgedBefore.Contains([string]$c.array) -or $script:protectionAlerts.baseline.ContainsKey([string]$c.array)) { 'ok' }
+               else { $null }
         $new = Get-ProtectionAlertLevel -Level $c.level
         if ($null -eq $old -or $old -eq $new) { continue }
         Add-DashboardEvent -Array $c.array -Kind protection -Level $(if ($new -eq 'ok') { 'ok' } else { ConvertTo-EventLevel -Severity $new }) `
@@ -544,7 +558,8 @@ function Update-ProtectionEvent {
             -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))
     }
 
-    # Collections no longer there (deleted or renamed) on an array judged now are forgotten.
+    # Collections no longer there (deleted or renamed) on an array judged now are forgotten. Arrays not monitored now
+    # keep theirs: a run on some arrays (-ArrayNameOrIPAddress) mustn't lose the others' state.
     $listed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($c in @($Current.collections)) { if ($null -ne $c) { [void]$listed.Add((Get-CollectionKey -Array $c.array -Name $c.name)) } }
     $judgedArrays = @($judged | ForEach-Object -Process { [string]$_.array } | Sort-Object -Unique)
