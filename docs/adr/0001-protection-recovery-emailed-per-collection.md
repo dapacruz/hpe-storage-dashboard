@@ -4,4 +4,4 @@ Protection alerts follow the existing email rules except one: a volume collectio
 
 Protection problems last days or weeks (a replication left behind, a paused partner), and after the baseline email a collection that stays bad is never emailed again. Under the 24-hour rule almost every recovery would go unreported, so the admin would never hear that a problem they were told about was fixed. Issue #6 asked for the existing rules; we kept this one exception on purpose.
 
-Silences (issue #7, not built yet) are planned to keep it: a silenced collection's recovery is always emailed.
+Silences (issue #7) keep it and go further: a silenced collection's recovery is always emailed, even when nothing about it was.

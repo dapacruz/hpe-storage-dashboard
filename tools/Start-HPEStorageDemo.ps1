@@ -102,4 +102,4 @@ Write-Host "Demo data in $work. Open http://localhost:$Port/ (Ctrl+C to stop)."
     -CacheFile (& $data 'cache.json') -HistoryFile (& $data 'history.json') -LogCacheFile (& $data 'logs.json') `
     -PerfHistoryFile (& $data 'perf.json') -VolumePerfFile (& $data 'volperf.json') `
     -VolumeHistoryFile (& $data 'volhist.bin') -EventFile (& $data 'events.json') `
-    -SummaryNotesFile (& $data 'summary-notes.json') -LogPath (& $data 'log')
+    -SummaryNotesFile (& $data 'summary-notes.json') -SilenceFile (& $data 'silences.json') -LogPath (& $data 'log')

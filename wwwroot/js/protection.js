@@ -3,7 +3,8 @@
 // paused, unreachable), replication lag or missed snapshots, level (or Not read, Synchronous, new), and impacted
 // volumes. The status payload carries the counts and a version; the list is fetched when the version changes.
 // The header counts the whole fleet (like the tiles); the list follows the global filter, and is drawn only while
-// the panel is open (opening it draws it from what was already fetched).
+// the panel is open (opening it draws it from what was already fetched). Each row can be silenced (its email
+// stopped, with a reason, until a date; see the Silence dialog) and a silenced row says so and can be unsilenced.
 import { $, FAILED, STATUS_LABEL, addReason, durationText, el } from './format.js';
 import { searchFor } from './search.js';
 import { showVolumesFor } from './table.js';
@@ -134,6 +135,24 @@ export function renderProtectionList() {
     const health = partnerText(c);
     if (health) line.append(el('span', 'partner-bad', ` (${health})`));
     what.append(line, el('div', 'sub ' + lv.dot, protectionReason(c) || protectionText(c)));
+    // Silenced: still listed and colored, marked so, with Unsilence; otherwise a Silence button.
+    if (c.silence) {
+      li.classList.add('silenced');
+      const row = el('div', 'sub silenced', silenceText(c.silence));
+      row.title = `Email about ${c.name} is silenced (set ${new Date(c.silence.set * 1000).toLocaleString()}). It still shows here, in the counts and in the summaries.`;
+      const off = el('button', 'linkbtn silence-btn', 'Unsilence');
+      off.type = 'button';
+      off.title = `Email about ${c.name}'s protection again`;
+      off.addEventListener('click', () => unsilence(c, off));
+      row.append(off);
+      what.append(row);
+    } else {
+      const on = el('button', 'linkbtn silence-btn', 'Silence');
+      on.type = 'button';
+      on.title = `Stop email about ${c.name}'s protection for a while, with a reason`;
+      on.addEventListener('click', () => openSilenceDialog(c));
+      line.append(on);
+    }
     const impacted = impactedText(c);
     if (impacted) {
       // The impacted volumes, and a link to the collection's volumes in the Volumes view.
@@ -157,6 +176,87 @@ export function renderProtectionList() {
   }
   const failed = state.protection.errors.filter(e => inScope(e.array));
   if (failed.length) info.textContent = `Couldn't read protection from ${failed.map(e => e.array).join(', ')}.`;
+}
+
+// "Silenced: Partner array being moved, until 1/20/2027".
+export const silenceText = s => `Silenced: ${s.reason}, until ${new Date(s.until * 1000).toLocaleDateString()}`;
+
+// A date input's value (yyyy-mm-dd, local) for today plus some days.
+function dateValue(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// The collection the Silence dialog is for.
+let silencing = null;
+
+// Sends a silence request (set, or remove: true) to the server; throws with its answer when refused.
+async function postSilence(body) {
+  const res = await fetch('api/protection/silence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await res.text() || `Server returned ${res.status}`);
+  return res.json();
+}
+
+// Opens the Silence dialog for a collection: reason empty, until 30 days from today (at most 90).
+function openSilenceDialog(c) {
+  silencing = c;
+  const dlg = /** @type {HTMLDialogElement} */ ($('silDialog'));
+  $('silWhat').textContent = `${c.name} on ${c.array}${c.partner ? ` (replicating to ${c.partner})` : ''}: ${protectionText(c)}.`;
+  const reason = /** @type {HTMLInputElement} */ ($('silReason'));
+  const until = /** @type {HTMLInputElement} */ ($('silUntil'));
+  reason.value = '';
+  until.min = dateValue(0);
+  until.max = dateValue(90);
+  until.value = dateValue(30);
+  $('silStatus').textContent = '';
+  $('silStatus').className = 'sumstatus';
+  dlg.showModal();
+  reason.focus();
+}
+
+// Ends a collection's silence and redraws the list.
+async function unsilence(c, button) {
+  button.disabled = true;
+  try {
+    await postSilence({ array: c.array, collection: c.name, remove: true });
+    await loadProtection(true);
+  } catch (e) {
+    button.disabled = false;
+    showError(`Could not unsilence ${c.name}: ${e.message}`);
+  }
+}
+
+// Wires up the Silence dialog: close, Cancel, a click on the backdrop, and saving (a reason is required).
+export function initSilenceDialog() {
+  const dlg = /** @type {HTMLDialogElement} */ ($('silDialog'));
+  const close = () => dlg.close();
+  $('silClose').addEventListener('click', close);
+  $('silCancel').addEventListener('click', close);
+  dlg.addEventListener('click', e => {
+    const box = dlg.getBoundingClientRect();
+    if (e.target === dlg && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)) dlg.close();
+  });
+  $('silForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const c = silencing;
+    if (!c) return;
+    const reason = /** @type {HTMLInputElement} */ ($('silReason')).value.trim();
+    const status = $('silStatus');
+    if (!reason) { status.textContent = 'A reason is needed.'; status.className = 'sumstatus bad'; return; }
+    const save = /** @type {HTMLButtonElement} */ ($('silSave'));
+    save.disabled = true;
+    try {
+      await postSilence({ array: c.array, collection: c.name, reason, until: /** @type {HTMLInputElement} */ ($('silUntil')).value });
+      dlg.close();
+      await loadProtection(true);
+    } catch (err) {
+      status.textContent = err.message;
+      status.className = 'sumstatus bad';
+    } finally {
+      save.disabled = false;
+    }
+  });
 }
 
 export async function loadProtection(force) {

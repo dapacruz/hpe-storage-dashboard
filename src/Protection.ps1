@@ -447,12 +447,35 @@ function Get-VolumeProtection {
     $script:fleetProtection.Volumes
 }
 
-# The /api/protection JSON.
+# The /api/protection JSON: Get-FleetProtection, its version that of the summary (Get-ProtectionSummary), with each
+# silenced collection's silence ({ reason, until, set }; one past its until still holds until the collection is next
+# judged, Update-ProtectionEvent).
 function Get-ProtectionJson {
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    Get-FleetProtection | ConvertTo-Json -Depth 6 -Compress
+    $fleet = Get-FleetProtection
+    $value = [ordered]@{}
+    foreach ($key in $fleet.Keys) { $value[$key] = $fleet[$key] }
+    $value.version = Get-ProtectionVersion -Fleet $fleet
+    $value.collections = @(foreach ($c in $fleet.collections) {
+        $silence = Get-Silence -Array $c.array -Kind 'protection' -Subject $c.name
+        if ($null -eq $silence) { $c; continue }
+        $copy = [ordered]@{}
+        foreach ($key in $c.Keys) { $copy[$key] = $c[$key] }
+        $copy.silence = [ordered]@{ reason = $silence.reason; until = $silence.until; set = $silence.set }
+        $copy
+    })
+    $value | ConvertTo-Json -Depth 6 -Compress
+}
+
+# The version the page refetches /api/protection by: what was judged, and the silences.
+function Get-ProtectionVersion {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] $Fleet)
+    $silenced = Get-SilenceVersion
+    if ($silenced) { '{0}-{1}' -f $Fleet.version, $silenced } else { $Fleet.version }
 }
 
 # The fleet's protection for the status poll: how many volume collections are at warning and critical, and a
@@ -462,7 +485,7 @@ function Get-ProtectionSummary {
     param()
     $fleet = Get-FleetProtection
     [ordered]@{
-        version  = $fleet.version
+        version  = Get-ProtectionVersion -Fleet $fleet
         critical = @($fleet.collections | Where-Object -FilterScript { $_.level -eq 'critical' }).Count
         warning  = @($fleet.collections | Where-Object -FilterScript { $_.level -eq 'warning' }).Count
         unread   = @($fleet.collections | Where-Object -FilterScript { $_.level -eq 'unread' }).Count

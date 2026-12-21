@@ -235,7 +235,7 @@ function Invoke-DashboardRequest {
     Write-Verbose ('{0} {1}' -f $request.HttpMethod, $request.Url.PathAndQuery)
 
     try {
-        $postRoutes = '/api/summary/notes', '/api/summary/email'
+        $postRoutes = '/api/summary/notes', '/api/summary/email', '/api/protection/silence'
         if ($request.HttpMethod -ne 'GET' -and -not ($request.HttpMethod -eq 'POST' -and $path -in $postRoutes)) {
             Send-HttpResponse -Context $Context -StatusCode 405 -Body 'Method not allowed'
             return
@@ -252,6 +252,31 @@ function Invoke-DashboardRequest {
             }
             '/api/protection' {
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-ProtectionJson)
+            }
+            '/api/protection/silence' {
+                # { array, collection, reason, until (yyyy-MM-dd, optional) } silences a volume collection's protection
+                # alerts; { array, collection, remove: true } ends its silence.
+                try {
+                    $body = Read-JsonBody -Request $request
+                    $name = [string]$body['array']
+                    if (-not ($inventory.Name -contains $name)) { throw [System.ArgumentException]::new("Unknown array: $name") }
+                    $collection = [string]$body['collection']
+                    if (-not $collection) { throw [System.ArgumentException]::new('Expected a volume collection.') }
+                    $result = if ($body['remove']) {
+                        if ($null -eq (Get-Silence -Array $name -Kind 'protection' -Subject $collection)) { throw [System.ArgumentException]::new("No silence on $collection on $name.") }
+                        [ordered]@{ removed = Remove-Silence -Array $name -Subject $collection }
+                    }
+                    else {
+                        [ordered]@{ silence = Set-Silence -Array $name -Subject $collection -Reason ([string]$body['reason']) -Until ([string]$body['until']) }
+                    }
+                    Save-EventTimeline
+                }
+                catch [System.ArgumentException] {
+                    Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message
+                    break
+                }
+                Write-DashboardLog -Message ('Protection alerts for {0} on {1} {2}.' -f $collection, $name, $(if ($body['remove']) { 'unsilenced' } else { 'silenced' }))
+                Send-HttpResponse -Context $Context -ContentType $json -Body ($result | ConvertTo-Json -Depth 3 -Compress)
             }
             '/api/events' {
                 $days = Get-QueryDays -Request $request -Maximum $EventDays

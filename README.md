@@ -19,7 +19,7 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   30 days, every sample; `-PerfHistoryDays`), `volperf.json` (volume sparklines, 24 hours), `volhist.bin` (volume
   charts: 15-minute figures for 7 days, hourly for 30), `logs.json`,
   `events.json` (30 days), `summary-notes.json` (executive summary notes, and the fleet's daily figures for the fleet
-  summary's month over month).
+  summary's month over month), `silences.json` (silenced protection alerts, `-SilenceFile`).
 
 ### Page
 
@@ -35,6 +35,8 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     are the partner's), with its array, replication partner (marked when paused or unreachable), replication lag or
     missed snapshots, level and impacted volumes, worst first; **Show volumes** lists the collection's volumes in
     the Volumes view. Its header counts the fleet's collections at warning and critical, and any Not read. See below.
+    **Silence** on a collection stops its protection email for a while (see [Silences](#silences)); a silenced
+    collection is marked `Silenced: <reason>, until <date>`, with **Unsilence**.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
   * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
@@ -287,6 +289,33 @@ array's protection is judged with `protection` emailed (first start, an array ad
 sent before a restart is sent after it). That round's changes on the array
 are recorded in the Events panel but left out of the email, since the baseline lists them.
 
+### Silences
+
+A **silence** stops protection email about one volume collection for a while, for a problem you already know about
+(a partner being moved, a replication being rebuilt). Set it with **Silence** on the collection's row in the
+Protection panel: a reason is required, and it runs until a date (30 days by default, at most 90). It stops email
+only: the collection still shows in the panel (marked `Silenced: <reason>, until <date>`), in the counts and in
+the summaries, and its changes are still recorded in the Events panel.
+
+* While silenced, nothing about the collection is emailed, including going from warning to critical, and it is left
+  out of a baseline email.
+* Back on time, its **Cleared** is emailed (even if nothing about it was emailed before, or not in the last 24
+  hours) and the silence ends, so a later problem alerts again.
+* On its date (the end of that day, this server's time), the silence ends at the collection's next judgement (the
+  next detail round); until then it still holds and shows. If the collection is still at warning or critical, one
+  email says so (`volcoll-2: silence expired, still Warning (behind)`), at the usual level (with `-NotifyLevel
+  Critical`, only for a critical one); after that it is emailed on changes as usual. A collection whose protection
+  can't be read (Not read) keeps its silence until it is read again.
+* **Unsilence** ends it by hand; nothing is emailed then.
+* Setting and ending a silence are recorded in the Events panel (info level, never emailed). A collection that is
+  deleted or renamed loses its silence.
+
+Silences are kept in `silences.json` next to the script (`-SilenceFile`), keyed by array, kind and collection, with
+when each was set, so a restart keeps them. The page sets them through `POST /api/protection/silence` with a JSON
+body `{ "array", "collection", "reason", "until": "yyyy-MM-dd" }` (`until` optional; the silence runs to the end of
+that day) or `{ "array", "collection", "remove": true }`; a request with no reason, an `until` in the past or more
+than 90 days ahead, an unknown array or collection, or a removal with no silence to remove is answered 400.
+
 ### What is never emailed
 
 * Anything about individual volumes (the Volumes view and volume tiles are for looking, not alerting).
@@ -298,6 +327,7 @@ are recorded in the Events panel but left out of the email, since the baseline l
   emailed.
 * Protection that can't be read (Not read): it's never a change, so neither a problem nor a recovery is emailed;
   the next round that reads it is compared with the level it had when last read.
+* A silenced volume collection's problems (see [Silences](#silences)).
 
 ### How emails are sent
 
@@ -405,6 +435,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | `CollectionResults.ps1` | Taking in a finished round, last-good data, the collection schedule. |
 | `Fleet.ps1` | Fleet totals, the log summary and the `/api/status` payload. |
 | `Events.ps1` | The event timeline and email notifications, including protection level changes and the baseline email. |
+| `Silences.ps1` | Silences for protection alerts: kept in `silences.json`, set and removed through `/api/protection/silence`. |
 | `Summary.ps1` | Executive summaries: the figures and findings, the typed-in notes, emailing them. |
 | `SummaryDocx.ps1` | An executive summary as a Word document (OpenXML, with native charts). |
 | `FleetSummary.ps1` | The fleet summary: every array's summary rolled up, month over month, and its Word document. |
@@ -429,7 +460,10 @@ and restarts it to check the protection version survives a restart. A fourth run
 partner: the partner paused (`partnerpaused`) or unreachable (`partnerdown`), the reason it's behind; impacted
 volumes leaving out offline ones and a member reporting itself a replica (`replica`); one volume lagging the rest of
 an on-time collection (`vollag`); and each volume's lag and protection level in `/api/volumes`. The fixtures also
-hold a synchronous collection, checked to show as Synchronous and never judged on lag. It takes a few seconds.
+hold a synchronous collection, checked to show as Synchronous and never judged on lag. A fifth emails protection
+changes through the fake relay (the baseline email, changes only, `-NotifyLevel Critical`, `-NotifyKinds`), and a
+sixth silences a collection: the silence route's refusals, the silence kept across a restart, no email while
+silenced, Cleared on recovery, and one email when a silence expires. It takes about a minute.
 
 Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judged. It calls the judgement with
 fixed times: a weekday schedule on Monday morning, hours past midnight, daylight-saving changes, replicate-every,

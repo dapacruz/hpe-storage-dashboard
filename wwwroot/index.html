@@ -255,6 +255,28 @@
     <button type="button" id="sumSendFleet" title="Email one document: the fleet overview, then every array's summary"><span>Email fleet</span><span>summary</span></button>
   </div>
 </dialog>
+<dialog id="silDialog" class="sumdlg sildlg" aria-labelledby="silTitle">
+  <form id="silForm" method="dialog">
+    <div class="sumdlg-head">
+      <h2 id="silTitle">Silence protection alerts</h2>
+      <button type="button" class="ghost" id="silClose" aria-label="Close">✕</button>
+    </div>
+    <p class="sumdlg-hint" id="silWhat"></p>
+    <p class="sumdlg-hint">Stops email about this volume collection only: it still shows here, in the counts and in the
+      summaries, marked as silenced. The silence ends on its date, when the collection is back on time (a Cleared email is
+      sent), or when you unsilence it. If it ends on its date with the collection still at warning or critical, one email
+      says so.</p>
+    <div class="sumto silfields">
+      <label>Reason <input type="text" id="silReason" required maxlength="200" spellcheck="true" autocomplete="off" placeholder="e.g. Partner array being moved, case 5381"></label>
+      <label>Until <input type="date" id="silUntil" required></label>
+    </div>
+    <div class="sumdlg-foot">
+      <span class="sumstatus" id="silStatus" role="status"></span>
+      <button type="button" class="ghost" id="silCancel">Cancel</button>
+      <button type="submit" id="silSave">Silence</button>
+    </div>
+  </form>
+</dialog>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

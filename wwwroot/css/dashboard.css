@@ -766,3 +766,7 @@ button.kvsearch:hover { background: var(--hover); color: var(--text); }
 .prot-list .partner-bad { color: var(--warn); }
 .prot-list .sub.impacted { color: var(--text); }
 .prot-list li.stale .when, .prot-list li.stale .what { opacity: .65; }
+.prot-list .sub.silenced { color: var(--muted); font-style: italic; }
+.prot-list .silence-btn { font-size: 12px; margin-left: 8px; font-style: normal; }
+.sildlg .silfields { flex-wrap: wrap; margin-top: 4px; }
+.sildlg .silfields input[type=date] { flex: 0 0 auto; }
