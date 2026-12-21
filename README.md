@@ -16,7 +16,7 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
   each array in its own runspace with its own time limit.
 * Everything is saved next to the script and reloaded at startup, so a restart shows the last known data at
   once and keeps its history: `cache.json`, `history.json` (capacity, 90 days), `perf.json` (array performance,
-  30 days, every sample; `-PerfHistoryDays`), `volperf.json` (volume sparklines, 24 hours), `volused.json` (volume used space, 3-hour values over `-ForecastDays`), `volhist.bin` (volume
+  30 days, every sample; `-PerfHistoryDays`), `volperf.json` (volume sparklines, 24 hours), `volused.json` (volume used space, 3-hour values over `-ForecastDays`, at most 90 days), `volhist.bin` (volume
   charts: 15-minute figures for 7 days, hourly for 30), `logs.json`,
   `events.json` (30 days), `summary-notes.json` (executive summary notes, and the fleet's daily figures for the fleet
   summary's month over month), `silences.json` (silenced protection alerts, `-SilenceFile`).
