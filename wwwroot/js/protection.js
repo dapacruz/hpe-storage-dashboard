@@ -5,7 +5,9 @@
 // The header counts the whole fleet (like the tiles); the list follows the global filter, and is drawn only while
 // the panel is open (opening it draws it from what was already fetched). Each row can be silenced (its email
 // stopped, with a reason, until a date; see the Silence dialog) and a silenced row says so and can be unsilenced.
-import { $, FAILED, STATUS_LABEL, addReason, durationText, el } from './format.js';
+// Each array with unprotected volumes (online, not replicas, no snapshot schedule; see GLOSSARY.md) has a row listing
+// them, after the collections at warning and critical.
+import { $, FAILED, STATUS_LABEL, addReason, durationText, el, size } from './format.js';
 import { searchFor } from './search.js';
 import { showVolumesFor } from './table.js';
 import { state } from './state.js';
@@ -104,8 +106,9 @@ export function renderProtectionHead() {
   count.className = 'count' + (sum && sum.critical ? ' crit' : bad ? ' warn' : '');
   count.title = 'Volume collections at warning or critical, all arrays';
   const parts = sum ? [['critical', sum.critical], ['warning', sum.warning], ['not read', sum.unread || 0]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`) : [];
-  $('protSummary').textContent = !sum || !sum.total ? 'No volume collections judged yet'
-    : parts.length ? `${parts.join(' · ')} of ${sum.total} volume collections` : `${sum.total} volume collections, protection on time`;
+  const unprotectedCount = sum && sum.unprotected ? ` · ${sum.unprotected} unprotected volume${sum.unprotected === 1 ? '' : 's'}` : '';
+  $('protSummary').textContent = (!sum || !sum.total ? 'No volume collections judged yet'
+    : parts.length ? `${parts.join(' · ')} of ${sum.total} volume collections` : `${sum.total} volume collections, protection on time`) + unprotectedCount;
   $('prot').classList.toggle('open', state.protection.open);
   $('protToggle').setAttribute('aria-expanded', String(state.protection.open));
   if (state.protection.open) renderProtectionList();
@@ -116,10 +119,16 @@ export function renderProtectionList() {
   ul.replaceChildren(); info.replaceChildren();
   const all = state.protection.collections;
   const list = all.filter(c => inScope(c.array));    // the server sends them worst first
-  if (!list.length) {
+  const unprotected = state.protection.unprotected.filter(a => inScope(a.array) && a.volumes.length);
+  if (!list.length && !unprotected.length) {
     ul.append(el('li', 'events-empty', state.global && all.length ? 'No volume collections on the filtered arrays.' : 'No volume collections judged yet.'));
   }
-  for (const c of list) {
+  // Unprotected volumes go after the collections at warning and critical (a standing gap, not a late schedule).
+  const at = list.findIndex(c => c.level !== 'critical' && c.level !== 'warning');
+  const rows = [...list];
+  rows.splice(at < 0 ? rows.length : at, 0, ...unprotected.map(a => ({ unprotectedOf: a })));
+  for (const c of rows) {
+    if (c.unprotectedOf) { ul.append(unprotectedRow(c.unprotectedOf)); continue; }
     const lv = LEVEL[c.level] || LEVEL.none;
     const li = el('li');
     li.title = [scheduleLines(c), protectionRule(state.protection.thresholds)].filter(Boolean).join('\n\n');
@@ -176,6 +185,40 @@ export function renderProtectionList() {
   }
   const failed = state.protection.errors.filter(e => inScope(e.array));
   if (failed.length) info.textContent = `Couldn't read protection from ${failed.map(e => e.array).join(', ')}.`;
+}
+
+// Why a volume is unprotected, and its used data: "vol-3: in no volume collection, 1.20 TiB used, not connected".
+const unprotectedText = v => `${v.name}: ${v.collection ? `volume collection ${v.collection} has no snapshot schedule` : 'in no volume collection'}` +
+  `${v.usedBytes != null ? `, ${size(v.usedBytes)} used` : ''}${v.connections === 0 ? ', not connected' : ''}`;
+
+// One array's unprotected volumes: "3 unprotected volumes (no snapshot schedule): vol-1, vol-2, vol-3", with a link
+// to them in the Volumes view.
+function unprotectedRow(a) {
+  const li = el('li');
+  const n = a.volumes.length;
+  li.title = a.volumes.map(unprotectedText).join('\n');
+  addReason(li, `Amber: ${n} volume${n === 1 ? ' has' : 's have'} no snapshot schedule, so no snapshots or replication protect ${n === 1 ? 'it' : 'them'}.`);
+  if (a.stale) li.classList.add('stale');
+  const who = el('button', 'who', a.array);
+  who.type = 'button';
+  who.title = `Open ${a.array}'s details`;
+  who.addEventListener('click', () => openArrayDetail(a.array));
+  const what = el('span', 'what');
+  const line = el('div');
+  line.append(el('span', 'obj', `${n} unprotected volume${n === 1 ? '' : 's'}`), ' (no snapshot schedule)');
+  const names = a.volumes.slice(0, 8).map(v => v.name).join(', ') + (n > 8 ? ` and ${n - 8} more` : '');
+  const row = el('div', 'sub impacted', names + ' ');
+  const show = el('button', 'linkbtn', 'Show volumes');
+  show.type = 'button';
+  show.title = `Show ${a.array}'s unprotected volumes in the Volumes view`;
+  show.addEventListener('click', () => { showVolumesFor(a.array); searchFor('protection', 'unprotected'); });
+  row.append(show);
+  what.append(line, row);
+  if (a.stale) what.append(el('div', 'sub', "protection couldn't be read this round; as last read (stale)"));
+  const dot = el('span', 'dot warn');
+  dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', 'unprotected');
+  li.append(el('span', 'when', 'no schedule'), dot, who, what);
+  return li;
 }
 
 // A yyyy-mm-dd date as this browser writes dates (1/20/2027), the same day wherever the browser is.
@@ -277,9 +320,10 @@ export async function loadProtection(force) {
     p.collections = d.collections || [];
     p.errors = d.errors || [];
     p.thresholds = d.thresholds || null;
+    p.unprotected = d.unprotected || [];
     p.loadedVersion = version;
   } catch (e) {
-    p.collections = []; p.errors = [];
+    p.collections = []; p.errors = []; p.unprotected = [];
     showError('Could not load protection: ' + e.message);
   }
   if (p.open) renderProtectionList();

@@ -112,7 +112,7 @@ function Add-NotificationEvent {
         }
         # A silenced volume collection's problems aren't emailed, but count as emailed (Register-EmailedEvent), so its
         # recovery is: one the level would have emailed but for the silence.
-        if ($Entry.kind -eq 'protection' -and $Entry.level -ne 'ok' -and
+        if ($Entry.kind -eq 'protection' -and $Entry.level -ne 'ok' -and (Get-FieldValue -Object $Entry -Name 'subject') -and
             $null -ne (Get-Silence -Array $Entry.array -Kind 'protection' -Subject $Entry.subject)) {
             Register-EmailedEvent -Entry $Entry -Now $now
             return
@@ -137,10 +137,10 @@ function Add-NotificationEvent {
 
 # Whether a Cleared event is news: someone was emailed about the problem. A volume collection's recovery is news
 # whenever its problem was emailed, or would have been but for a silence (docs/adr/0001); an array's other recoveries
-# only within 24 hours.
+# only within 24 hours. (A protection event without a subject is about a volume, not a collection.)
 function Test-RecoveryNews {
     param($Entry, [datetime]$Now)
-    if ($Entry.kind -eq 'protection') {
+    if ($Entry.kind -eq 'protection' -and (Get-FieldValue -Object $Entry -Name 'subject')) {
         return $script:protectionAlerts.emailed.ContainsKey((Get-CollectionKey -Array $Entry.array -Name $Entry.subject))
     }
     $notified = $script:notify.Notified
@@ -151,7 +151,7 @@ function Test-RecoveryNews {
 # volume collection's protection until it is emailed back on time (kept in the event file).
 function Register-EmailedEvent {
     param($Entry, [datetime]$Now)
-    if ($Entry.kind -eq 'protection') {
+    if ($Entry.kind -eq 'protection' -and (Get-FieldValue -Object $Entry -Name 'subject')) {
         $key = Get-CollectionKey -Array $Entry.array -Name $Entry.subject
         if ($Entry.level -eq 'ok') { [void]$script:protectionAlerts.emailed.Remove($key) }
         else { $script:protectionAlerts.emailed[$key] = if ($Entry.level -eq 'crit') { 'critical' } else { 'warning' } }
@@ -530,6 +530,11 @@ function Get-ProtectionAlertLevel {
 # whose until has passed ends at the collection's next judgement: still at warning or critical with no change, one
 # event says so ("silence expired, still Warning"), emailed like a change; a change that round is emailed as usual.
 # A collection Not read keeps its silence, expired or not, until it is read again.
+#
+# A volume that had a snapshot schedule in the judgement before and is unprotected now (Get-UnprotectedVolume) is a
+# protection event at warning, emailed under the usual rules; it has no subject (it isn't a volume collection, so no
+# silence, and its recovery isn't recorded). Only arrays whose volumes were judged both times, and read now, count, so
+# volumes already unprotected when first judged, and new volumes without a schedule, are never emailed.
 function Update-ProtectionEvent {
     [CmdletBinding()]
     param(
@@ -607,6 +612,21 @@ function Update-ProtectionEvent {
         # Back on time: the silence ends (after its Cleared, which it made news), as does one that ran out while on time.
         if ($null -ne $silence -and $new -eq 'ok' -and ($changed -or $silence.until -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) {
             $null = Remove-Silence -Array $c.array -Subject $c.name -Why $(if ($changed) { 'recovered' } else { 'expired' })
+        }
+    }
+
+    # Volumes become unprotected: scheduled before, unprotected now.
+    $scheduledBefore = @{}
+    foreach ($a in @(Get-FieldValue -Object $Previous -Name 'unprotected')) {
+        if ($null -ne $a) { $scheduledBefore[[string]$a.array] = [System.Collections.Generic.HashSet[string]]::new([string[]]@($a.scheduled), [System.StringComparer]::OrdinalIgnoreCase) }
+    }
+    foreach ($a in @($Current.unprotected)) {
+        if ($null -eq $a -or $a.stale -or -not $scheduledBefore.ContainsKey([string]$a.array)) { continue }
+        $wasScheduled = $scheduledBefore[[string]$a.array]
+        foreach ($v in @($a.volumes | Where-Object -FilterScript { $wasScheduled.Contains([string]$_.name) })) {
+            Add-DashboardEvent -Array $a.array -Kind protection -Level warn -Text ('{0}: unprotected, no snapshot schedule' -f $v.name) `
+                -Detail $(if ($v.collection) { "Its volume collection $($v.collection) has no snapshot schedule" } else { 'In no volume collection' }) `
+                -NoNotify:($baselineArrays.Contains([string]$a.array))
         }
     }
 

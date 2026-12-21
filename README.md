@@ -36,7 +36,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     missed snapshots, level and impacted volumes, worst first; **Show volumes** lists the collection's volumes in
     the Volumes view. Its header counts the fleet's collections at warning and critical, and any Not read. See below.
     **Silence** on a collection stops its protection email for a while (see [Silences](#silences)); a silenced
-    collection is marked `Silenced: <reason>, until <date>`, with **Unsilence**.
+    collection is marked `Silenced: <reason>, until <date>`, with **Unsilence**. Each array with unprotected volumes
+    has a row listing them (amber, after the collections at warning and critical; its tooltip gives each one's
+    reason, used data and whether it's connected), with **Show volumes**; the header adds how many there are.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
   * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
@@ -134,6 +136,13 @@ When the partner is itself monitored by the dashboard (its group name matches), 
 when that array can't be read here, and a collection behind for no reported reason gives `behind: partner array
 down`. Failing to read the partners leaves the array's protection Not read, like the rest.
 
+**Unprotected volumes** (see the [glossary](GLOSSARY.md)) are online volumes, not downstream replicas, with no
+snapshot schedule: in no volume collection, or in one without a schedule, connected or not. The Protection panel
+lists them per array; when protection can't be read, those last read are shown, marked stale. A volume that had a
+schedule at the last detail round and is unprotected now (taken out of its collection, or its collection's schedules
+deleted) is a `protection` event, emailed; volumes already unprotected when first judged, and new volumes created
+without a schedule, are not. The summaries' unprotected data counts the same volumes.
+
 ## What the colors mean
 
 Amber means warning and red means critical. Hovering over anything colored, including a tile's sparkline, shows
@@ -154,6 +163,7 @@ judgement.
 | Hardware tile, HW badge | a warning hardware problem | a critical hardware problem |
 | Down tile | (not used) | any array unreachable, login rejected or in error |
 | Status pill | Stale (answers ping, can't be read) | Unreachable, Login failed, Error |
+| Protection panel: an array's unprotected volumes | any online volume, not a replica, with no snapshot schedule | (not used) |
 | Protection panel: a volume collection's dot and reason | replication lag (or a missed snapshot, against the snapshot period) above 2× its schedule's interval (`-ProtectionWarnFactor`), or halfway to red where that would reach it | above 4× (`-ProtectionCritFactor`) or 24 hours (`-ProtectionCritHours`), whichever is sooner; 48 hours when it replicates every 12 hours or less often; never before amber |
 
 * **Rows** are tinted by the worst of the array's free space, alarms and hardware, with a colored bar at the
@@ -238,7 +248,7 @@ Where the figures come from:
 | --- | --- |
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
 | Capacity and performance | Used/free, the growth forecast; performance = the last 30 days (`-SummaryDays`), weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency; average and peak), and spikes. Until 30 days are collected, it says how many days it covers. |
-| Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space, counting online volumes that aren't replicas (a replica is protected through its source, an offline volume serves no data); those left out are given under the table. |
+| Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space, counting online volumes that aren't replicas (a replica is protected through its source, an offline volume serves no data); those left out are given under the table. Unprotected data is the [unprotected volumes](#protection-replication-lag-and-missed-snapshots)' share (no snapshot schedule: in no volume collection, or in one without a schedule), the same volumes the Protection panel lists. |
 | Key findings: thin provisioning | The volumes' provisioned sizes against the array's capacity, and against capacity x the data reduction ratio. |
 | Key findings: snapshot overhead | The group's snapshot and volume usage (after compression, before deduplication); the application with the most snapshot data and its usual retention. |
 | Key findings: unconnected volumes | Online volumes with no host connections, and offline volumes, leaving out replicas on a replication destination. |
@@ -274,6 +284,7 @@ event in the Events panel; the ones below are also emailed.
 | `performance` | Spike back to normal (with its duration and peak) | Cleared |
 | `protection` | A volume collection's level changes to warning or critical (on time → warning, warning → critical, critical → warning, ...), with its reason (e.g. `behind: partner paused`), its lag and its impacted volumes | Critical or Warning, by the new level |
 | `protection` | A volume collection back on time | Cleared |
+| `protection` | A volume that had a snapshot schedule becomes unprotected (taken out of its volume collection, or the collection's schedules deleted), with why | Warning |
 | `protection` | Baseline email: the first time an array's protection is judged, every volume collection already at warning or critical, in one email (with `-NotifyLevel Critical`, the critical ones only) | Critical or Warning, by each one's level |
 
 A spike also needs a meaningful absolute level: latency of at least 2 ms with at least 100 IOPS, IOPS at least
@@ -325,7 +336,10 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
 
 ### What is never emailed
 
-* Anything about individual volumes (the Volumes view and volume tiles are for looking, not alerting).
+* Anything about individual volumes (the Volumes view and volume tiles are for looking, not alerting), except a
+  volume becoming unprotected.
+* Unprotected volumes that were already unprotected when first judged, new volumes created without a snapshot
+  schedule, and a volume protected again (recorded nowhere).
 * Array log entries (the Logs panel).
 * Capacity forecasts (days to full).
 * Info-level events: alarms acknowledged, alarms that were already acknowledged when they appeared, and
@@ -380,6 +394,7 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
 | `tests\Test-HPEStorageDashboardFixtures.ps1` | Starts the dashboard against the fixtures and checks what it serves. |
 | `tests\Connect-FixtureGroup.ps1` | Stands in for `Connect-HPEGroup.ps1` in that test: answers from a fixture folder. |
 | `tests\Test-ProtectionSchedule.ps1` | Checks the schedule judgement behind replication lag and missed snapshots, with fixed times. |
+| `tests\Test-UnprotectedVolumes.ps1` | Checks which volumes are judged unprotected. |
 | `tests\Test-SummaryProtection.ps1` | Checks which volumes the summary's data protection counts (online, not replicas). |
 | `tests\stubs\` | An empty `HPEStorage` module, so the test also runs where the toolkit isn't installed. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
@@ -431,7 +446,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | --- | --- |
 | `Logging.ps1` | The dashboard log, and `Get-ErrorLocation` for file:line in messages. |
 | `Common.ps1` | Shared helpers: `Get-FieldValue` (a field that may be missing) and `Save-FileAtomic` (temp file and swap). |
-| `Protection.ps1` | Judging replication lag and missed snapshots per schedule and volume collection, partner health, impacted volumes and each volume's protection (for `/api/volumes`), and the `/api/protection` data. |
+| `Protection.ps1` | Judging replication lag and missed snapshots per schedule and volume collection, partner health, impacted volumes, unprotected volumes and each volume's protection (for `/api/volumes`), and the `/api/protection` data. |
 | `Collector.ps1` | The script block the collection thread job runs: ping, connect, read each array. |
 | `Capacity.ps1` | Capacity history and the days-to-full forecast. |
 | `PerfHistory.ps1` | Per-array performance history. |
@@ -470,7 +485,11 @@ an on-time collection (`vollag`); and each volume's lag and protection level in 
 hold a synchronous collection, checked to show as Synchronous and never judged on lag. A fifth emails protection
 changes through the fake relay (the baseline email, changes only, `-NotifyLevel Critical`, `-NotifyKinds`), and a
 sixth silences a collection: the silence route's refusals, the silence kept across a restart, no email while
-silenced, Cleared on recovery, and one email when a silence expires. It takes about a minute.
+silenced, Cleared on recovery, and one email when a silence expires. A seventh lists an array's unprotected
+volumes and takes one out of its collection (`unprotected`): one email, none for those already unprotected, after
+a restart or when it's back. It takes about a minute.
+
+Run `.\tests\Test-UnprotectedVolumes.ps1` after changing which volumes count as unprotected.
 
 Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judged. It calls the judgement with
 fixed times: a weekday schedule on Monday morning, hours past midnight, daylight-saving changes, replicate-every,

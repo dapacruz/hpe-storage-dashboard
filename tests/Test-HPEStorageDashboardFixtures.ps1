@@ -19,7 +19,9 @@ impacted volumes, one volume lagging the rest, and each volume's lag and protect
 through the fake relay: one baseline email, not sent again after a restart, then one email per level change and none
 on unchanged rounds; with -NotifyLevel Critical only criticals and the recovery after one; and none at all without
 protection in -NotifyKinds. A sixth silences a volume collection: the route's refusals, the silence kept
-across a restart, no email while silenced, Cleared on recovery, and one email when a silence expires. One line per problem; exits with 1 if it found any.
+across a restart, no email while silenced, Cleared on recovery, and one email when a silence expires. A seventh lists
+unprotected volumes and emails one becoming unprotected, never those already unprotected. One line per problem; exits
+with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -1394,6 +1396,74 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
     }
     catch {
         $problems.Add("Silences: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+        Stop-FakeSmtpRelay -Relay $relay
+    }
+}
+
+# ----- Unprotected volumes ------------------------------------------------------------------------------------------
+# A seventh dashboard on array1, email on through the fake relay. Its 14 volumes in no volume collection are listed
+# as unprotected and never emailed. Under the unprotected fault, vol-16 leaves volcoll-1: listed, and one email says
+# so; the same again, a restart on the same cache and vol-16 back in its collection email nothing.
+
+$unprotectedScenario = @{ Fixture = 'array1'; Faults = @(); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotectedScenario.Fixture) -PathType Container) {
+    $unprotectedWork = Join-Path -Path $work -ChildPath 'unprotected'
+    $mailTo    = 'storage-team@example.com'
+    $relay     = $null
+    $dashboard = $null
+    try {
+        $null  = New-Item -Path $unprotectedWork -ItemType Directory
+        $relay = Start-FakeSmtpRelay
+        $mailArguments = "-SmtpServer localhost -SmtpPort $($relay.Port) -MailTo $mailTo"
+        Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        $array = $unprotectedScenario.Target
+        # The array's unprotected volumes on /api/protection, and the count on /api/status.
+        $listed = {
+            $entry = @((Get-Api -Path '/api/protection').unprotected | Where-Object -FilterScript { $_.array -eq $array }) | Select-Object -First 1
+            if ($null -eq $entry) { throw "/api/protection lists no unprotected volumes for $array" }
+            if ($null -ne $entry.PSObject.Properties['scheduled']) { throw '/api/protection sends the scheduled volumes' }
+            @($entry.volumes)
+        }
+
+        $clean = & $listed
+        Assert-That -Condition ($clean.Count -eq 14 -and -not @($clean | Where-Object -FilterScript { $_.name -eq 'vol-16' }).Count -and @($clean | Where-Object -FilterScript { $_.name -eq 'vol-1' -and $null -eq $_.collection -and $_.usedBytes -gt 0 -and $_.connections -eq 60 }).Count) -Message "array1 lists $($clean.Count) unprotected volumes ($(@($clean | ForEach-Object -Process { $_.name }) -join ',')), expected 14 without vol-16, vol-1 with 60 connections and no collection"
+        $count = (Get-Api -Path '/api/status').protection.unprotected
+        Assert-That -Condition ($count -eq 14) -Message "/api/status counts $count unprotected volumes, expected 14"
+        Invoke-DetailRound
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 0) -Message "Volumes already unprotected sent $($sent.Count) email(s): $(@($sent | ForEach-Object -Process { $_.Subject }) -join '; ')"
+
+        $unprotectedScenario.Faults = @('unprotected')
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($unprotectedScenario)
+        Invoke-DetailRound
+        $now = & $listed
+        Assert-That -Condition ($now.Count -eq 15 -and @($now | Where-Object -FilterScript { $_.name -eq 'vol-16' -and $null -eq $_.collection }).Count) -Message "Under the unprotected fault array1 lists $($now.Count) unprotected volumes ($(@($now | ForEach-Object -Process { $_.name }) -join ',')), expected 15 with vol-16"
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 1 -and $sent[0].Body -match 'Warning\s.*\[protection\]\s+vol-16: unprotected, no snapshot schedule\r?\n\s+In no volume collection' -and $sent[0].Body -notmatch 'vol-1:') -Message "vol-16 becoming unprotected sent $($sent.Count) email(s), expected 1 naming only it: $(@($sent | ForEach-Object -Process { $_.Body }) -join ' / ')"
+        $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.text -like 'vol-16:*' })
+        Assert-That -Condition ($recorded.Count -eq 1) -Message "/api/events has $($recorded.Count) events about vol-16 becoming unprotected, expected 1"
+
+        Invoke-DetailRound
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        Invoke-DetailRound
+        $unprotectedScenario.Faults = @()
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($unprotectedScenario)
+        Invoke-DetailRound
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 1) -Message "Unchanged rounds, a restart and vol-16 back in its collection sent $($sent.Count - 1) more email(s): $(@($sent | Select-Object -Skip 1 | ForEach-Object -Process { $_.Subject }) -join '; ')"
+
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The unprotected volume dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Unprotected volumes: $($_.Exception.Message)")
     }
     finally {
         if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }

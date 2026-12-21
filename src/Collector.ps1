@@ -691,7 +691,7 @@ $collector = {
                         # schedules, and for each schedule its newest snapshot collection and, when it replicates,
                         # its newest replicated one (creation times in Unix seconds), and the replication partners'
                         # health. Error says why it couldn't be read.
-                        $protectionInfo = [ordered]@{ CollectedAt = (Get-Date).ToString('o'); TimeZone = & $readProp $nsGroup 'timezone'; Error = $null; Collections = @(); Schedules = @(); Partners = @(); Volumes = $null }
+                        $protectionInfo = [ordered]@{ CollectedAt = (Get-Date).ToString('o'); TimeZone = & $readProp $nsGroup 'timezone'; Error = $null; Collections = @(); Schedules = @(); Partners = @(); Volumes = $null; AllVolumes = $true }
                         try {
                             $toolkit = (Get-Command -Name Get-NSVolume -ErrorAction Stop).Module
                             # The newest snapshot collection matching -Filter: one sorted row, or (on arrays that
@@ -716,14 +716,18 @@ $collector = {
                             }
                             # Volumes per collection, upstream copies (not downstream replicas) apart: a collection with
                             # only downstream replicas belongs to the partner's protection, not this array's.
-                            # Each collection's volumes, for its impacted volumes: online or not, upstream or a replica,
-                            # and when each last replicated.
+                            # Every volume, in a collection or not (AllVolumes), for impacted and unprotected volumes:
+                            # online or not, upstream or a replica, when each last replicated, its used data and connections.
                             $upstreamCount = @{}; $volumeCount = @{}
                             $collectionVolumes = [System.Collections.Generic.List[object]]::new()
                             foreach ($v in @($volumeList)) {
-                                if ($null -eq $v -or -not $v.Collection) { continue }
+                                if ($null -eq $v) { continue }
+                                $collectionVolumes.Add([ordered]@{
+                                    Name = $v.Name; Collection = $v.Collection; Online = $v.Online; ReplicationRole = $v.ReplicationRole
+                                    LastReplicated = $v.LastReplicated; UsedBytes = $v.UsedBytes; Connections = $v.Connections
+                                })
+                                if (-not $v.Collection) { continue }
                                 $vcKey = [string]$v.Collection
-                                $collectionVolumes.Add([ordered]@{ Name = $v.Name; Collection = $vcKey; Online = $v.Online; ReplicationRole = $v.ReplicationRole; LastReplicated = $v.LastReplicated })
                                 $volumeCount[$vcKey] = 1 + [int]$volumeCount[$vcKey]
                                 if ([string]$v.ReplicationRole -notmatch 'downstream') { $upstreamCount[$vcKey] = 1 + [int]$upstreamCount[$vcKey] }
                             }

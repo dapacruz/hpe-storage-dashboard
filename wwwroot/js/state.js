@@ -20,7 +20,7 @@ export const state = {
   // Active alarms panel: built from the status payload (each array's current alarms), so it needs no fetch of its own.
   alarms: { open: false, text: '', hideAcked: false },
   // Protection panel: counts and version from the status payload, collections fetched from /api/protection.
-  protection: { summary: null, open: false, collections: [], errors: [], thresholds: null, loadedVersion: null },
+  protection: { summary: null, open: false, collections: [], errors: [], unprotected: [], thresholds: null, loadedVersion: null },
   // Fleet array-log panel: range, view, text filter, fetched entries, expanded issues.
   alogs: { summary: null, open: false, days: 7, view: 'issues', text: '', entries: [], arrays: [], loadedKey: null, expanded: new Set() },
   // Performance heatmap panel: metric, range, coloring, row order, fetched data.

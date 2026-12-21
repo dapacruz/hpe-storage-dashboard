@@ -36,6 +36,8 @@ HTTP status; a server error without a message body as PowerShell's status line):
     snaperror     the first snapshot collection request fails (503 Service Unavailable)
     snapmissed    the first schedule's newest snapshot collection is 3 hours old (and its replicas no newer)
     protread      every volume collection request fails (503 Service Unavailable), so protection can't be read
+    unprotected   the first online volume in a volume collection that isn't a downstream replica leaves it (in no
+                  volume collection), so it's unprotected
 
 Event, alarm, snapshot collection and volume snapshot times are moved forward by the age of the capture, so the newest recorded
 event always looks recent, entries don't fall out of the dashboard's -LogDays window as the fixtures get older,
@@ -178,9 +180,14 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
         $page
     }
 
-    # vollag and replica on a volume page: the online volumes replicating from the faulted schedule's collection.
+    # vollag and replica on a volume page: the online volumes replicating from the faulted schedule's collection;
+    # unprotected: the first online, non-replica volume in any collection.
     function Set-FixtureVolumeFault {
         param([object[]]$Rows)
+        if ($script:activeFaults -contains 'unprotected') {
+            $leaving = @($Rows | Where-Object -FilterScript { $_.volcoll_name -and $_.online -and "$($_.replication_role)" -notmatch 'downstream' }) | Select-Object -First 1
+            if ($null -ne $leaving) { $leaving.volcoll_name = '' }
+        }
         if (-not ($script:activeFaults -contains 'vollag' -or $script:activeFaults -contains 'replica')) { return }
         $behind = Get-FixtureBehindSchedule
         if ($null -eq $behind) { return }
