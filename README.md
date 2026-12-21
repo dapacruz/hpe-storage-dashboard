@@ -58,7 +58,7 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     sizes to TiB), `conns:0`, `snap:0` (no snapshots), `lag:>6h` (replication lag, in hours unless `m` or `d` is
     given). `freepct:warning` (or `ok`, `critical`) finds the level an array or volume is at now, not a forecast that
     mentions it; `lag:warning` likewise finds volumes whose protection is at warning. `protection:critical` (or
-    `warning`, `"on time"`, `"not read"`, `synchronous`, `new`) searches a volume's protection level, its volume
+    `warning`, `"on time"`, `"not read"`, `synchronous`, `new`, `"can't be judged"`) searches a volume's protection level, its volume
     collection's, as the Protection panel words it (`protectionlevel:` works too); `protection:unprotected` finds
     unprotected volumes (see the [glossary](GLOSSARY.md)): online volumes, not replicas, in no volume collection or
     in one without a snapshot schedule that keeps snapshots (`protection:"no snapshot schedule"` finds the latter); volumes that aren't
@@ -113,6 +113,7 @@ the last detail round.
 | New (gray) | a schedule with no snapshot (or, replicating, no replica) yet isn't judged until its first expected run plus the warning margin, counted from its creation; then amber and red as usual. A collection whose schedules are all new is new. |
 | Synchronous (green when in sync, gray otherwise) | a synchronous-replication collection isn't judged on replication lag: it shows Synchronous with the array's sync state (in sync, out of sync). Its schedules are still judged for missed snapshots, and a missed one makes it amber or red. |
 | Not read (gray, faded) | the round couldn't read the array's protection (a failed request). Its collections keep the level they had when last read, marked stale, and the error is shown; a read failure is never a recovery. Kept across restarts (the cache file holds it). |
+| Can't be judged (gray) | the collection has a snapshot schedule, but none could be judged (incomplete data, or protection cached by an older version): it keeps its last alert level, and nothing is emailed until it is judged; a baseline lists it at that level. |
 | No snapshot schedule (gray) | the collection has no snapshot schedule that keeps snapshots (a synchronous one shows Synchronous instead). |
 
 | Level | When | Parameter |
