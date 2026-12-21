@@ -193,14 +193,20 @@ the detail. Open it from **Executive Summaries** (**Fleet overview**) or the **S
 
 * **Page 1**: tiles (capacity used, data reduction, items to act on, open support cases), **Needs attention** (red:
   act now, amber: plan within 6 months; each line names the arrays, the issue and what to do; NimbleOS updates are
-  grouped by the release offered) and a status grid of every array: capacity, performance, protection, NimbleOS,
+  grouped by the release offered; each volume collection at warning (amber) or critical (red) is a line of its own,
+  naming its array, the collection, why (behind on replication, with a paused or unreachable partner as the cause, or
+  missed snapshots), its impacted volumes and what to do; a silenced one stays listed, marked `Silenced: <reason>,
+  until <date>`, and one whose protection couldn't be read keeps its last judgement, marked `Stale: last judged
+  <date>`) and a status grid of every array: capacity, performance, protection, NimbleOS,
   health, support cases and the recommendation. Array names link to their summaries.
 * **Page 2**: month over month (see below), capacity used and capacity runway (days to full) per array, a
   performance table and latency chart, data reduction per array, and the NimbleOS versions in use.
 * **Levels**: capacity is red when an array is full within 90 days or at `-CriticalPercent`, amber within 180 days or
   at `-WarningPercent`; performance amber from 3 ms average or 10 ms p95 latency or 80% CPU (red from 5 ms, 20 ms or
-  90%); protection (share of data with no snapshot schedule, counting online volumes that aren't replicas) amber
-  from 10%, red from 50%, and n/a ("Replicas only", "Offline only") on an array holding nothing else; NimbleOS amber when a
+  90%); protection is the array's **protection level**: the worse of its share of data with no snapshot schedule
+  (counting online volumes that aren't replicas; amber from 10%, red from 50%) and its worst volume collection
+  (warning amber, critical red), e.g. `1 critical · 12% unprotected`, marked `(stale)` when its protection couldn't
+  be read; n/a ("Replicas only", "Offline only") on an array holding nothing else; NimbleOS amber when a
   newer release is offered (not counting releases on HPE's denied list); health red when the array couldn't be read,
   has a critical alarm or a hardware problem. An InfoSight recommendation typed into an array's notes is listed too.
 * **Month over month**: once a day the fleet's headline figures (capacity, used, saved, IOPS, throughput, unprotected
@@ -255,6 +261,7 @@ Where the figures come from:
 | --- | --- |
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
 | Capacity and performance | Used/free, the growth forecast; performance = the last 30 days (`-SummaryDays`), weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency; average and peak), and spikes. Until 30 days are collected, it says how many days it covers. |
+| Data protection: replication status | The array's volume collections as the [Protection panel](#protection-replication-lag-and-missed-snapshots) judges them. The table's **Replication** column is the worst level of each application's volumes (a volume's is its collection's, or warning alone lagging the rest; `—` with none judged), and under the table a sentence says how many collections need attention, with a row for each one at warning or critical (or never read): partner, why, lag, impacted volumes, and its silence (reason and until date), since a silence stops email only. When the array's protection couldn't be read, each keeps its last judgement, marked stale (`*` in the column, `(stale)` in the rows, and a note with when it was judged). The Word document and the emails' table (Protection, as the fleet grid gives it) show the same. |
 | Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space, counting online volumes that aren't replicas (a replica is protected through its source, an offline volume serves no data); those left out are given under the table. Unprotected data is the [unprotected volumes](#protection-replication-lag-and-missed-snapshots)' share (no snapshot schedule: in no volume collection, or in one without a schedule that keeps snapshots), the same volumes the Protection panel lists. |
 | Key findings: thin provisioning | The volumes' provisioned sizes against the array's capacity, and against capacity x the data reduction ratio. |
 | Key findings: snapshot overhead | The group's snapshot and volume usage (after compression, before deduplication); the application with the most snapshot data and its usual retention. |
@@ -404,6 +411,7 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
 | `tests\Test-ProtectionSchedule.ps1` | Checks the schedule judgement behind replication lag and missed snapshots, with fixed times. |
 | `tests\Test-UnprotectedVolumes.ps1` | Checks which volumes are judged unprotected. |
 | `tests\Test-SummaryProtection.ps1` | Checks which volumes the summary's data protection counts (online, not replicas). |
+| `tests\Test-SummaryReplication.ps1` | Checks the summaries' replication status and the fleet grid's protection level and attention items. |
 | `tests\stubs\` | An empty `HPEStorage` module, so the test also runs where the toolkit isn't installed. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
 | `jsconfig.json`, `types\` | Turns on VS Code's JavaScript checking for `wwwroot\js`. |
@@ -485,8 +493,9 @@ login. It then runs a second dashboard that emails a fake SMTP relay inside the 
 alert email, and a third that drives one array's protection through fixture faults: a missed snapshot on one of a
 collection's two schedules (`snapmissed`), replication from on time to warning to critical (`replbehind`,
 `replcritical`), protection that can't be read (`protread`, and a failed snapshot collection request, `snaperror`,
-rather than reading every snapshot collection) showing Not read with the last level kept and marked stale, and back;
-and restarts it to check the protection version survives a restart. A fourth runs one array with its monitored
+rather than reading every snapshot collection) showing Not read with the last level kept and marked stale, and back,
+with each step's replication status in the array's summary and the fleet summary (protection level, Needs attention,
+and both Word documents still built); and restarts it to check the protection version survives a restart. A fourth runs one array with its monitored
 partner: the partner paused (`partnerpaused`) or unreachable (`partnerdown`), the reason it's behind; impacted
 volumes leaving out offline ones and a member reporting itself a replica (`replica`); one volume lagging the rest of
 an on-time collection (`vollag`); and each volume's lag and protection level in `/api/volumes`. The fixtures also
@@ -509,6 +518,11 @@ snapshots.
 Run `.\tests\Test-SummaryProtection.ps1` after changing the summary's data protection. It checks, on hand-made
 volume lists, that only online volumes that aren't replicas are counted, the rest given under the table, and that
 an array of replicas and offline volumes only has no shares of its own.
+
+Run `.\tests\Test-SummaryReplication.ps1` after changing replication in the summaries. It checks, on hand-made judged
+protection and silences, an array's volume collections worst first (silenced ones marked, Not read ones as last
+judged and stale), the protection table's Replication column, and the fleet grid's protection level (the worse of the
+unprotected share and the worst collection) with an attention item per collection at warning or critical.
 
 ## Deploying from a zip
 

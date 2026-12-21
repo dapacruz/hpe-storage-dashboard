@@ -80,14 +80,8 @@ function Get-FleetArrayStatus {
     }
 
     # Protection
-    $unprotected = if ($prot.available) { [double]$prot.all.unprotected } else { $null }
-    $protLevel = if ($null -eq $unprotected) { 'na' } elseif ($unprotected -ge $FleetUnprotectedCrit) { 'crit' } elseif ($unprotected -ge $FleetUnprotectedWarn) { 'warn' } else { 'ok' }
-    # An array of replicas and offline volumes only (excluded, with no data counted) has nothing of its own to protect.
-    $nothing  = Get-SummaryNothingToProtect -Protection $prot
-    $protText = if ($null -eq $unprotected) { if ($nothing) { $nothing } else { 'Not read' } } elseif ($unprotected -le 0) { 'All protected' } else { '{0} unprotected' -f (Format-SummaryShare $unprotected) }
-    if ($protLevel -in 'crit', 'warn') {
-        & $item $protLevel 'protection' ('{0} of the data ({1} volume{2}) has no snapshot schedule.' -f (Format-SummaryShare $unprotected), $prot.all.unprotectedVolumes, $(if ($prot.all.unprotectedVolumes -ne 1) { 's' } else { '' })) 'Add the volumes to a protection schedule'
-    }
+    $protStatus = Get-FleetProtectionStatus -Summary $s
+    foreach ($i in $protStatus.items) { $items.Add($i) }
 
     # NimbleOS: an update is grouped across arrays (Get-FleetExecutiveSummary); mixed group members are listed per array.
     $osLevel = 'na'; $osText = 'Not read'; $update = $null
@@ -132,7 +126,7 @@ function Get-FleetArrayStatus {
             status         = $s.status
             capacity       = [ordered]@{ level = $capLevel; text = $capText }
             performance    = [ordered]@{ level = $perfLevel; text = $perfText }
-            protection     = [ordered]@{ level = $protLevel; text = $protText; title = $(if ($nothing) { 'No online volumes of its own to protect: replicas are protected through their source volumes, and offline volumes serve no data' }) }
+            protection     = [ordered]@{ level = $protStatus.level; text = $protStatus.text; title = $protStatus.title }
             software       = [ordered]@{ level = $osLevel; text = $osText }
             health         = [ordered]@{ level = $healthLevel; text = $healthText }
             cases          = $s.support.cases
@@ -158,6 +152,94 @@ function Get-FleetArrayStatus {
         items  = $items.ToArray()
         update = $update
     }
+}
+
+# One array's protection level in the status grid, and the attention items it raises: the worse of its share of
+# unprotected data (amber from $FleetUnprotectedWarn%, red from $FleetUnprotectedCrit%) and its worst volume
+# collection (protection.replication, Get-SummaryReplication), either one alone when the other isn't known. Every
+# volume collection at warning or critical is an item of its own, naming it and what to do; a silenced one stays
+# listed (a silence stops email only) and a stale one too, each marked in its note. Returns { level, text, title, items }.
+function Get-FleetProtectionStatus {
+    param($Summary)
+
+    $s = $Summary; $prot = $s.protection
+    $repl = Get-FieldValue -Object $prot -Name 'replication'
+    $items = [System.Collections.Generic.List[object]]::new()
+    $item = {
+        param([string]$Level, [string]$Issue, [string]$Action, [string]$Collection, [string]$Note)
+        $i = [ordered]@{ level = $Level; area = 'protection'; arrays = @([ordered]@{ name = $s.array; group = $s.group }); issue = $Issue; action = $Action }
+        if ($Collection) { $i.collection = $Collection; $i.note = $(if ($Note) { $Note } else { $null }) }
+        $items.Add($i)
+    }
+
+    $unprotected = if ($prot.available) { [double]$prot.all.unprotected } else { $null }
+    $shareLevel = if ($null -eq $unprotected) { 'na' } elseif ($unprotected -ge $script:FleetUnprotectedCrit) { 'crit' } elseif ($unprotected -ge $script:FleetUnprotectedWarn) { 'warn' } else { 'ok' }
+    if ($shareLevel -in 'crit', 'warn') {
+        & $item $shareLevel ('{0} of the data ({1} volume{2}) has no snapshot schedule.' -f (Format-SummaryShare $unprotected), $prot.all.unprotectedVolumes, $(if ($prot.all.unprotectedVolumes -ne 1) { 's' } else { '' })) 'Add the volumes to a protection schedule'
+    }
+    $replLevel = if ($null -ne $repl -and $repl.available) { $repl.level } else { 'na' }
+    $rank  = @{ crit = 0; warn = 1; ok = 2; na = 3 }
+    $level = if ($rank[$replLevel] -lt $rank[$shareLevel]) { $replLevel } else { $shareLevel }
+
+    $critical = 0; $warning = 0; $stale = $false
+    if ($replLevel -ne 'na') {
+        $critical = $repl.counts.critical; $warning = $repl.counts.warning; $stale = $repl.stale
+        foreach ($c in @($repl.collections | Where-Object -FilterScript { $_.level -in 'critical', 'warning' })) {
+            $partner = if ($c.partner) { $c.partner } else { 'its partner' }
+            $interval = if ($c.intervalText) { ', against every {0}' -f $c.intervalText } else { '' }
+            if ($c.reason -eq 'missed snapshots') {
+                $issue  = 'Volume collection {0} missed snapshots: {1}{2}.' -f $c.name, $(if ($c.lagText) { "the newest is $($c.lagText) old" } else { 'none taken yet' }), $interval
+                $action = 'Check the collection''s snapshot schedule'
+            }
+            else {
+                $issue = 'Volume collection {0} is behind on replication to {1}: {2}{3}.' -f $c.name, $partner, $(if ($c.lagText) { "last replicated $($c.lagText) ago" } else { 'nothing replicated yet' }), $interval
+                $action = switch ($c.reason) {
+                    'behind: partner paused' { $issue += ' The partner is paused.'; "Resume replication to $partner" }
+                    'behind: partner unreachable' { $issue += ' The partner is unreachable.'; "Check the replication link to $partner" }
+                    'behind: partner array down' { $issue += ' The partner array can''t be read here either.'; "Check $partner" }
+                    default { "Check replication to $partner" }
+                }
+            }
+            if ($c.impacted) { $issue += ' {0} impacted volume{1}.' -f $c.impacted, $(if ($c.impacted -ne 1) { 's' } else { '' }) }
+            $notes = @(
+                if ($null -ne $c.silence) {
+                    $until = [datetime]::MinValue
+                    $untilText = if ([datetime]::TryParseExact([string]$c.silence.untilDate, 'yyyy-MM-dd', $script:invariant, 'None', [ref]$until)) { $until.ToString('d MMM yyyy', $script:invariant) } else { [string]$c.silence.untilDate }
+                    'Silenced: {0}, until {1}.' -f $c.silence.reason, $untilText
+                }
+                if ($c.stale) {
+                    'Stale: last judged {0}.' -f $(if ($null -ne $c.judgedAt) { [DateTimeOffset]::FromUnixTimeSeconds([long]$c.judgedAt).ToLocalTime().ToString('d MMM yyyy HH:mm', $script:invariant) } else { 'before the last collection' })
+                }
+            )
+            & $item $(if ($c.level -eq 'critical') { 'crit' } else { 'warn' }) $issue $action $c.name ($notes -join ' ')
+        }
+    }
+
+    # An array of replicas and offline volumes only (excluded, with no data counted) has nothing of its own to protect.
+    $nothing = Get-SummaryNothingToProtect -Protection $prot
+    $parts = @(
+        if ($critical) { "$critical critical" }
+        if ($warning) { "$warning warning" }
+        if ($null -ne $unprotected -and $unprotected -gt 0) { '{0} unprotected' -f (Format-SummaryShare $unprotected) }
+    )
+    # All protected only when the share is known: collections on time say nothing of volumes with no schedule.
+    # Nor when no collection could be judged yet: then only the schedules are known.
+    $text = if ($parts.Count) { $parts -join ' · ' }
+        elseif ($null -ne $unprotected -and $replLevel -eq 'na' -and $null -ne $repl -and -not $repl.available) { 'None unprotected · replication not read' }
+        elseif ($null -ne $unprotected) { 'All protected' }
+        elseif ($nothing) { $nothing }
+        elseif ($replLevel -eq 'ok') { 'Collections on time' }
+        else { 'Not read' }
+    if ($stale) { $text += ' (stale)' }
+    $title = @(
+        'The worse of unprotected data and the worst volume collection'
+        if ($null -ne $unprotected) { '{0} of the data has no snapshot schedule' -f (Format-SummaryCoverage $unprotected) }
+        elseif ($nothing) { 'No online volumes of its own to protect: replicas are protected through their source volumes, and offline volumes serve no data' }
+        if ($replLevel -ne 'na') { $repl.text.TrimEnd('.') }
+        elseif ($null -ne $repl -and -not $repl.available) { $repl.reason.TrimEnd('.') }
+        if ($stale) { 'Stale: protection couldn''t be read in the last collection, so collections are as last judged' }
+    ) -join '. '
+    [ordered]@{ level = $level; text = $text; title = $title + '.'; items = $items.ToArray() }
 }
 
 # The fleet summary. -Summaries: the arrays' summaries when they're already built. -IncludeArrays adds them to the
@@ -190,7 +272,7 @@ function Get-FleetExecutiveSummary {
     }
     $levelRank = @{ crit = 0; warn = 1 }
     $areaRank  = @{ health = 0; capacity = 1; performance = 2; protection = 3; software = 4; recommendation = 5 }
-    $attention = @($items | Sort-Object -Property { $levelRank[$_.level] }, { $areaRank[$_.area] }, { $_.arrays[0].group })
+    $attention = @($items | Sort-Object -Stable -Property { $levelRank[$_.level] }, { $areaRank[$_.area] }, { $_.arrays[0].group })
     $flagged   = @($attention | ForEach-Object -Process { $_.arrays } | ForEach-Object -Process { $_.name } | Sort-Object -Unique)
     $quiet     = @($rows | Where-Object -FilterScript { $flagged -notcontains $_.array } | ForEach-Object -Process { $_.group })
 
@@ -260,6 +342,11 @@ function Get-FleetExecutiveSummary {
             arrays             = $withProt.Count
             unprotectedPct     = if ($protBytes -gt 0) { $unprotBytes / $protBytes * 100 } else { $null }
             unprotectedVolumes = $unprotVolumes
+            # Volume collections at warning and critical (as last judged where protection couldn't be read), and how
+            # many of those are silenced.
+            critical           = [int](& $sum @($Summaries | ForEach-Object -Process { if ($_.protection.replication.available) { $_.protection.replication.counts.critical } }))
+            warning            = [int](& $sum @($Summaries | ForEach-Object -Process { if ($_.protection.replication.available) { $_.protection.replication.counts.warning } }))
+            silenced           = [int](& $sum @($Summaries | ForEach-Object -Process { if ($_.protection.replication.available) { $_.protection.replication.counts.silenced } }))
         }
         software    = [ordered]@{
             versions = $versions
@@ -526,6 +613,7 @@ function New-FleetSummaryDocx {
         }
         $runs += New-DocxRun -Text ": $($a.issue) "
         $runs += New-DocxRun -Text "$([char]0x2192) $($a.action)" -Bold -Color $c.Accent
+        if ($a['note']) { $runs += New-DocxRun -Text " $($a['note'])" -Color $c.Muted -Size 9 }
         [void]$body.Append((New-DocxParagraph -After 3 -Runs $runs))
     }
     if (@($f.attention.quiet).Count) {
@@ -707,8 +795,8 @@ function Get-FleetLegend {
     param($Fleet)
     $t = $Fleet.thresholds
     ('Red: act now. Amber: plan. Capacity: red when full within {0} days or at the critical free space, amber within {1} days or at the warning level. ' +
-     'Performance: average latency (business hours); amber from {2} ms average, {3} ms p95 or 80% CPU. Protection: share of data with no snapshot ' +
-     'schedule, counting online volumes that aren''t replicas; amber from {4}%, red from {5}%. NimbleOS: amber when a newer release is offered. Health: red when the array couldn''t be read, ' +
+     'Performance: average latency (business hours); amber from {2} ms average, {3} ms p95 or 80% CPU. Protection: the worse of the share of data with no snapshot ' +
+     'schedule (counting online volumes that aren''t replicas; amber from {4}%, red from {5}%) and the worst volume collection (critical or warning: behind on replication or missed snapshots). NimbleOS: amber when a newer release is offered. Health: red when the array couldn''t be read, ' +
      'has a critical alarm or a hardware problem.') -f $t.runwayCritDays, $t.runwayWarnDays, ($t.latencyAvgUs / 1000), ($t.latencyP95Us / 1000), $t.unprotectedWarn, $t.unprotectedCrit
 }
 
