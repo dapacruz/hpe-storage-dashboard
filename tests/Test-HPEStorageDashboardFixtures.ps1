@@ -1327,8 +1327,14 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
         Assert-That -Condition ($null -eq (Get-CollectionSilence)) -Message 'A silence still holds after its collection recovered'
 
         # An expired silence on a collection still at warning: one email saying so, then nothing more.
+        # The silence's date is the day asked for, and the dialog's dates are this server's (the browser may be elsewhere).
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).ToString('yyyy-MM-dd') }
+        Assert-That -Condition ($r.StatusCode -eq 200 -and (Get-CollectionSilence).untilDate -eq (Get-Date).ToString('yyyy-MM-dd')) -Message "A silence until today shows until '$((Get-CollectionSilence).untilDate)', expected $((Get-Date).ToString('yyyy-MM-dd'))"
+        $dates = (Get-Api -Path '/api/protection').silenceDates
+        $want = @(0, 30, 90 | ForEach-Object -Process { (Get-Date).AddDays($_).ToString('yyyy-MM-dd') }) -join ','
+        Assert-That -Condition ("$($dates.today),$($dates.default),$($dates.max)" -eq $want) -Message "/api/protection gives silence dates '$($dates.today),$($dates.default),$($dates.max)', expected $want"
         $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).AddDays(5).ToString('yyyy-MM-dd') }
-        Assert-That -Condition ($r.StatusCode -eq 200) -Message "Setting a silence with an until answered $($r.StatusCode): $($r.Content)"
+        Assert-That -Condition ($r.StatusCode -eq 200 -and (Get-CollectionSilence).untilDate -eq (Get-Date).AddDays(5).ToString('yyyy-MM-dd')) -Message "Setting a silence with an until answered $($r.StatusCode) ($((Get-CollectionSilence).untilDate)): $($r.Content)"
         Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced again' -Steps @(@{ Faults = @('replbehind'); Change = $null })
         Stop-FixtureDashboard -Dashboard $dashboard
         $silenceFile = Join-Path -Path $silenceWork -ChildPath 'silences.json'

@@ -178,10 +178,14 @@ export function renderProtectionList() {
   if (failed.length) info.textContent = `Couldn't read protection from ${failed.map(e => e.array).join(', ')}.`;
 }
 
-// "Silenced: Partner array being moved, until 1/20/2027".
-export const silenceText = s => `Silenced: ${s.reason}, until ${new Date(s.until * 1000).toLocaleDateString()}`;
+// A yyyy-mm-dd date as this browser writes dates (1/20/2027), the same day wherever the browser is.
+const dayText = ymd => { const [y, m, d] = ymd.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(); };
 
-// A date input's value (yyyy-mm-dd, local) for today plus some days.
+// "Silenced: Partner array being moved, until 1/20/2027": the day asked for, as the server keeps it.
+export const silenceText = s => `Silenced: ${s.reason}, until ${s.untilDate ? dayText(s.untilDate) : new Date(s.until * 1000).toLocaleDateString()}`;
+
+// A date input's value (yyyy-mm-dd, this browser's) for today plus some days: used only when the server didn't
+// give its own dates.
 function dateValue(days) {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -198,7 +202,8 @@ async function postSilence(body) {
   return res.json();
 }
 
-// Opens the Silence dialog for a collection: reason empty, until 30 days from today (at most 90).
+// Opens the Silence dialog for a collection: reason empty, until 30 days from today (at most 90), by the server's
+// calendar, which decides what it accepts.
 function openSilenceDialog(c) {
   silencing = c;
   const dlg = /** @type {HTMLDialogElement} */ ($('silDialog'));
@@ -206,9 +211,10 @@ function openSilenceDialog(c) {
   const reason = /** @type {HTMLInputElement} */ ($('silReason'));
   const until = /** @type {HTMLInputElement} */ ($('silUntil'));
   reason.value = '';
-  until.min = dateValue(0);
-  until.max = dateValue(90);
-  until.value = dateValue(30);
+  const days = state.protection.silenceDates;
+  until.min = days ? days.today : dateValue(0);
+  until.max = days ? days.max : dateValue(90);
+  until.value = days ? days.default : dateValue(30);
   $('silStatus').textContent = '';
   $('silStatus').className = 'sumstatus';
   dlg.showModal();
@@ -270,6 +276,7 @@ export async function loadProtection(force) {
     p.collections = d.collections || [];
     p.errors = d.errors || [];
     p.thresholds = d.thresholds || null;
+    p.silenceDates = d.silenceDates || null;
     p.loadedVersion = version;
   } catch (e) {
     p.collections = []; p.errors = [];

@@ -65,6 +65,19 @@ function ConvertTo-SilenceUntil {
     [DateTimeOffset]::new($day.Date.AddDays(1).AddSeconds(-1)).ToUnixTimeSeconds()
 }
 
+# The dates the Silence dialog offers, this server's (yyyy-MM-dd): today (the earliest), the default and the latest.
+function Get-SilenceDateRange {
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param()
+    $today = (Get-Date).Date
+    [ordered]@{
+        today   = $today.ToString('yyyy-MM-dd')
+        default = $today.AddDays($script:SilenceDefaultDays).ToString('yyyy-MM-dd')
+        max     = $today.AddDays($script:SilenceMaxDays).ToString('yyyy-MM-dd')
+    }
+}
+
 # Silences one volume collection's protection alerts with a reason, until a date (ConvertTo-SilenceUntil), replacing
 # any silence it had, and records it in the event timeline. Throws an ArgumentException for a request it refuses: no
 # reason, a bad until, or a collection the fleet's protection doesn't list. Returns the silence.

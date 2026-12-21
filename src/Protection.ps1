@@ -448,8 +448,9 @@ function Get-VolumeProtection {
 }
 
 # The /api/protection JSON: Get-FleetProtection, its version that of the summary (Get-ProtectionSummary), with each
-# silenced collection's silence ({ reason, until, set }; one past its until still holds until the collection is next
-# judged, Update-ProtectionEvent).
+# silenced collection's silence ({ reason, until, untilDate, set }; one past its until still holds until the
+# collection is next judged, Update-ProtectionEvent), and the Silence dialog's dates (Get-SilenceDateRange). Dates are
+# this server's (yyyy-MM-dd), so the page shows the day asked for wherever the browser is.
 function Get-ProtectionJson {
     [CmdletBinding()]
     [OutputType([string])]
@@ -458,24 +459,28 @@ function Get-ProtectionJson {
     $value = [ordered]@{}
     foreach ($key in $fleet.Keys) { $value[$key] = $fleet[$key] }
     $value.version = Get-ProtectionVersion -Fleet $fleet
+    $value.silenceDates = Get-SilenceDateRange
     $value.collections = @(foreach ($c in $fleet.collections) {
         $silence = Get-Silence -Array $c.array -Kind 'protection' -Subject $c.name
         if ($null -eq $silence) { $c; continue }
         $copy = [ordered]@{}
         foreach ($key in $c.Keys) { $copy[$key] = $c[$key] }
-        $copy.silence = [ordered]@{ reason = $silence.reason; until = $silence.until; set = $silence.set }
+        $copy.silence = [ordered]@{
+            reason = $silence.reason; until = $silence.until; set = $silence.set
+            untilDate = [DateTimeOffset]::FromUnixTimeSeconds($silence.until).LocalDateTime.ToString('yyyy-MM-dd')
+        }
         $copy
     })
     $value | ConvertTo-Json -Depth 6 -Compress
 }
 
-# The version the page refetches /api/protection by: what was judged, and the silences.
+# The version the page refetches /api/protection by: what was judged, the silences, and today's date (so a page left
+# open past midnight gets the Silence dialog's new dates).
 function Get-ProtectionVersion {
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)] $Fleet)
-    $silenced = Get-SilenceVersion
-    if ($silenced) { '{0}-{1}' -f $Fleet.version, $silenced } else { $Fleet.version }
+    @($Fleet.version, (Get-SilenceVersion), (Get-Date).ToString('yyyyMMdd')) -join '-'
 }
 
 # The fleet's protection for the status poll: how many volume collections are at warning and critical, and a
