@@ -67,7 +67,7 @@ function Get-VolumeWindow {
 # Each volume's used space (as the Used column shows it) in 3-hour slots over -ForecastDays (at most 90 days), for the sparkline
 # under it, like the arrays' used-space sparkline. A slot holds the last value read in it; NaN where it has none.
 # Saved to -VolumeUsedFile every round, so a restart keeps it. Saved and sent in MiB (whole numbers) to keep
-# 1,600 volumes x 240 slots to ~2.5 MB; the page multiplies it back.
+# 1,600 volumes x 240 slots to ~2.5 MB (30 days); the page multiplies it back.
 
 $VolumeUsedSlotSeconds = 10800
 $VolumeUsedSlots       = [math]::Min($ForecastDays, 90) * 8    # 3-hour slots, fine enough to show fast growth; capped at 90 days
