@@ -86,6 +86,12 @@
       <span class="summary" id="protSummary">No volume collections judged yet</span>
     </button></h2>
     <div class="events-body" id="protBody"><div class="events-inner">
+      <div class="events-tools">
+        <search class="panel-filter" aria-label="Protection filter">
+        <input type="search" id="protFilter" placeholder="Filter protection: array, collection, level, volume (regex, ! = not)…"
+               spellcheck="false" autocomplete="off" aria-label="Filter volume collections and unprotected volumes by regular expression">
+        </search>
+      </div>
       <ul class="events-list prot-list" id="protList"></ul>
       <div class="alarms-info" id="protInfo"></div>
     </div>

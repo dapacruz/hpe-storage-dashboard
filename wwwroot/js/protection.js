@@ -2,16 +2,17 @@
 // Every volume collection the arrays judge (from /api/protection), worst first: its array, partner (and its health:
 // paused, unreachable), replication lag or missed snapshots, level (or Not read, Synchronous, new), and impacted
 // volumes. The status payload carries the counts and a version; the list is fetched when the version changes.
-// The header counts the whole fleet (like the tiles); the list follows the global filter, and is drawn only while
-// the panel is open (opening it draws it from what was already fetched). Each row can be silenced (its email
-// stopped, with a reason, until a date; see the Silence dialog) and a silenced row says so and can be unsilenced.
+// The header counts the whole fleet (like the tiles); the list follows the global filter and its own filter box, and
+// is drawn only while the panel is open (opening it draws it from what was already fetched). Each row can be silenced
+// (its email stopped, with a reason, until a date; see the Silence dialog) and a silenced row says so and can be
+// unsilenced.
 // Each array with unprotected volumes (online, not replicas, no snapshot schedule; see GLOSSARY.md) has a row listing
 // them, after the collections at warning and critical.
 import { $, FAILED, STATUS_LABEL, addReason, durationText, el, size } from './format.js';
 import { searchFor } from './search.js';
 import { showVolumesFor } from './table.js';
 import { state } from './state.js';
-import { inScope } from './filters.js';
+import { compileFilter, inScope, passes } from './filters.js';
 import { openArrayDetail } from './detail.js';
 import { showError } from './ui.js';
 
@@ -142,15 +143,29 @@ function levelDot(cls, label) {
   return dot;
 }
 
+// What the panel's filter box matches in each kind of row.
+const collectionFields = c => [c.array, c.name, c.partner, (LEVEL[c.level] || LEVEL.none).word, protectionText(c), protectionReason(c),
+  partnerText(c), ...(c.impacted || []).map(v => v.name), c.stale ? 'last known' : ''];
+const unprotectedFields = a => [a.array, 'unprotected', 'no snapshot schedule', ...a.volumes.flatMap(v => [v.name, v.reason]), a.stale ? 'last known' : ''];
+
 export function renderProtectionList() {
   const ul = $('protList'), info = $('protInfo');
   ul.replaceChildren(); info.replaceChildren();
+  const tf = compileFilter(state.protection.text);
+  const input = $('protFilter');
+  input.classList.toggle('invalid', !!(tf && tf.error));
+  input.title = tf && tf.error ? 'Invalid regex, matching literally: ' + tf.error
+                               : 'Matches array, volume collection, partner, level, reason, partner health and impacted or unprotected volume names; "last known" matches stale rows. Prefix with ! to exclude.';
   const all = state.protection.collections;
-  const list = all.filter(c => inScope(c.array));    // the server sends them worst first
+  const scoped = all.filter(c => inScope(c.array));    // the server sends them worst first
+  const list = tf ? scoped.filter(c => passes(tf, collectionFields(c))) : scoped;
   const arrays = state.protection.unprotected.filter(a => inScope(a.array));
-  const unprotected = arrays.filter(a => a.volumes.length);
+  const scopedUnprotected = arrays.filter(a => a.volumes.length);
+  const unprotected = tf ? scopedUnprotected.filter(a => passes(tf, unprotectedFields(a))) : scopedUnprotected;
   if (!list.length && !unprotected.length) {
-    ul.append(el('li', 'events-empty', state.global && all.length ? 'No volume collections on the filtered arrays.' : 'No volume collections judged yet.'));
+    const why = tf && (scoped.length || scopedUnprotected.length) ? 'No volume collections match the filter.'
+              : state.global && all.length ? 'No volume collections on the filtered arrays.' : 'No volume collections judged yet.';
+    ul.append(el('li', 'events-empty', why));
   }
   // Unprotected volumes go after the collections at warning and critical (a standing gap, not a late schedule).
   ul.append(...list.filter(late).map(collectionRow), ...unprotected.map(unprotectedRow), ...list.filter(c => !late(c)).map(collectionRow));

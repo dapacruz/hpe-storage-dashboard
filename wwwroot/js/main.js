@@ -6,7 +6,7 @@ import { closeFilterPopover, compileFilter, openAtPress, renderScopebar, setColu
 import { fitColumns, loadVolumes, renderHead, renderRows, setTableView, updateFitNote } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles, renderVolumePerf, updateIcon } from './tiles.js';
 import { renderAlarmsHead, renderAlarmsList } from './alarms.js';
-import { initSilenceDialog, loadProtection, renderProtectionHead } from './protection.js';
+import { initSilenceDialog, loadProtection, renderProtectionHead, renderProtectionList } from './protection.js';
 import { loadEvents, renderEventsHead, renderEventsList } from './events.js';
 import { loadLogs, renderLogsHead, renderLogsList } from './logs.js';
 import { loadPerfMap, renderPerfHead, renderPerfMap, savePerfPrefs } from './perf.js';
@@ -108,6 +108,9 @@ export function wireEvents() {
     try { localStorage.setItem('hpeDashProtectionOpen', state.protection.open ? '1' : '0'); } catch { /* ignore */ }
     renderProtectionHead();
   });
+  const prf = $('protFilter');
+  prf.addEventListener('input', () => { state.protection.text = prf.value; renderProtectionList(); });
+  prf.addEventListener('keydown', e => { if (e.key === 'Escape') { prf.value = ''; state.protection.text = ''; renderProtectionList(); } });
   initSilenceDialog();
 
   try { state.events.open = localStorage.getItem('hpeDashEventsOpen') === '1'; } catch { /* storage unavailable */ }
@@ -182,7 +185,7 @@ export function wireEvents() {
   pf.addEventListener('input', () => { state.perf.text = pf.value; applyPerfFilter(); });
   pf.addEventListener('keydown', e => { if (e.key === 'Escape') { pf.value = ''; state.perf.text = ''; applyPerfFilter(); } });
 
-  for (const id of ['globalFilter', 'alarmsFilter', 'eventsFilter', 'alogsFilter', 'pmapFilter']) withClearButton($(id));
+  for (const id of ['globalFilter', 'alarmsFilter', 'protFilter', 'eventsFilter', 'alogsFilter', 'pmapFilter']) withClearButton($(id));
   const gf = $('globalFilter');
   gf.addEventListener('input', () => setGlobalFilter(gf.value, true));
   gf.addEventListener('keydown', e => { if (e.key === 'Escape') setGlobalFilter(''); });
