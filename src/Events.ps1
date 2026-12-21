@@ -32,6 +32,9 @@ $protectionAlerts = @{
     emailedVolumes = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     unprotected    = [System.Collections.Generic.Dictionary[string, string[]]]::new([System.StringComparer]::OrdinalIgnoreCase)
 }
+# What each queued protection event's subject was emailed as before it (Register-EmailedEvent), by the event
+# itself, for Undo-EmailedEvent; forgotten with the event.
+$emailedBefore = [System.Runtime.CompilerServices.ConditionalWeakTable[object, object]]::new()
 # Arrays whose baseline email is queued but not sent yet: marked in baseline once it is, so a restart before then
 # sends it.
 $protectionBaselineQueued = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -126,19 +129,24 @@ function Add-NotificationEvent {
             Register-EmailedEvent -Entry $Entry -Now $now
             return
         }
+        # The same text for an array isn't emailed again within -NotifyRepeatMinutes, except protection: recorded on
+        # changes only, so each one is news, and holding one back would leave the last email saying the opposite.
         $key = '{0}|{1}' -f $Entry.array, $Entry.text
-        if ($NotifyRepeatMinutes -gt 0 -and $n.Recent.ContainsKey($key) -and ($now - $n.Recent[$key]).TotalMinutes -lt $NotifyRepeatMinutes) { return }
+        if ($Entry.kind -ne 'protection' -and $NotifyRepeatMinutes -gt 0 -and $n.Recent.ContainsKey($key) -and ($now - $n.Recent[$key]).TotalMinutes -lt $NotifyRepeatMinutes) { return }
         $n.Recent[$key] = $now
         Register-EmailedEvent -Entry $Entry -Now $now
         $n.Queue.Add($Entry)
         # At most 200 waiting (the relay down a long time): the oldest go first, baseline emails last, since nothing
         # would queue them again. Not those in a send in progress (Send-PendingNotification removes them when sent).
+        # One dropped was never emailed after all (Undo-EmailedEvent).
         while ($n.Queue.Count -gt 200) {
             $sending = if ($null -ne $n.Pending) { $n.Pending.Items } else { @() }
             $drop = @($n.Queue | Where-Object -FilterScript { $sending -notcontains $_ })
             $oldest = @($drop | Where-Object -FilterScript { -not (Get-FieldValue -Object $_ -Name 'baseline') }) + $drop | Select-Object -First 1
             if ($null -eq $oldest) { break }
-            [void]$n.Queue.Remove($oldest)
+            $at = $n.Queue.IndexOf($oldest)
+            $n.Queue.RemoveAt($at)
+            Undo-EmailedEvent -Entry $oldest -Later @($n.Queue | Select-Object -Skip $at)
         }
     }
     catch { Write-DashboardLog -Level Warning -Message "Notification queueing failed: $($_.Exception.Message)" }
@@ -174,11 +182,42 @@ function Register-EmailedEvent {
     param($Entry, [datetime]$Now)
     $alert = Get-ProtectionAlertKey -Entry $Entry
     if ($null -ne $alert) {
+        # What was emailed before, for Undo-EmailedEvent.
+        $before = $null
+        [void]$alert.Emailed.TryGetValue($alert.Key, [ref]$before)
+        $script:emailedBefore.AddOrUpdate($Entry, [pscustomobject]@{ Level = $before })
         if ($Entry.level -eq 'ok') { [void]$alert.Emailed.Remove($alert.Key) }
-        else { $alert.Emailed[$alert.Key] = if ($Entry.level -eq 'crit') { 'critical' } else { 'warning' } }
+        else { $alert.Emailed[$alert.Key] = Get-EmailedLevel -Entry $Entry }
         $script:eventsDirty = $true
     }
     elseif ($Entry.level -ne 'ok') { $script:notify.Notified[$Entry.array] = $Now }
+}
+
+# The level a protection event records as emailed: critical or warning ($null for a recovery, which ends it).
+function Get-EmailedLevel {
+    param($Entry)
+    switch ($Entry.level) { 'crit' { 'critical' } 'ok' { $null } default { 'warning' } }
+}
+
+# Takes back Register-EmailedEvent for a protection event dropped from the queue unsent (-Later: the events queued
+# after it). When a later one is about the same volume collection or volume, it still decides what is emailed, and
+# takes over what was emailed before the dropped one (for when it is dropped too). Otherwise what was emailed before
+# it is what was emailed, unless something since changed it.
+function Undo-EmailedEvent {
+    param($Entry, [object[]]$Later = @())
+    $alert = Get-ProtectionAlertKey -Entry $Entry
+    $kept  = $null
+    if ($null -eq $alert -or -not $script:emailedBefore.TryGetValue($Entry, [ref]$kept)) { return }
+    $next = $Later | Where-Object -FilterScript {
+        $other = Get-ProtectionAlertKey -Entry $_
+        $null -ne $other -and [object]::ReferenceEquals($other.Emailed, $alert.Emailed) -and $other.Key -eq $alert.Key -and $script:emailedBefore.TryGetValue($_, [ref]$null)
+    } | Select-Object -First 1
+    if ($null -ne $next) { $script:emailedBefore.AddOrUpdate($next, $kept); return }
+    $now = $null
+    [void]$alert.Emailed.TryGetValue($alert.Key, [ref]$now)
+    if ($now -ne (Get-EmailedLevel -Entry $Entry)) { return }
+    if ($null -eq $kept.Level) { [void]$alert.Emailed.Remove($alert.Key) } else { $alert.Emailed[$alert.Key] = $kept.Level }
+    $script:eventsDirty = $true
 }
 
 function Get-NotificationUrl {
@@ -631,7 +670,17 @@ function Update-ProtectionEvent {
                     -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))
             }
         }
-        if ($changed) {
+        # Late, then no snapshot schedule (deleted, or set to keep no snapshots): not judged any more, but not back on
+        # time either. A warning, emailed (its silence, about being late, ends first); its volumes are unprotected and
+        # alerted on their own. It isn't emailed as late any more, so a later recovery isn't news.
+        if ($changed -and $c.level -eq 'none') {
+            if ($null -ne $silence) { $null = Remove-Silence -Array $c.array -Subject $c.name -Why unscheduled; $silence = $null }
+            Add-DashboardEvent -Array $c.array -Kind protection -Level warn `
+                -Text ('{0}: {1} -> no snapshot schedule (its volumes are unprotected)' -f $c.name, $levelName[$old]) `
+                -Subject $c.name -NoNotify:($baselineArrays.Contains([string]$c.array))
+            if ($script:protectionAlerts.emailed.Remove($key)) { $script:eventsDirty = $true }
+        }
+        elseif ($changed) {
             Add-DashboardEvent -Array $c.array -Kind protection -Level $(if ($new -eq 'ok') { 'ok' } else { ConvertTo-EventLevel -Severity $new }) `
                 -Text ('{0}: {1} -> {2}{3}{4}' -f $c.name, $levelName[$old], $levelName[$new], (& $reasonText $c $new), $(if ($expired) { ' (silence expired)' } else { '' })) `
                 -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))

@@ -115,14 +115,14 @@ function Set-Silence {
 }
 
 # Ends a volume collection's silence. -Why says why, in the event timeline ('by hand', 'expired', 'recovered', 'gone':
-# the collection is no longer there), unless -NoRecord (another event already says so). Returns whether it had one.
+# the collection is no longer there, 'unscheduled': it has no snapshot schedule any more), unless -NoRecord (another event already says so). Returns whether it had one.
 function Remove-Silence {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([bool])]
     param(
         [Parameter(Mandatory)] [string]$Array,
         [Parameter(Mandatory)] [string]$Subject,
-        [ValidateSet('by hand', 'expired', 'recovered', 'gone')] [string]$Why = 'by hand',
+        [ValidateSet('by hand', 'expired', 'recovered', 'gone', 'unscheduled')] [string]$Why = 'by hand',
         [switch]$NoRecord
     )
 
@@ -139,6 +139,7 @@ function Remove-Silence {
                 'expired' { '{0}: silence expired' -f $silence.subject }
                 'recovered' { '{0}: silence ended, back on time' -f $silence.subject }
                 'gone' { '{0}: silence ended, the volume collection is gone' -f $silence.subject }
+                'unscheduled' { '{0}: silence ended, no snapshot schedule' -f $silence.subject }
             })
     }
     $true
