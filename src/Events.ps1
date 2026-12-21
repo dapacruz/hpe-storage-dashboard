@@ -64,8 +64,8 @@ if ($SmtpServer -or $MailTo) {
         try { [void][System.Net.Mail.MailAddress]::new($address) } catch { throw "-MailTo: '$address' is not a valid email address." }
     }
     # Not given: every kind. Given empty: none.
-    $kinds = if ($null -eq $NotifyKinds) { @($EventKinds) }
-             else { @($NotifyKinds | ForEach-Object -Process { $_ -split '[,;\s]+' } | Where-Object -FilterScript { $_ } | ForEach-Object -Process { $_.ToLowerInvariant() }) }
+    $kinds = @(if ($null -eq $NotifyKinds) { $EventKinds }
+               else { $NotifyKinds | ForEach-Object -Process { $_ -split '[,;\s]+' } | Where-Object -FilterScript { $_ } | ForEach-Object -Process { $_.ToLowerInvariant() } })
     $badKinds = @($kinds | Where-Object -FilterScript { $_ -notin $EventKinds })
     if ($badKinds.Count) { throw "-NotifyKinds: unknown kind(s) $($badKinds -join ', '). Use $($EventKinds -join ', ')." }
 

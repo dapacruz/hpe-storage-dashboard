@@ -204,7 +204,8 @@ function Merge-LastGoodData {
 
                 foreach ($field in $script:LastGoodFields) { $row.$field = Get-FieldValue -Object $old -Name $field }
                 # Older cache files may lack these; keep their types as a fresh row has them.
-                $row.Alarms        = if ($null -ne $row.Alarms) { @($row.Alarms) } else { @() }
+                # @() outside: an if's output is unrolled, so one alarm would be a lone object and none $null.
+                $row.Alarms        = @(if ($null -ne $row.Alarms) { $row.Alarms })
                 $row.AlarmCount    = [int]$row.AlarmCount
                 $row.AlarmTotal    = [int]$row.AlarmTotal
                 $row.AlarmsAll     = [bool]$row.AlarmsAll
