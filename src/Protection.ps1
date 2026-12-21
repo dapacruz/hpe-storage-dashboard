@@ -142,6 +142,19 @@ function Get-ScheduleRun {
     $null
 }
 
+# Whether a protection schedule takes snapshots that protect anything: it has a period, and keeps at least one
+# snapshot (Retain, num_retain; schedules read before it was kept count). One that keeps none is no snapshot schedule:
+# its collection's volumes are unprotected, and it isn't judged.
+function Test-SnapshotSchedule {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [object]$Schedule)
+    $unit   = [string](Get-FieldValue -Object $Schedule -Name 'PeriodUnit')
+    $retain = Get-FieldValue -Object $Schedule -Name 'Retain'
+    [double](Get-FieldValue -Object $Schedule -Name 'Period') -gt 0 -and $script:ScheduleUnitSeconds.ContainsKey($unit) -and
+        ($null -eq $retain -or "$retain" -eq '' -or [double]$retain -gt 0)
+}
+
 # A volume collection's key across the fleet: its array and name (as Get-VolumeKey is a volume's).
 function Get-CollectionKey {
     [CmdletBinding()]
@@ -188,7 +201,7 @@ $ProtectionWorstFirst = @(
 # One array's volume collections judged from what its last detail round read (Details.Protection), as of that
 # round. Each schedule is judged twice by Get-ScheduleJudgement: for missed snapshots, and when it replicates (and
 # its collection isn't synchronous) for replication lag; the schedule takes the worse, and a collection its worst
-# schedule's (none without schedules). A synchronous collection is synchronous unless a schedule missed snapshots.
+# schedule's (none without schedules; one that keeps no snapshots doesn't count, Test-SnapshotSchedule). A synchronous collection is synchronous unless a schedule missed snapshots.
 # Collections holding only downstream replicas are the partner's to judge and are left out.
 #
 # A collection's partnerHealth is its replication partner as the array reports it (paused, alive: $null when the
@@ -213,7 +226,7 @@ function Get-ArrayProtection {
 
     $now  = (Get-ProtectionCollectedAt -Protection $Protection).ToUnixTimeSeconds()
     $zone = Get-ProtectionTimeZone -Name ([string](Get-FieldValue -Object $Protection -Name 'TimeZone'))
-    $schedules = @(Get-FieldValue -Object $Protection -Name 'Schedules') | Where-Object -FilterScript { $null -ne $_ }
+    $schedules = @(Get-FieldValue -Object $Protection -Name 'Schedules') | Where-Object -FilterScript { $null -ne $_ -and (Test-SnapshotSchedule -Schedule $_) }
     $options   = @{ Now = $now; TimeZone = $zone; WarnFactor = $WarnFactor; CritFactor = $CritFactor; CritHours = $CritHours }
     $asLong    = { param($Value) if ($null -ne $Value -and "$Value" -ne '') { [long]$Value } else { $null } }
     $judgement = { param($Problem, $J) [ordered]@{ problem = $Problem; level = $J.Level; lag = $J.Lag; judgedLag = $J.JudgedLag; interval = $J.Interval; warnAt = $J.WarnAt; critAt = $J.CritAt } }
@@ -243,7 +256,7 @@ function Get-ArrayProtection {
             # Protection cached before schedules carried a creation time can't tell a new schedule from one that never
             # ran, so its snapshots aren't judged until the next detail round reads them again.
             $hasCreated = if ($schedule -is [System.Collections.IDictionary]) { $schedule.Contains('Created') } else { $null -ne $schedule.PSObject.Properties['Created'] }
-            # A schedule that can't be judged (no period) is left out rather than failing its whole array.
+            # A schedule that can't be judged is left out rather than failing its whole array.
             try {
                 $snapshot = if ($hasCreated) {
                     & $judgement 'snapshots' (Get-ScheduleJudgement -Schedule $schedule -Snapshots -Created $created `
@@ -299,8 +312,7 @@ function Get-ArrayProtection {
 
         # Impacted volumes. Online upstream volumes only (an offline volume or a replica isn't exposed here).
         $exposed  = $level -in 'critical', 'warning'
-        $members  = @($byCollection[[string](Get-FieldValue -Object $collection -Name 'Name')] | Where-Object -FilterScript {
-                $null -ne $_ -and $false -ne (Get-FieldValue -Object $_ -Name 'Online') -and [string](Get-FieldValue -Object $_ -Name 'ReplicationRole') -notmatch 'downstream' } |
+        $members  = @($byCollection[[string](Get-FieldValue -Object $collection -Name 'Name')] | Where-Object -FilterScript { Test-OnlineNonReplicaVolume -Volume $_ } |
                 Sort-Object -Property @{ Expression = { [string](Get-FieldValue -Object $_ -Name 'Name') } })
         $margin   = @($judged | Where-Object -FilterScript { $null -ne $_.replication } | ForEach-Object -Process { $_.replication.warnAt } | Measure-Object -Minimum)
         $lastRepl = @($members | ForEach-Object -Process { & $asLong (Get-FieldValue -Object $_ -Name 'LastReplicated') })
@@ -346,6 +358,81 @@ function Get-ArrayProtection {
     }
 }
 
+# One array's unprotected volumes (see GLOSSARY.md), from what a detail round read (Details.Protection): online
+# volumes, not downstream replicas, with no snapshot schedule (in no volume collection, or in one without a schedule
+# that keeps snapshots, Test-SnapshotSchedule), connected or not. Each is { name, collection ($null when in none),
+# reason (why it has no schedule, as emails and the page say it), usedBytes, connections }, by name. $null when not
+# known: protection that couldn't be read, no volume list, or protection read before every volume was kept
+# (AllVolumes; until then only those in a collection were).
+function Get-UnprotectedVolume {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)] [object]$Protection)
+
+    $volumes = Get-FieldValue -Object $Protection -Name 'Volumes'
+    if ($null -eq $volumes -or -not (Get-FieldValue -Object $Protection -Name 'AllVolumes') -or (Get-FieldValue -Object $Protection -Name 'Error')) { return $null }
+    # Each collection's schedules: a snapshot schedule, only ones that keep no snapshots (num_retain 0), or none (no
+    # schedule, or only ones that can't run: no period).
+    $scheduleOf = @{}
+    foreach ($s in @(Get-FieldValue -Object $Protection -Name 'Schedules')) {
+        if ($null -eq $s) { continue }
+        $id = [string](Get-FieldValue -Object $s -Name 'CollectionId')
+        $retain = Get-FieldValue -Object $s -Name 'Retain'
+        if (Test-SnapshotSchedule -Schedule $s) { $scheduleOf[$id] = 'snapshots' }
+        elseif ($null -ne $retain -and "$retain" -ne '' -and [double]$retain -le 0 -and $scheduleOf[$id] -ne 'snapshots') { $scheduleOf[$id] = 'none kept' }
+    }
+    $collectionSchedule = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($c in @(Get-FieldValue -Object $Protection -Name 'Collections')) {
+        if ($null -ne $c) { $collectionSchedule[[string](Get-FieldValue -Object $c -Name 'Name')] = $scheduleOf[[string](Get-FieldValue -Object $c -Name 'Id')] }
+    }
+    $unprotected = [System.Collections.Generic.List[object]]::new()
+    foreach ($v in @($volumes | Where-Object -FilterScript { Test-OnlineNonReplicaVolume -Volume $_ } |
+            Sort-Object -Property @{ Expression = { [string](Get-FieldValue -Object $_ -Name 'Name') } })) {
+        $collection = [string](Get-FieldValue -Object $v -Name 'Collection')
+        $schedule = if ($collection) { $collectionSchedule[$collection] }
+        if ($schedule -eq 'snapshots') { continue }
+        $unprotected.Add([ordered]@{
+            name        = [string](Get-FieldValue -Object $v -Name 'Name')
+            collection  = if ($collection) { $collection } else { $null }
+            reason      = if (-not $collection) { 'in no volume collection' }
+                          elseif ($schedule -eq 'none kept') { "volume collection $collection's schedules keep no snapshots" }
+                          else { "volume collection $collection has no snapshot schedule" }
+            usedBytes   = Get-FieldValue -Object $v -Name 'UsedBytes'
+            connections = Get-FieldValue -Object $v -Name 'Connections'
+        })
+    }
+    , $unprotected.ToArray()
+}
+
+# How one array's unprotected volumes changed between two judgements: -Before, the names unprotected then; -Now,
+# the unprotected volumes now (Get-UnprotectedVolume); -Judged, each judged volume's protection by volume key
+# (Get-VolumeProtection). Names are compared ignoring case, as the array does. Returns unprotected (the -Now rows
+# not unprotected before) and protected ({ name, collection } for each one unprotected before that is in a
+# collection judged on a snapshot schedule now; one gone, offline or a replica isn't).
+function Get-UnprotectedChange {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [string[]]$Before,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [object[]]$Now,
+        [Parameter(Mandatory)] [System.Collections.Generic.IDictionary[string, object]]$Judged
+    )
+    $was = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @($Before)) { if ($name) { [void]$was.Add($name) } }
+    $is = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($v in @($Now)) { if ($null -ne $v) { [void]$is.Add([string]$v.name) } }
+    $protected = foreach ($name in @($was | Where-Object -FilterScript { -not $is.Contains($_) } | Sort-Object)) {
+        $volume = $null
+        if ($Judged.TryGetValue((Get-VolumeKey -Array $Array -Name $name), [ref]$volume) -and $volume.Level -notin 'none', 'unread') {
+            [ordered]@{ name = $name; collection = $volume.Collection }
+        }
+    }
+    [ordered]@{
+        unprotected = @(@($Now) | Where-Object -FilterScript { $null -ne $_ -and -not $was.Contains([string]$_.name) })
+        protected   = @($protected)
+    }
+}
+
 # What protection to keep when a detail round couldn't read it: the last protection that was read, from the
 # array's previous Details.Protection (itself, or what it kept). $null when nothing was ever read.
 function Get-LastGoodProtection {
@@ -356,9 +443,21 @@ function Get-LastGoodProtection {
     $Previous
 }
 
-# Every array's judged volume collections, worst first (by $ProtectionLevelRank: critical, warning, Not read,
-# on time, synchronous, new, no schedule; then the most overdue for its schedule), and the arrays whose protection couldn't be read. Judged again only when a detail
-# round has read protection anew, so the status poll's counts cost nothing in between.
+# What protection to judge unprotected volumes by when a detail round couldn't (Get-UnprotectedVolume knows nothing
+# from it: protection or the volume list not read): the last protection that could, from the array's previous
+# Details.Protection (itself, or what it kept as LastVolumes). $null when none ever could.
+function Get-LastVolumesProtection {
+    [CmdletBinding()]
+    param([AllowNull()] [object]$Previous)
+    if ($null -eq $Previous) { return $null }
+    if ($null -ne (Get-UnprotectedVolume -Protection $Previous)) { return $Previous }
+    Get-FieldValue -Object $Previous -Name 'LastVolumes'
+}
+
+# Every array's judged volume collections, worst first (by $ProtectionLevelRank: critical, warning, Not read, on
+# time, synchronous, new, no schedule; then the most overdue for its schedule), each array's unprotected volumes,
+# and the arrays whose protection couldn't be read. Judged again only when a detail round has read protection anew,
+# so the status poll's counts cost nothing in between.
 $fleetProtection = @{ Key = $null; Value = $null }
 
 function Get-FleetProtection {
@@ -387,11 +486,27 @@ function Get-FleetProtection {
     $collections = [System.Collections.Generic.List[object]]::new()
     $errors      = [System.Collections.Generic.List[object]]::new()
     $volumes     = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $unprotected = [System.Collections.Generic.List[object]]::new()
     foreach ($item in $read) {
         # Protection that couldn't be read: its collections are unread, with the level they had when last read
         # (stale), so a read failure never looks like a recovery.
         $readError = Get-FieldValue -Object $item.Protection -Name 'Error'
-        $judge     = $item.Protection
+        # Its unprotected volumes: as last known (stale) when this round couldn't tell them (protection or the volume
+        # list not read); an array where they never were known is listed as such, never left out.
+        $source = $item.Protection
+        $known  = Get-UnprotectedVolume -Protection $source
+        if ($null -eq $known) {
+            $source = Get-FieldValue -Object $item.Protection -Name 'LastVolumes'
+            $known  = if ($null -ne $source) { Get-UnprotectedVolume -Protection $source }
+        }
+        $unprotected.Add([ordered]@{
+            array   = $item.Array
+            known   = $null -ne $known
+            stale   = -not [object]::ReferenceEquals($source, $item.Protection)
+            asOf    = if ($null -ne $known) { (Get-ProtectionCollectedAt -Protection $source).ToUnixTimeSeconds() } else { $null }
+            volumes = @($known)
+        })
+        $judge = $item.Protection
         if ($readError) {
             $errors.Add([ordered]@{ array = $item.Array; error = $readError })
             $judge = Get-FieldValue -Object $item.Protection -Name 'LastGood'
@@ -415,7 +530,7 @@ function Get-FleetProtection {
                 }
                 # Its volumes' lag and level, for the volume list (an unread collection's are Not read too).
                 foreach ($member in $collection.members) {
-                    $volumes[(Get-VolumeKey -Array $item.Array -Name $member.name)] = [pscustomobject]@{ Lag = $member.lag; Level = $(if ($readError) { 'unread' } else { $member.level }) }
+                    $volumes[(Get-VolumeKey -Array $item.Array -Name $member.name)] = [pscustomobject]@{ Lag = $member.lag; Level = $(if ($readError) { 'unread' } else { $member.level }); Collection = $collection.name }
                 }
                 $collection.Remove('members')
                 $collections.Add($collection)
@@ -432,13 +547,16 @@ function Get-FleetProtection {
         thresholds  = [ordered]@{ warnFactor = $ProtectionWarnFactor; critFactor = $ProtectionCritFactor; critHours = $ProtectionCritHours }
         collections = @($collections | Sort-Object -Property ($script:ProtectionWorstFirst + @{ Expression = { $_.array } }, @{ Expression = { $_.name } }))
         errors      = $errors.ToArray()
+        # Each array's unprotected volumes (Get-UnprotectedVolume), by array: { array, known (never known: no volumes),
+        # stale (as last known: this round couldn't tell them), asOf (Unix seconds they were read), volumes }.
+        unprotected = @($unprotected | Sort-Object -Property @{ Expression = { $_.array } })
     }
     $script:fleetProtection = @{ Key = $key; Value = $value; Volumes = $volumes }
     $value
 }
 
-# Each judged volume's protection, by its volume key (Get-VolumeKey): Lag (seconds, $null when not known) and Level
-# (its collection's, or warning for one lagging the rest of an otherwise on-time collection). Volumes not judged
+# Each judged volume's protection, by its volume key (Get-VolumeKey): Lag (seconds, $null when not known), Level
+# (its collection's, or warning for one lagging the rest of an otherwise on-time collection) and Collection. Volumes not judged
 # (offline, replicas, in no collection) aren't in it.
 function Get-VolumeProtection {
     [CmdletBinding()]
@@ -481,8 +599,8 @@ function Get-ProtectionVersion {
     if ($silenced) { '{0}-{1}' -f $Fleet.version, $silenced } else { $Fleet.version }
 }
 
-# The fleet's protection for the status poll: how many volume collections are at warning and critical, and a
-# version that changes when any array's protection was read again (the page fetches /api/protection when it does).
+# The fleet's protection for the status poll: how many volume collections are at warning and critical, how many
+# volumes are unprotected, and a version that changes when any array's protection was read again (the page fetches /api/protection when it does).
 function Get-ProtectionSummary {
     [CmdletBinding()]
     param()
@@ -494,5 +612,6 @@ function Get-ProtectionSummary {
         unread   = @($fleet.collections | Where-Object -FilterScript { $_.level -eq 'unread' }).Count
         total    = @($fleet.collections).Count
         errors   = @($fleet.errors).Count
+        unprotected = [int](@($fleet.unprotected | ForEach-Object -Process { @($_.volumes).Count }) | Measure-Object -Sum).Sum
     }
 }

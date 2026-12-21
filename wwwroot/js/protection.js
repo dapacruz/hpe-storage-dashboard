@@ -5,7 +5,9 @@
 // The header counts the whole fleet (like the tiles); the list follows the global filter, and is drawn only while
 // the panel is open (opening it draws it from what was already fetched). Each row can be silenced (its email
 // stopped, with a reason, until a date; see the Silence dialog) and a silenced row says so and can be unsilenced.
-import { $, FAILED, STATUS_LABEL, addReason, durationText, el } from './format.js';
+// Each array with unprotected volumes (online, not replicas, no snapshot schedule; see GLOSSARY.md) has a row listing
+// them, after the collections at warning and critical.
+import { $, FAILED, STATUS_LABEL, addReason, durationText, el, size } from './format.js';
 import { searchFor } from './search.js';
 import { showVolumesFor } from './table.js';
 import { state } from './state.js';
@@ -56,6 +58,9 @@ function impactedText(c) {
   return `Impacted: ${shown.join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`;
 }
 
+// Whether a volume collection is late: at warning or critical.
+const late = c => c.level === 'critical' || c.level === 'warning';
+
 // What a collection's line says.
 export function protectionText(c) {
   switch (c.level) {
@@ -64,11 +69,10 @@ export function protectionText(c) {
     case 'synchronous': return `synchronous replication to ${c.partner || 'its partner'}, ${syncText(c)} (not judged on lag)`;
     case 'unread': return `protection couldn't be read; last ${(LEVEL[c.lastLevel] || LEVEL.none).word} (stale)`;
   }
-  const late = c.level === 'warning' || c.level === 'critical';
-  const what = late && c.problem === 'snapshots' ? 'missed snapshots: ' : '';
+  const what = late(c) && c.problem === 'snapshots' ? 'missed snapshots: ' : '';
   const partner = partnerText(c);
-  return (partner && late && c.problem !== 'snapshots' ? `behind, ${partner}: ` : what) + judgementText(c) +
-    (partner && !(late && c.problem !== 'snapshots') ? ` (${partner})` : '');
+  return (partner && late(c) && c.problem !== 'snapshots' ? `behind, ${partner}: ` : what) + judgementText(c) +
+    (partner && !(late(c) && c.problem !== 'snapshots') ? ` (${partner})` : '');
 }
 
 // Why a collection is amber or red, first in its tooltip (empty when it isn't colored):
@@ -104,11 +108,38 @@ export function renderProtectionHead() {
   count.className = 'count' + (sum && sum.critical ? ' crit' : bad ? ' warn' : '');
   count.title = 'Volume collections at warning or critical, all arrays';
   const parts = sum ? [['critical', sum.critical], ['warning', sum.warning], ['not read', sum.unread || 0]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`) : [];
-  $('protSummary').textContent = !sum || !sum.total ? 'No volume collections judged yet'
-    : parts.length ? `${parts.join(' · ')} of ${sum.total} volume collections` : `${sum.total} volume collections, protection on time`;
+  const unprotectedCount = sum && sum.unprotected ? ` · ${sum.unprotected} unprotected volume${sum.unprotected === 1 ? '' : 's'}` : '';
+  $('protSummary').textContent = (!sum || !sum.total ? 'No volume collections judged yet'
+    : parts.length ? `${parts.join(' · ')} of ${sum.total} volume collections` : `${sum.total} volume collections, protection on time`) + unprotectedCount;
   $('prot').classList.toggle('open', state.protection.open);
   $('protToggle').setAttribute('aria-expanded', String(state.protection.open));
   if (state.protection.open) renderProtectionList();
+}
+
+
+// A button styled as a link (Show volumes, Silence, Unsilence).
+function linkButton(text, title, onClick, cls = '') {
+  const b = el('button', 'linkbtn' + (cls ? ' ' + cls : ''), text);
+  b.type = 'button';
+  b.title = title;
+  b.addEventListener('click', () => onClick(b));
+  return b;
+}
+
+// A row's array name, which opens the array's details.
+function arrayButton(array) {
+  const who = el('button', 'who', array);
+  who.type = 'button';
+  who.title = `Open ${array}'s details`;
+  who.addEventListener('click', () => openArrayDetail(array));
+  return who;
+}
+
+// A row's colored dot, named for screen readers.
+function levelDot(cls, label) {
+  const dot = el('span', 'dot ' + cls);
+  dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', label);
+  return dot;
 }
 
 export function renderProtectionList() {
@@ -116,66 +147,83 @@ export function renderProtectionList() {
   ul.replaceChildren(); info.replaceChildren();
   const all = state.protection.collections;
   const list = all.filter(c => inScope(c.array));    // the server sends them worst first
-  if (!list.length) {
+  const arrays = state.protection.unprotected.filter(a => inScope(a.array));
+  const unprotected = arrays.filter(a => a.volumes.length);
+  if (!list.length && !unprotected.length) {
     ul.append(el('li', 'events-empty', state.global && all.length ? 'No volume collections on the filtered arrays.' : 'No volume collections judged yet.'));
   }
-  for (const c of list) {
-    const lv = LEVEL[c.level] || LEVEL.none;
-    const li = el('li');
-    li.title = [scheduleLines(c), protectionRule(state.protection.thresholds)].filter(Boolean).join('\n\n');
-    addReason(li, protectionReason(c));
-    if (c.stale) li.classList.add('stale');
-    const who = el('button', 'who', c.array);
-    who.type = 'button';
-    who.title = `Open ${c.array}'s details`;
-    who.addEventListener('click', () => openArrayDetail(c.array));
-    const what = el('span', 'what');
-    const line = el('div');
-    line.append(el('span', 'obj', c.name), c.partner ? ` → ${c.partner}` : '');
-    const health = partnerText(c);
-    if (health) line.append(el('span', 'partner-bad', ` (${health})`));
-    what.append(line, el('div', 'sub ' + lv.dot, protectionReason(c) || protectionText(c)));
-    // Silenced: still listed and colored, marked so, with Unsilence; otherwise a Silence button.
-    if (c.silence) {
-      li.classList.add('silenced');
-      const row = el('div', 'sub silenced', silenceText(c.silence));
-      row.title = `Email about ${c.name} is silenced (set ${new Date(c.silence.set * 1000).toLocaleString()}). It still shows here, in the counts and in the summaries.`;
-      const off = el('button', 'linkbtn silence-btn', 'Unsilence');
-      off.type = 'button';
-      off.title = `Email about ${c.name}'s protection again`;
-      off.addEventListener('click', () => unsilence(c, off));
-      row.append(off);
-      what.append(row);
-    } else {
-      const on = el('button', 'linkbtn silence-btn', 'Silence');
-      on.type = 'button';
-      on.title = `Stop email about ${c.name}'s protection for a while, with a reason`;
-      on.addEventListener('click', () => openSilenceDialog(c));
-      line.append(on);
-    }
-    const impacted = impactedText(c);
-    if (impacted) {
-      // The impacted volumes, and a link to the collection's volumes in the Volumes view.
-      const row = el('div', 'sub impacted', impacted + ' ');
-      row.title = (c.impacted || []).map(v => `${v.name}: ${v.lag != null ? `replicated ${durationText(v.lag)} ago` : 'never replicated'}${v.outlier ? ', behind the rest of its collection' : ''}`).join('\n');
-      const show = el('button', 'linkbtn', 'Show volumes');
-      show.type = 'button';
-      show.title = `Show ${c.name}'s volumes in the Volumes view`;
-      show.addEventListener('click', () => { showVolumesFor(c.array); searchFor('volcoll', c.name); });
-      row.append(show);
-      what.append(row);
-    }
-    // Synchronous isn't judged: green only while the array reports it in sync.
-    const dot = el('span', 'dot ' + (c.level === 'synchronous' && c.syncState !== 'in_sync' ? '' : lv.dot));
-    dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', lv.word);
-    const when = c.level === 'unread' ? 'not read'
-      : c.level === 'synchronous' ? 'sync'
-      : c.lag == null ? (c.level === 'critical' || c.level === 'warning' ? 'never' : '—') : `${durationText(c.lag)} ago`;
-    li.append(el('span', 'when', when), dot, who, what);
-    ul.append(li);
-  }
+  // Unprotected volumes go after the collections at warning and critical (a standing gap, not a late schedule).
+  ul.append(...list.filter(late).map(collectionRow), ...unprotected.map(unprotectedRow), ...list.filter(c => !late(c)).map(collectionRow));
   const failed = state.protection.errors.filter(e => inScope(e.array));
-  if (failed.length) info.textContent = `Couldn't read protection from ${failed.map(e => e.array).join(', ')}.`;
+  const unknown = arrays.filter(a => !a.known);
+  info.textContent = [
+    failed.length ? `Couldn't read protection from ${failed.map(e => e.array).join(', ')}.` : '',
+    unknown.length ? `Unprotected volumes not known yet on ${unknown.map(a => a.array).join(', ')}: no volume list has been read.` : ''
+  ].filter(Boolean).join(' ');
+}
+
+// One volume collection's row.
+function collectionRow(c) {
+  const lv = LEVEL[c.level] || LEVEL.none;
+  const li = el('li');
+  li.title = [scheduleLines(c), protectionRule(state.protection.thresholds)].filter(Boolean).join('\n\n');
+  addReason(li, protectionReason(c));
+  if (c.stale) li.classList.add('stale');
+  const what = el('span', 'what');
+  const line = el('div');
+  line.append(el('span', 'obj', c.name), c.partner ? ` → ${c.partner}` : '');
+  const health = partnerText(c);
+  if (health) line.append(el('span', 'partner-bad', ` (${health})`));
+  what.append(line, el('div', 'sub ' + lv.dot, protectionReason(c) || protectionText(c)));
+  // Silenced: still listed and colored, marked so, with Unsilence; otherwise a Silence button.
+  if (c.silence) {
+    li.classList.add('silenced');
+    const row = el('div', 'sub silenced', silenceText(c.silence));
+    row.title = `Email about ${c.name} is silenced (set ${new Date(c.silence.set * 1000).toLocaleString()}). It still shows here, in the counts and in the summaries.`;
+    row.append(linkButton('Unsilence', `Email about ${c.name}'s protection again`, b => unsilence(c, b), 'silence-btn'));
+    what.append(row);
+  } else {
+    line.append(linkButton('Silence', `Stop email about ${c.name}'s protection for a while, with a reason`, () => openSilenceDialog(c), 'silence-btn'));
+  }
+  const impacted = impactedText(c);
+  if (impacted) {
+    // The impacted volumes, and a link to the collection's volumes in the Volumes view.
+    const row = el('div', 'sub impacted', impacted + ' ');
+    row.title = (c.impacted || []).map(v => `${v.name}: ${v.lag != null ? `replicated ${durationText(v.lag)} ago` : 'never replicated'}${v.outlier ? ', behind the rest of its collection' : ''}`).join('\n');
+    row.append(linkButton('Show volumes', `Show ${c.name}'s volumes in the Volumes view`, () => { showVolumesFor(c.array); searchFor('volcoll', c.name); }));
+    what.append(row);
+  }
+  // Synchronous isn't judged: green only while the array reports it in sync.
+  const when = c.level === 'unread' ? 'not read'
+    : c.level === 'synchronous' ? 'sync'
+    : c.lag == null ? (late(c) ? 'never' : '—') : `${durationText(c.lag)} ago`;
+  li.append(el('span', 'when', when), levelDot(c.level === 'synchronous' && c.syncState !== 'in_sync' ? '' : lv.dot, lv.word), arrayButton(c.array), what);
+  return li;
+}
+
+
+// Why a volume is unprotected (the server's words, as its email gives them), and its used data:
+// "vol-3: in no volume collection, 1.20 TiB used, not connected".
+const unprotectedText = v => `${v.name}: ${v.reason}${v.usedBytes != null ? `, ${size(v.usedBytes)} used` : ''}${v.connections === 0 ? ', not connected' : ''}`;
+
+// One array's unprotected volumes: "3 unprotected volumes (no snapshot schedule): vol-1, vol-2, vol-3", with a link
+// to them in the Volumes view. As last known (stale) when this round couldn't tell them.
+function unprotectedRow(a) {
+  const li = el('li');
+  const n = a.volumes.length;
+  li.title = a.volumes.map(unprotectedText).join('\n');
+  addReason(li, `Amber: ${n} volume${n === 1 ? ' has' : 's have'} no snapshot schedule, so no snapshots or replication protect ${n === 1 ? 'it' : 'them'}.`);
+  if (a.stale) li.classList.add('stale');
+  const what = el('span', 'what');
+  const line = el('div');
+  line.append(el('span', 'obj', `${n} unprotected volume${n === 1 ? '' : 's'}`), ' (no snapshot schedule)');
+  const names = a.volumes.slice(0, 8).map(v => v.name).join(', ') + (n > 8 ? ` and ${n - 8} more` : '');
+  const row = el('div', 'sub impacted', names + ' ');
+  row.append(linkButton('Show volumes', `Show ${a.array}'s unprotected volumes in the Volumes view`, () => { showVolumesFor(a.array); searchFor('protection', 'unprotected'); }));
+  what.append(line, row);
+  if (a.stale) what.append(el('div', 'sub', `couldn't be read this round; as last read${a.asOf ? ` at ${new Date(a.asOf * 1000).toLocaleString()}` : ''} (stale)`));
+  li.append(el('span', 'when', a.stale ? 'not read' : 'no schedule'), levelDot('warn', 'unprotected'), arrayButton(a.array), what);
+  return li;
 }
 
 // A yyyy-mm-dd date as this browser writes dates (1/20/2027), the same day wherever the browser is.
@@ -277,9 +325,10 @@ export async function loadProtection(force) {
     p.collections = d.collections || [];
     p.errors = d.errors || [];
     p.thresholds = d.thresholds || null;
+    p.unprotected = d.unprotected || [];
     p.loadedVersion = version;
   } catch (e) {
-    p.collections = []; p.errors = [];
+    p.collections = []; p.errors = []; p.unprotected = [];
     showError('Could not load protection: ' + e.message);
   }
   if (p.open) renderProtectionList();

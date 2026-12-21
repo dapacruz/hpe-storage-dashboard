@@ -24,20 +24,6 @@ $VolumeFields  = 'Name', 'Pool', 'Folder', 'Policy', 'Online', 'SizeBytes', 'Use
 $nanRing       = [double[]]::new($VolumeSlots)
 for ($i = 0; $i -lt $VolumeSlots; $i++) { $nanRing[$i] = [double]::NaN }
 
-# A volume's key in the history and detail stores, the saved files and /api/volumeseries: "<array>|<volume>"
-# (volume names are unique within an array, not across arrays). The page builds the same key (volumeKey in
-# volumedetail.js).
-function Get-VolumeKey {
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
-        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Name
-    )
-
-    "$Array|$Name"
-}
-
 function New-VolumeHistory {
     param([long]$Last)
     $h = [pscustomobject]@{

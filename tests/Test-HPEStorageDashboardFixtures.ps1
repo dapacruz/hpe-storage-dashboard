@@ -19,7 +19,11 @@ impacted volumes, one volume lagging the rest, and each volume's lag and protect
 through the fake relay: one baseline email, not sent again after a restart, then one email per level change and none
 on unchanged rounds; with -NotifyLevel Critical only criticals and the recovery after one; and none at all without
 protection in -NotifyKinds. A sixth silences a volume collection: the route's refusals, the silence kept
-across a restart, no email while silenced, Cleared on recovery, and one email when a silence expires. One line per problem; exits with 1 if it found any.
+across a restart, no email while silenced, Cleared on recovery, and one email when a silence expires. A seventh lists
+unprotected volumes and emails each change: one becoming unprotected (taken out of its collection, new, or its
+schedules keeping no snapshots) and protected again, never those already unprotected; with the volume list unread it
+keeps the last list, stale. One line per problem; exits
+with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -1394,6 +1398,124 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
     }
     catch {
         $problems.Add("Silences: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+        Stop-FakeSmtpRelay -Relay $relay
+    }
+}
+
+# ----- Unprotected volumes ------------------------------------------------------------------------------------------
+# A seventh dashboard on array1, email on through the fake relay. Its 14 volumes in no volume collection are listed
+# as unprotected and never emailed. Then one email per round that changes them: vol-16 leaving volcoll-1
+# (unprotected), and back (protected); a new volume with no schedule; volcoll-1's schedules keeping no snapshots (its
+# three volumes in one email), and back. Unchanged rounds and a restart email nothing. With the volume list unread,
+# the last list stays listed, stale, and nothing is emailed. After a restart without the cache file, a change is still
+# found (the event file keeps the list) and emailed.
+
+function Test-UnprotectedStep {
+    # Runs a detail round per step with its faults on $Scenario, and checks the protection events it emailed (Want:
+    # the emailed '<Level> ... [protection] <text>' lines, as regexes, all in one email; none, no email).
+    param($Relay, [hashtable]$Scenario, [object[]]$Steps)
+    foreach ($step in $Steps) {
+        $stepLabel = "Unprotected volumes [$($step.Faults -join ',')]"
+        $before = @(Get-RelayMessage -Relay $Relay).Count
+        $Scenario.Faults = $step.Faults
+        Set-FixturePlan -Path $script:dashboard.PlanFile -Scenarios @($Scenario)
+        Invoke-DetailRound
+        $new = @(Wait-RelayMessage -Relay $Relay | Select-Object -Skip $before)
+        $want = @($step.Want)
+        Assert-That -Condition ($new.Count -eq [int]($want.Count -gt 0)) -Message "${stepLabel}: $($new.Count) email(s), expected $([int]($want.Count -gt 0)): $(@($new | ForEach-Object -Process { $_.Body }) -join ' / ')"
+        if ($new.Count -ne 1) { continue }
+        $lines = @([regex]::Matches($new[0].Body, '(?m)^\S.*\[protection\].*$') | ForEach-Object -Process { $_.Value.TrimEnd() })
+        $missing = @($want | Where-Object -FilterScript { $w = $_; -not @($lines | Where-Object -FilterScript { $_ -match $w }).Count })
+        Assert-That -Condition ($lines.Count -eq $want.Count -and -not $missing.Count) -Message "${stepLabel}: the email's protection lines are '$($lines -join "' '")', expected $($want.Count) matching '$($want -join "' '")'"
+    }
+}
+
+$unprotectedScenario = @{ Fixture = 'array1'; Faults = @(); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotectedScenario.Fixture) -PathType Container) {
+    $unprotectedWork = Join-Path -Path $work -ChildPath 'unprotected'
+    $mailTo    = 'storage-team@example.com'
+    $relay     = $null
+    $dashboard = $null
+    $errors    = @()
+    try {
+        $null  = New-Item -Path $unprotectedWork -ItemType Directory
+        $relay = Start-FakeSmtpRelay
+        # No repeat window: vol-16 is protected again twice, in the same words, within minutes.
+        $mailArguments = "-SmtpServer localhost -SmtpPort $($relay.Port) -MailTo $mailTo -NotifyRepeatMinutes 0"
+        Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        $array = $unprotectedScenario.Target
+        # The array's unprotected volumes on /api/protection.
+        $listed = {
+            $entry = @((Get-Api -Path '/api/protection').unprotected | Where-Object -FilterScript { $_.array -eq $array }) | Select-Object -First 1
+            if ($null -eq $entry) { throw "/api/protection lists no unprotected volumes for $array" }
+            $entry
+        }
+        $names = { param($Entry) (@($Entry.volumes | ForEach-Object -Process { $_.name }) | Sort-Object) -join ',' }
+        $loose = 'vol-1,vol-12,vol-19,vol-20,vol-22,vol-24,vol-25,vol-27,vol-28,vol-3,vol-4,vol-5,vol-6,vol-9'
+
+        $clean = & $listed
+        $vol1  = @($clean.volumes | Where-Object -FilterScript { $_.name -eq 'vol-1' }) | Select-Object -First 1
+        Assert-That -Condition ((& $names $clean) -eq $loose -and $clean.known -and -not $clean.stale -and $vol1.reason -eq 'in no volume collection' -and $null -eq $vol1.collection -and $vol1.usedBytes -gt 0 -and $vol1.connections -eq 60) -Message "array1 lists unprotected volumes $(& $names $clean) (known $($clean.known), stale $($clean.stale)), vol-1 $($vol1 | ConvertTo-Json -Compress); expected $loose, vol-1 in no volume collection with 60 connections"
+        $count = (Get-Api -Path '/api/status').protection.unprotected
+        Assert-That -Condition ($count -eq 14) -Message "/api/status counts $count unprotected volumes, expected 14"
+        $sent = @(Wait-RelayMessage -Relay $relay)
+        Assert-That -Condition ($sent.Count -eq 0) -Message "Volumes already unprotected sent $($sent.Count) email(s): $(@($sent | ForEach-Object -Process { $_.Subject }) -join '; ')"
+
+        $three = 'vol-15', 'vol-16', 'vol-17' | ForEach-Object -Process { "Warning\s.*\[protection\]\s+${_}: unprotected, volume collection volcoll-1's schedules keep no snapshots$" }
+        $threeBack = 'vol-15', 'vol-16', 'vol-17' | ForEach-Object -Process { "Cleared\s.*\[protection\]\s+${_}: protected, in volume collection volcoll-1$" }
+        Test-UnprotectedStep -Relay $relay -Scenario $unprotectedScenario -Steps @(
+            @{ Faults = @(); Want = @() }
+            @{ Faults = @('unprotected'); Want = @('Warning\s.*\[protection\]\s+vol-16: unprotected, in no volume collection$') }
+            @{ Faults = @('unprotected'); Want = @() }
+        )
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        Test-UnprotectedStep -Relay $relay -Scenario $unprotectedScenario -Steps @(
+            @{ Faults = @('unprotected'); Want = @() }
+            @{ Faults = @(); Want = @('Cleared\s.*\[protection\]\s+vol-16: protected, in volume collection volcoll-1$') }
+            @{ Faults = @('newvolume'); Want = @('Warning\s.*\[protection\]\s+vol-new: unprotected, in no volume collection$') }
+            @{ Faults = @('newvolume', 'noretain'); Want = $three }
+        )
+        $now = & $listed
+        $wantNow = (@($loose -split ',') + 'vol-15', 'vol-16', 'vol-17', 'vol-new' | Sort-Object) -join ','
+        Assert-That -Condition ((& $names $now) -eq $wantNow) -Message "With volcoll-1 keeping no snapshots array1 lists $(& $names $now), expected $wantNow"
+        $judged = @((Get-Api -Path '/api/volumes').volumes | Where-Object -FilterScript { $_.a -eq $array -and $_.n -eq 'vol-15' }) | Select-Object -First 1
+        Assert-That -Condition ($null -ne $judged -and "$($judged.pl)" -eq 'none') -Message "With volcoll-1 keeping no snapshots, /api/volumes gives vol-15 protection level '$($judged.pl)', expected none (unprotected)"
+
+        # The volume list unread: the last list, stale, and nothing emailed; read again, back to what it is.
+        $lastRead = & $names $now
+        Test-UnprotectedStep -Relay $relay -Scenario $unprotectedScenario -Steps @(@{ Faults = @('newvolume', 'noretain', 'volumefail'); Want = @() })
+        $stale = & $listed
+        Assert-That -Condition ($stale.known -and $stale.stale -and $stale.asOf -and (& $names $stale) -eq $lastRead) -Message "With the volume list unread array1 lists $(& $names $stale) (known $($stale.known), stale $($stale.stale), as of $($stale.asOf)); expected the last list ($lastRead), stale"
+        Test-UnprotectedStep -Relay $relay -Scenario $unprotectedScenario -Steps @(
+            @{ Faults = @('newvolume', 'noretain'); Want = @() }
+            @{ Faults = @('newvolume'); Want = $threeBack }
+        )
+
+        # Without the cache file: the event file's list is compared with, so vol-16 leaving is still emailed.
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Remove-Item -LiteralPath (Join-Path -Path $unprotectedWork -ChildPath 'cache.json')
+        $before = @(Get-RelayMessage -Relay $relay).Count
+        $unprotectedScenario.Faults = @('newvolume', 'unprotected')
+        Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        $new = @(Wait-RelayMessage -Relay $relay | Select-Object -Skip $before)
+        Assert-That -Condition ($new.Count -eq 1 -and $new[0].Body -match 'Warning\s.*\[protection\]\s+vol-16: unprotected, in no volume collection' -and $new[0].Body -notmatch 'vol-new:') -Message "After a restart without the cache, vol-16 leaving volcoll-1 sent $($new.Count) email(s), expected 1 naming only it: $(@($new | ForEach-Object -Process { $_.Body }) -join ' / ')"
+        $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.PSObject.Properties['volume'] -and $_.volume -eq 'vol-16' })
+        Assert-That -Condition ($recorded.Count -eq 5) -Message "/api/events has $($recorded.Count) events about vol-16, expected 5 (unprotected and protected twice, then unprotected)"
+
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The unprotected volume dashboards logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Unprotected volumes: $($_.Exception.Message)")
     }
     finally {
         if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }

@@ -25,6 +25,38 @@ function Get-FieldValue {
     if ($null -ne $property) { $property.Value } else { $null }
 }
 
+# A volume's key across the fleet, in protection, the history and detail stores and detail stores, the saved files and /api/volumeseries: "<array>|<volume>"
+# (volume names are unique within an array, not across arrays). The page builds the same key (volumeKey in
+# volumedetail.js).
+function Get-VolumeKey {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Name
+    )
+
+    "$Array|$Name"
+}
+
+# Whether a volume (from a volume list, or as protection keeps it) is a downstream replica: a copy replicated to
+# this array, protected through its source volume on the upstream array.
+function Test-ReplicaVolume {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [AllowNull()] [object]$Volume)
+    [string](Get-FieldValue -Object $Volume -Name 'ReplicationRole') -match 'downstream'
+}
+
+# Whether a volume is one protection is judged on (see Unprotected volume in GLOSSARY.md): online (or not known to
+# be offline) and not a downstream replica.
+function Test-OnlineNonReplicaVolume {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [AllowNull()] [object]$Volume)
+    $null -ne $Volume -and $false -ne (Get-FieldValue -Object $Volume -Name 'Online') -and -not (Test-ReplicaVolume -Volume $Volume)
+}
+
 # A duration as the page writes it (format.js durationText): 45m, 3h 20m, 14h, 2d 6h.
 function Format-DurationText {
     [CmdletBinding()]
