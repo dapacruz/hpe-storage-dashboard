@@ -38,7 +38,9 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     **Silence** on a collection stops its protection email for a while (see [Silences](#silences)); a silenced
     collection is marked `Silenced: <reason>, until <date>`, with **Unsilence**. Each array with unprotected volumes
     has a row listing them (amber, after the collections at warning and critical; its tooltip gives each one's
-    reason, used data and whether it's connected), with **Show volumes**; the header adds how many there are.
+    reason, used data and whether it's connected), with **Show volumes**; the header adds how many there are. When
+    this round couldn't read them (protection or the volume list not read), the last list read stays, marked stale
+    with when it was read; an array whose volumes were never read is named under the list.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
   * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
@@ -56,7 +58,7 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     `warning`, `"on time"`, `"not read"`, `synchronous`, `new`) searches a volume's protection level, its volume
     collection's, as the Protection panel words it (`protectionlevel:` works too); `protection:unprotected` finds
     unprotected volumes (see the [glossary](GLOSSARY.md)): online volumes, not replicas, in no volume collection or
-    in one without a snapshot schedule (`protection:"no snapshot schedule"` finds the latter); volumes that aren't
+    in one without a snapshot schedule that keeps snapshots (`protection:"no snapshot schedule"` finds the latter); volumes that aren't
     judged (offline, downstream replicas) have neither. `replicated:true` finds
     volumes that replicate (to their partner, or are a replica from it), `replicated:false` the rest; `yes`, `no`
     and `replica` work too. Suggestions offer field names as you type, then the values present or a number
@@ -137,11 +139,16 @@ when that array can't be read here, and a collection behind for no reported reas
 down`. Failing to read the partners leaves the array's protection Not read, like the rest.
 
 **Unprotected volumes** (see the [glossary](GLOSSARY.md)) are online volumes, not downstream replicas, with no
-snapshot schedule: in no volume collection, or in one without a schedule, connected or not. The Protection panel
-lists them per array; when protection can't be read, those last read are shown, marked stale. A volume that had a
-schedule at the last detail round and is unprotected now (taken out of its collection, or its collection's schedules
-deleted) is a `protection` event, emailed; volumes already unprotected when first judged, and new volumes created
-without a schedule, are not. The summaries' unprotected data counts the same volumes.
+snapshot schedule: in no volume collection, or in one without a schedule, connected or not. A schedule that keeps no
+snapshots (`num_retain` 0) is no schedule: its collection's volumes are unprotected, and it isn't judged. The
+Protection panel lists them per array; when a round can't read them (protection or the volume list not read), the
+last list read is shown, marked stale. Each detail round compares them with the last judgement: a volume unprotected
+now that wasn't (taken out of its collection, its collection's schedules deleted or set to keep no snapshots, a new
+volume created without a schedule, one back online) is a `protection` event, emailed; one that has a snapshot
+schedule again is recorded as Cleared, and emailed when its warning was (however long ago, as for a volume
+collection). Each array's last list is also kept in the event file, so a restart without the cache file still finds
+the changes. Volumes already unprotected when an array is first judged aren't emailed, and an array whose list
+wasn't read this round is compared when it is again. The summaries' unprotected data counts the same volumes.
 
 ## What the colors mean
 
@@ -248,7 +255,7 @@ Where the figures come from:
 | --- | --- |
 | Space savings | The group's compression and deduplication savings; pre-savings = used + both savings. |
 | Capacity and performance | Used/free, the growth forecast; performance = the last 30 days (`-SummaryDays`), weekdays 5 AM to 5 PM Pacific Time (IOPS, throughput, latency, queue depth = IOPS x latency; average and peak), and spikes. Until 30 days are collected, it says how many days it covers. |
-| Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space, counting online volumes that aren't replicas (a replica is protected through its source, an offline volume serves no data); those left out are given under the table. Unprotected data is the [unprotected volumes](#protection-replication-lag-and-missed-snapshots)' share (no snapshot schedule: in no volume collection, or in one without a schedule), the same volumes the Protection panel lists. |
+| Data protection by application | Each volume's performance policy's application category (the policy's name when unassigned), and its volume collection's snapshot schedules: frequency is the shortest interval, retention the longest (snapshots kept × interval, counting the schedule's hours and days), replicated when a schedule or the collection has a partner. Shares are of each application's used space, counting online volumes that aren't replicas (a replica is protected through its source, an offline volume serves no data); those left out are given under the table. Unprotected data is the [unprotected volumes](#protection-replication-lag-and-missed-snapshots)' share (no snapshot schedule: in no volume collection, or in one without a schedule that keeps snapshots), the same volumes the Protection panel lists. |
 | Key findings: thin provisioning | The volumes' provisioned sizes against the array's capacity, and against capacity x the data reduction ratio. |
 | Key findings: snapshot overhead | The group's snapshot and volume usage (after compression, before deduplication); the application with the most snapshot data and its usual retention. |
 | Key findings: unconnected volumes | Online volumes with no host connections, and offline volumes, leaving out replicas on a replication destination. |
@@ -284,7 +291,8 @@ event in the Events panel; the ones below are also emailed.
 | `performance` | Spike back to normal (with its duration and peak) | Cleared |
 | `protection` | A volume collection's level changes to warning or critical (on time → warning, warning → critical, critical → warning, ...), with its reason (e.g. `behind: partner paused`), its lag and its impacted volumes | Critical or Warning, by the new level |
 | `protection` | A volume collection back on time | Cleared |
-| `protection` | A volume that had a snapshot schedule becomes unprotected (taken out of its volume collection, or the collection's schedules deleted), with why | Warning |
+| `protection` | A volume becomes unprotected (taken out of its volume collection, its collection's schedules deleted or set to keep no snapshots, a new volume created without a schedule, one back online), with why | Warning |
+| `protection` | An unprotected volume has a snapshot schedule again | Cleared |
 | `protection` | Baseline email: the first time an array's protection is judged, every volume collection already at warning or critical, in one email (with `-NotifyLevel Critical`, the critical ones only) | Critical or Warning, by each one's level |
 
 A spike also needs a meaningful absolute level: latency of at least 2 ms with at least 100 IOPS, IOPS at least
@@ -337,9 +345,9 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
 ### What is never emailed
 
 * Anything about individual volumes (the Volumes view and volume tiles are for looking, not alerting), except a
-  volume becoming unprotected.
-* Unprotected volumes that were already unprotected when first judged, new volumes created without a snapshot
-  schedule, and a volume protected again (recorded nowhere).
+  volume becoming unprotected and protected again.
+* Unprotected volumes that were already unprotected when their array was first judged, and unprotected volumes
+  that couldn't be read this round (no change until they're read again).
 * Array log entries (the Logs panel).
 * Capacity forecasts (days to full).
 * Info-level events: alarms acknowledged, alarms that were already acknowledged when they appeared, and
@@ -486,8 +494,10 @@ hold a synchronous collection, checked to show as Synchronous and never judged o
 changes through the fake relay (the baseline email, changes only, `-NotifyLevel Critical`, `-NotifyKinds`), and a
 sixth silences a collection: the silence route's refusals, the silence kept across a restart, no email while
 silenced, Cleared on recovery, and one email when a silence expires. A seventh lists an array's unprotected
-volumes and takes one out of its collection (`unprotected`): one email, none for those already unprotected, after
-a restart or when it's back. It takes about a minute.
+volumes and emails each change: one taken out of its collection (`unprotected`) and back, a new volume
+(`newvolume`), a collection's schedules keeping no snapshots (`noretain`) and back; none for those already
+unprotected, on unchanged rounds or after a restart; the last list kept, stale, with the volume list unread
+(`volumefail`); and a change found after a restart without the cache file. It takes about a minute.
 
 Run `.\tests\Test-UnprotectedVolumes.ps1` after changing which volumes count as unprotected.
 

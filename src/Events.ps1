@@ -4,8 +4,9 @@
 
 # ----- Event timeline ---------------------------------------------------------------------------------------
 # Events are { t = unix seconds; array; kind = one of $EventKinds, or test; level = crit|warn|ok|info|test; text },
-# and optionally subject (what on the array it's about: a protection event's volume collection) and detail (more
-# for its email and tooltip: a protection event's lag and impacted volumes).
+# and optionally subject (what on the array it's about: a protection event's volume collection), volume (an
+# unprotected volume's protection event: the volume) and detail (more for its email and tooltip: a protection
+# event's lag and impacted volumes, or why a volume is unprotected).
 
 # The kinds of event, which -NotifyKinds chooses from (all of them by default).
 $EventKinds = 'status', 'capacity', 'alarm', 'hardware', 'performance', 'protection'
@@ -20,10 +21,16 @@ $eventsDirty = $false
 #   levels:   every judged volume collection's last alert level (Get-CollectionKey -> ok, warning or critical), what
 #             a round compares with when it has no judgement from before it (the cache file lost, or rewritten by a
 #             run on other arrays).
+#   emailedVolumes: the volumes emailed as unprotected and not yet as protected again (Get-VolumeKey -> warning), so
+#             that is emailed however long ago it was, as for a collection.
+#   unprotected: each array's unprotected volumes when last known (array -> names), what a round compares with when
+#             it has no judgement from before it, as levels is for collections.
 $protectionAlerts = @{
     baseline = [System.Collections.Generic.Dictionary[string, long]]::new([System.StringComparer]::OrdinalIgnoreCase)
     emailed  = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     levels   = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    emailedVolumes = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    unprotected    = [System.Collections.Generic.Dictionary[string, string[]]]::new([System.StringComparer]::OrdinalIgnoreCase)
 }
 # Arrays whose baseline email is queued but not sent yet: marked in baseline once it is, so a restart before then
 # sends it.
@@ -39,11 +46,13 @@ if ($EventFile -and (Test-Path -LiteralPath $EventFile -PathType Leaf)) {
             $saved = Get-FieldValue -Object $savedAlerts -Name 'baseline'
             if ($null -ne $saved) { foreach ($p in $saved.PSObject.Properties) { $protectionAlerts.baseline[$p.Name] = [long]$p.Value } }
             # Levels only (emailed: warning or critical); anything else (hand-edited, or from a development build) is left out.
-            foreach ($kept in @{ Name = 'emailed'; Levels = 'warning', 'critical' }, @{ Name = 'levels'; Levels = 'ok', 'warning', 'critical' }) {
+            foreach ($kept in @{ Name = 'emailed'; Levels = 'warning', 'critical' }, @{ Name = 'levels'; Levels = 'ok', 'warning', 'critical' }, @{ Name = 'emailedVolumes'; Levels = 'warning' }) {
                 $saved = Get-FieldValue -Object $savedAlerts -Name $kept.Name
                 if ($null -eq $saved) { continue }
                 foreach ($p in $saved.PSObject.Properties) { if ($p.Value -in $kept.Levels) { $protectionAlerts[$kept.Name][$p.Name] = ([string]$p.Value).ToLowerInvariant() } }
             }
+            $saved = Get-FieldValue -Object $savedAlerts -Name 'unprotected'
+            if ($null -ne $saved) { foreach ($p in $saved.PSObject.Properties) { $protectionAlerts.unprotected[$p.Name] = [string[]]@($p.Value | Where-Object -FilterScript { $_ }) } }
         }
         Write-DashboardLog -Message "Loaded $($events.Count) events from $EventFile."
     }
@@ -111,7 +120,7 @@ function Add-NotificationEvent {
             default { return }
         }
         # A silenced volume collection's problems aren't emailed, but count as emailed (Register-EmailedEvent), so its
-        # recovery is: one the level would have emailed but for the silence.
+        # recovery is: one the level would have emailed but for the silence. (Volumes have no silences.)
         if ($Entry.kind -eq 'protection' -and $Entry.level -ne 'ok' -and (Get-FieldValue -Object $Entry -Name 'subject') -and
             $null -ne (Get-Silence -Array $Entry.array -Kind 'protection' -Subject $Entry.subject)) {
             Register-EmailedEvent -Entry $Entry -Now $now
@@ -135,26 +144,38 @@ function Add-NotificationEvent {
     catch { Write-DashboardLog -Level Warning -Message "Notification queueing failed: $($_.Exception.Message)" }
 }
 
-# Whether a Cleared event is news: someone was emailed about the problem. A volume collection's recovery is news
-# whenever its problem was emailed, or would have been but for a silence (docs/adr/0001); an array's other recoveries
-# only within 24 hours. (A protection event without a subject is about a volume, not a collection.)
+# Where a protection event's emailed state is kept: a volume collection's (subject) in emailed, an unprotected
+# volume's (volume) in emailedVolumes. Returns { Emailed (the dictionary), Key }, or $null for any other event.
+function Get-ProtectionAlertKey {
+    param($Entry)
+    if ($Entry.kind -ne 'protection') { return $null }
+    $volume = Get-FieldValue -Object $Entry -Name 'volume'
+    if ($volume) { return [pscustomobject]@{ Emailed = $script:protectionAlerts.emailedVolumes; Key = Get-VolumeKey -Array $Entry.array -Name $volume } }
+    $subject = Get-FieldValue -Object $Entry -Name 'subject'
+    if ($subject) { return [pscustomobject]@{ Emailed = $script:protectionAlerts.emailed; Key = Get-CollectionKey -Array $Entry.array -Name $subject } }
+    $null
+}
+
+# Whether a Cleared event is news: someone was emailed about the problem. A volume collection's recovery, or a volume
+# protected again, is news whenever its problem was emailed, or would have been but for a silence (docs/adr/0001); an
+# array's other recoveries only within 24 hours.
 function Test-RecoveryNews {
     param($Entry, [datetime]$Now)
-    if ($Entry.kind -eq 'protection' -and (Get-FieldValue -Object $Entry -Name 'subject')) {
-        return $script:protectionAlerts.emailed.ContainsKey((Get-CollectionKey -Array $Entry.array -Name $Entry.subject))
-    }
+    $alert = Get-ProtectionAlertKey -Entry $Entry
+    if ($null -ne $alert) { return $alert.Emailed.ContainsKey($alert.Key) }
     $notified = $script:notify.Notified
     $notified.ContainsKey($Entry.array) -and ($Now - $notified[$Entry.array]).TotalHours -le 24
 }
 
 # Remembers an event going into an email, for Test-RecoveryNews: a problem on the array (warning or critical), or a
-# volume collection's protection until it is emailed back on time (kept in the event file).
+# volume collection's protection until it is emailed back on time, or an unprotected volume's until it is emailed
+# protected again (kept in the event file).
 function Register-EmailedEvent {
     param($Entry, [datetime]$Now)
-    if ($Entry.kind -eq 'protection' -and (Get-FieldValue -Object $Entry -Name 'subject')) {
-        $key = Get-CollectionKey -Array $Entry.array -Name $Entry.subject
-        if ($Entry.level -eq 'ok') { [void]$script:protectionAlerts.emailed.Remove($key) }
-        else { $script:protectionAlerts.emailed[$key] = if ($Entry.level -eq 'crit') { 'critical' } else { 'warning' } }
+    $alert = Get-ProtectionAlertKey -Entry $Entry
+    if ($null -ne $alert) {
+        if ($Entry.level -eq 'ok') { [void]$alert.Emailed.Remove($alert.Key) }
+        else { $alert.Emailed[$alert.Key] = if ($Entry.level -eq 'crit') { 'critical' } else { 'warning' } }
         $script:eventsDirty = $true
     }
     elseif ($Entry.level -ne 'ok') { $script:notify.Notified[$Entry.array] = $Now }
@@ -297,6 +318,7 @@ function New-DashboardEvent {
         [Parameter(Mandatory)] [ValidateSet('crit', 'warn', 'ok', 'info')] [string]$Level,
         [Parameter(Mandatory)] [string]$Text,
         [string]$Subject,
+        [string]$Volume,
         [string]$Detail
     )
 
@@ -309,6 +331,7 @@ function New-DashboardEvent {
         text  = $Text
     }
     if ($Subject) { $entry.subject = $Subject }
+    if ($Volume) { $entry.volume = $Volume }
     if ($Detail) { $entry.detail = $Detail }
     [pscustomobject]$entry
 }
@@ -322,6 +345,7 @@ function Add-DashboardEvent {
         [Parameter(Mandatory)] [string]$Level,
         [Parameter(Mandatory)] [string]$Text,
         [string]$Subject,
+        [string]$Volume,
         [string]$Detail,
         [switch]$NoNotify
     )
@@ -457,7 +481,7 @@ function Save-EventTimeline {
 
     if ($EventFile) {
         $saved = Save-FileAtomic -Path $EventFile -Description 'event file' -Text {
-            [ordered]@{ version = 1; events = $script:events; protection = $script:protectionAlerts } | ConvertTo-Json -Depth 4 -Compress
+            [ordered]@{ version = 1; events = $script:events; protection = $script:protectionAlerts } | ConvertTo-Json -Depth 5 -Compress
         }
         if (-not $saved) { return }
     }
@@ -531,10 +555,13 @@ function Get-ProtectionAlertLevel {
 # event says so ("silence expired, still Warning"), emailed like a change; a change that round is emailed as usual.
 # A collection Not read keeps its silence, expired or not, until it is read again.
 #
-# A volume that had a snapshot schedule in the judgement before and is unprotected now (Get-UnprotectedVolume) is a
-# protection event at warning, emailed under the usual rules; it has no subject (it isn't a volume collection, so no
-# silence, and its recovery isn't recorded). Only arrays whose volumes were judged both times, and read now, count, so
-# volumes already unprotected when first judged, and new volumes without a schedule, are never emailed.
+# A volume unprotected now (Get-UnprotectedVolume) that wasn't in the judgement before (a schedule removed, a new
+# volume created without one, one back online) is a protection event at warning about that volume, emailed under the
+# usual rules; one unprotected before that has a snapshot schedule now is Cleared, emailed when its warning was
+# (Test-RecoveryNews). Volumes have no silences. With no judgement from before the round, the array's unprotected
+# volumes kept in the event file are compared with; an array never judged has no changes, so volumes already
+# unprotected when first judged are never emailed. Arrays whose unprotected volumes aren't known now (stale) are
+# skipped, and compared when they are again.
 function Update-ProtectionEvent {
     [CmdletBinding()]
     param(
@@ -615,18 +642,39 @@ function Update-ProtectionEvent {
         }
     }
 
-    # Volumes become unprotected: scheduled before, unprotected now.
-    $scheduledBefore = @{}
+    # Volumes becoming unprotected, and protected again.
+    $nameSet = { param($Names) [System.Collections.Generic.HashSet[string]]::new([string[]]@($Names | Where-Object -FilterScript { $_ }), [System.StringComparer]::OrdinalIgnoreCase) }
+    $unprotectedBefore = @{}
     foreach ($a in @(Get-FieldValue -Object $Previous -Name 'unprotected')) {
-        if ($null -ne $a) { $scheduledBefore[[string]$a.array] = [System.Collections.Generic.HashSet[string]]::new([string[]]@($a.scheduled), [System.StringComparer]::OrdinalIgnoreCase) }
+        if ($null -ne $a -and (Get-FieldValue -Object $a -Name 'known')) { $unprotectedBefore[[string]$a.array] = & $nameSet @($a.volumes | ForEach-Object -Process { [string]$_.name }) }
     }
+    $volumeProtection = Get-VolumeProtection
     foreach ($a in @($Current.unprotected)) {
-        if ($null -eq $a -or $a.stale -or -not $scheduledBefore.ContainsKey([string]$a.array)) { continue }
-        $wasScheduled = $scheduledBefore[[string]$a.array]
-        foreach ($v in @($a.volumes | Where-Object -FilterScript { $wasScheduled.Contains([string]$_.name) })) {
-            Add-DashboardEvent -Array $a.array -Kind protection -Level warn -Text ('{0}: unprotected, no snapshot schedule' -f $v.name) `
-                -Detail $(if ($v.collection) { "Its volume collection $($v.collection) has no snapshot schedule" } else { 'In no volume collection' }) `
-                -NoNotify:($baselineArrays.Contains([string]$a.array))
+        if ($null -eq $a -or $a.stale -or -not $a.known) { continue }
+        $array = [string]$a.array
+        $now   = & $nameSet @($a.volumes | ForEach-Object -Process { [string]$_.name })
+        $before = if ($unprotectedBefore.ContainsKey($array)) { $unprotectedBefore[$array] }
+                  elseif ($script:protectionAlerts.unprotected.ContainsKey($array)) { & $nameSet $script:protectionAlerts.unprotected[$array] }
+        if ($null -ne $before) {
+            foreach ($v in @($a.volumes | Where-Object -FilterScript { -not $before.Contains([string]$_.name) })) {
+                Add-DashboardEvent -Array $array -Kind protection -Level warn -Text ('{0}: unprotected, {1}' -f $v.name, $v.reason) `
+                    -Volume $v.name -NoNotify:($baselineArrays.Contains($array))
+            }
+            foreach ($name in @($before | Where-Object -FilterScript { -not $now.Contains($_) } | Sort-Object)) {
+                # Protected again: in a collection judged on a snapshot schedule. Gone, offline or a replica isn't.
+                $judged = $null
+                if (-not $volumeProtection.TryGetValue((Get-VolumeKey -Array $array -Name $name), [ref]$judged) -or $judged.Level -in 'none', 'unread') { continue }
+                Add-DashboardEvent -Array $array -Kind protection -Level ok -Text ('{0}: protected, in volume collection {1}' -f $name, $judged.Collection) `
+                    -Volume $name -NoNotify:($baselineArrays.Contains($array))
+            }
+        }
+        $names = [string[]]@($a.volumes | ForEach-Object -Process { [string]$_.name })
+        $kept  = $script:protectionAlerts.unprotected
+        if (-not $kept.ContainsKey($array) -or ($kept[$array] -join '|') -cne ($names -join '|')) { $kept[$array] = $names; $script:eventsDirty = $true }
+        # Volumes no longer unprotected (protected, gone, offline) are forgotten as emailed.
+        foreach ($key in @($script:protectionAlerts.emailedVolumes.Keys)) {
+            $parts = $key.Split('|', 2)
+            if ($parts[0] -eq $array -and -not $now.Contains($parts[1])) { [void]$script:protectionAlerts.emailedVolumes.Remove($key); $script:eventsDirty = $true }
         }
     }
 

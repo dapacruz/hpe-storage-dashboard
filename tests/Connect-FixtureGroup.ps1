@@ -38,6 +38,9 @@ HTTP status; a server error without a message body as PowerShell's status line):
     protread      every volume collection request fails (503 Service Unavailable), so protection can't be read
     unprotected   the first online volume in a volume collection that isn't a downstream replica leaves it (in no
                   volume collection), so it's unprotected
+    newvolume     a new volume, vol-new, created in no volume collection (a copy of the first online one)
+    noretain      every schedule of the first schedule's volume collection keeps no snapshots (num_retain 0)
+    volumefail    every volume request fails (503 Service Unavailable), so no volume list is read
 
 Event, alarm, snapshot collection and volume snapshot times are moved forward by the age of the capture, so the newest recorded
 event always looks recent, entries don't fall out of the dashboard's -LogDays window as the fixtures get older,
@@ -118,6 +121,9 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             throw 'Invalid value for parameter sortBy (fixture fault).  '
         }
 
+        if ($resource -eq 'volumes' -and $script:activeFaults -contains 'volumefail') {
+            throw 'Response status code does not indicate success: 503 (Service Unavailable) (fixture fault).'
+        }
         if ($resource -eq 'volume_collections' -and $script:activeFaults -contains 'protread') {
             throw 'Response status code does not indicate success: 503 (Service Unavailable) (fixture fault).'
         }
@@ -149,6 +155,16 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
             if ($resource -eq 'disks' -and $script:activeFaults -contains 'disk') { $rows[0].state = 'failed' }
             if ($resource -eq 'shelves' -and $script:activeFaults -contains 'psu') { $rows[0].psu_overall_status = 'Failed' }
             if ($resource -eq 'volumes') { Set-FixtureVolumeFault -Rows $rows }
+            if ($resource -eq 'protection_schedules' -and $script:activeFaults -contains 'noretain') {
+                $collection = $rows[0].volcoll_or_prottmpl_id
+                foreach ($row in @($rows | Where-Object -FilterScript { $_.volcoll_or_prottmpl_id -eq $collection })) { $row.num_retain = 0 }
+            }
+        }
+        if ($resource -eq 'volumes' -and $startRow -eq 0 -and $script:activeFaults -contains 'newvolume') {
+            $copy = @($rows | Where-Object -FilterScript { $_.online }) | Select-Object -First 1 | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+            $copy.name = 'vol-new'; $copy.volcoll_name = ''; $copy.replication_role = 'no_replication'
+            $page.data = @($rows) + $copy
+            $page.endRow = [int]$page.endRow + 1; $page.totalRows = [int]$page.totalRows + 1
         }
         $page
     }

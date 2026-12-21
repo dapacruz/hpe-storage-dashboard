@@ -745,7 +745,7 @@ $collector = {
                                 }
                             })
                             $scheduleFields = @('id', 'name', 'volcoll_or_prottmpl_type', 'volcoll_or_prottmpl_id', 'period', 'period_unit',
-                                'at_time', 'until_time', 'days', 'downstream_partner', 'replicate_every', 'creation_time')
+                                'at_time', 'until_time', 'days', 'downstream_partner', 'replicate_every', 'creation_time', 'num_retain')
                             $protectionInfo.Schedules = @(foreach ($sched in (& $readRestList $toolkit 'protection_schedules/detail' $scheduleFields)) {
                                 if ([string](& $readProp $sched 'volcoll_or_prottmpl_type') -ne 'volume_collection') { continue }
                                 $schedId = [string](& $readProp $sched 'id')
@@ -761,6 +761,7 @@ $collector = {
                                     Days           = & $readProp $sched 'days'
                                     Partner        = $partner
                                     ReplicateEvery = & $readProp $sched 'replicate_every'
+                                    Retain         = & $readProp $sched 'num_retain'    # snapshots kept; 0 protects nothing (Test-SnapshotSchedule)
                                     Created        = (& $readProp $sched 'creation_time') -as [long]
                                     LastSnapshot   = & $readNewest @{ sched_id = $schedId }
                                     LastReplicated = if ($partner) { & $readNewest @{ sched_id = $schedId; repl_status = 'completed' } } else { $null }

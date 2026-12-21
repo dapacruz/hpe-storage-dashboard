@@ -212,9 +212,8 @@ function Get-SummaryProtection {
         return $result
     }
 
-    $isReplica = { param($v) "$(Get-FieldValue -Object $v -Name 'ReplicationRole')" -match 'downstream' }
-    $replicas  = @($volumes | Where-Object -FilterScript { & $isReplica $_ })
-    $offline   = @($volumes | Where-Object -FilterScript { -not (& $isReplica $_) -and (Get-FieldValue -Object $_ -Name 'Online') -eq $false })
+    $replicas  = @($volumes | Where-Object -FilterScript { Test-ReplicaVolume -Volume $_ })
+    $offline   = @($volumes | Where-Object -FilterScript { -not (Test-ReplicaVolume -Volume $_) -and (Get-FieldValue -Object $_ -Name 'Online') -eq $false })
     $excludedBytes = 0.0
     foreach ($v in @($replicas) + @($offline)) { $excludedBytes += [math]::Max(0, [double](Get-FieldValue -Object $v -Name 'UsedBytes')) }
     $result.excluded = [ordered]@{ replicas = $replicas.Count; offline = $offline.Count; bytes = $excludedBytes; text = $null }
@@ -225,7 +224,7 @@ function Get-SummaryProtection {
         )
         $result.excluded.text = 'Not counted: {0} ({1}). A replica is protected through its source volume, counted on its own array, and an offline volume serves no data.' -f (Join-SummaryList $what), (Format-SummarySize -Bytes $excludedBytes)
     }
-    $volumes = @($volumes | Where-Object -FilterScript { -not (& $isReplica $_) -and (Get-FieldValue -Object $_ -Name 'Online') -ne $false })
+    $volumes = @($volumes | Where-Object -FilterScript { Test-OnlineNonReplicaVolume -Volume $_ })
     if ($volumes.Count -eq 0) {
         $result.reason = 'Every volume on this array is a replica or offline, so it holds no data of its own to protect. A replica is protected through its source volume, counted on its own array.'
         return $result
@@ -463,8 +462,7 @@ function Get-SummaryEstate {
     $idle = [ordered]@{ available = $false }
     if ($volumes.Count -and @($volumes | Where-Object -FilterScript { $null -ne (& $field $_ 'Connections') }).Count) {
         $unconnected = @($volumes | Where-Object -FilterScript {
-                (& $field $_ 'Online') -ne $false -and $null -ne (& $field $_ 'Connections') -and [int](& $field $_ 'Connections') -eq 0 -and
-                "$(& $field $_ 'ReplicationRole')" -notmatch 'downstream'
+                (Test-OnlineNonReplicaVolume -Volume $_) -and $null -ne (& $field $_ 'Connections') -and [int](& $field $_ 'Connections') -eq 0
             } | Sort-Object -Property { [double](& $field $_ 'UsedBytes') } -Descending)
         $used = 0.0; foreach ($v in $unconnected) { $used += [double](& $field $v 'UsedBytes') }
         $idle = [ordered]@{
@@ -474,7 +472,7 @@ function Get-SummaryEstate {
             usedBytes = $used
             top       = @($unconnected | Select-Object -First 3 | ForEach-Object -Process { [ordered]@{ name = [string](& $field $_ 'Name'); usedBytes = [double](& $field $_ 'UsedBytes') } })
             # (a replication destination's replicas are offline by design)
-            offline   = @($volumes | Where-Object -FilterScript { (& $field $_ 'Online') -eq $false -and "$(& $field $_ 'ReplicationRole')" -notmatch 'downstream' }).Count
+            offline   = @($volumes | Where-Object -FilterScript { (& $field $_ 'Online') -eq $false -and -not (Test-ReplicaVolume -Volume $_) }).Count
         }
     }
 

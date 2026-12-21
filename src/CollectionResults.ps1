@@ -187,13 +187,19 @@ function Merge-LastGoodData {
             $row.Details   = Get-FieldValue -Object $previous[$row.Name] -Name 'Details'
             $row.DetailsAt = Get-FieldValue -Object $previous[$row.Name] -Name 'DetailsAt'
         }
-        # Protection this detail round couldn't read keeps the last that was, to be judged as unread (stale).
+        # Protection this detail round couldn't read keeps the last that was, to be judged as unread (stale); and
+        # when it can't tell the unprotected volumes (protection or the volume list not read), the last that could.
         elseif ($null -ne $row.Details -and $previous.ContainsKey($row.Name)) {
             $protection = Get-FieldValue -Object $row.Details -Name 'Protection'
+            $oldDetails = Get-FieldValue -Object $previous[$row.Name] -Name 'Details'
+            $oldProtection = if ($null -ne $oldDetails) { Get-FieldValue -Object $oldDetails -Name 'Protection' }
             if ($protection -is [System.Collections.IDictionary] -and $protection['Error']) {
-                $oldDetails = Get-FieldValue -Object $previous[$row.Name] -Name 'Details'
-                $lastGood   = Get-LastGoodProtection -Previous $(if ($null -ne $oldDetails) { Get-FieldValue -Object $oldDetails -Name 'Protection' })
+                $lastGood   = Get-LastGoodProtection -Previous $oldProtection
                 if ($null -ne $lastGood) { $protection['LastGood'] = $lastGood }
+            }
+            if ($protection -is [System.Collections.IDictionary] -and $null -eq (Get-UnprotectedVolume -Protection $protection)) {
+                $lastVolumes = Get-LastVolumesProtection -Previous $oldProtection
+                if ($null -ne $lastVolumes) { $protection['LastVolumes'] = $lastVolumes }
             }
         }
         if ($row.Status -ne 'Up' -and $previous.ContainsKey($row.Name)) {
