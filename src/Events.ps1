@@ -111,14 +111,15 @@ if ($SmtpServer -or $MailTo) {
 
 function Add-NotificationEvent {
     # Decides whether a newly recorded event goes into the next email. A failure is logged, never thrown.
-    param($Entry)
+    # -EvenAtCritical: a warning that -NotifyLevel Critical emails too, since it takes back a critical already emailed.
+    param($Entry, [switch]$EvenAtCritical)
     try {
         $n = $script:notify
         if ($null -eq $n -or $Entry.kind -notin $n.Kinds) { return }
         $now = Get-Date
         switch ($Entry.level) {
             'crit' { }
-            'warn' { if ($n.Critical) { return } }
+            'warn' { if ($n.Critical -and -not $EvenAtCritical) { return } }
             'ok' { if (-not (Test-RecoveryNews -Entry $Entry -Now $now)) { return } }
             default { return }
         }
@@ -386,16 +387,18 @@ function Add-DashboardEvent {
         [string]$Subject,
         [string]$Volume,
         [string]$Detail,
-        [switch]$NoNotify
+        [switch]$NoNotify,
+        [switch]$EvenAtCritical
     )
 
     $fields = @{} + $PSBoundParameters
     $fields.Remove('NoNotify')
+    $fields.Remove('EvenAtCritical')
     $entry = New-DashboardEvent @fields
     $script:events.Add($entry)
     $script:eventsDirty = $true
     Write-DashboardLog -Message ('Event {0} [{1}]: {2}' -f $Array, $Kind, $entry.text)
-    if (-not $NoNotify) { Add-NotificationEvent -Entry $entry }
+    if (-not $NoNotify) { Add-NotificationEvent -Entry $entry -EvenAtCritical:$EvenAtCritical }
 }
 
 # Compares each array's new row with its previous one. Arrays with no previous row (first collection with no
@@ -672,12 +675,14 @@ function Update-ProtectionEvent {
         }
         # Late, then no snapshot schedule (deleted, or set to keep no snapshots): not judged any more, but not back on
         # time either. A warning, emailed (its silence, about being late, ends first); its volumes are unprotected and
-        # alerted on their own. It isn't emailed as late any more, so a later recovery isn't news.
-        if ($changed -and $c.level -eq 'none') {
+        # alerted on their own. It isn't emailed as late any more, so a later recovery isn't news. A synchronous
+        # collection stays synchronous without schedules. -NotifyLevel Critical sends it too after a critical email.
+        if ($changed -and $new -eq 'ok' -and @($c.schedules).Count -eq 0) {
+            $emailedCritical = $script:protectionAlerts.emailed.ContainsKey($key) -and $script:protectionAlerts.emailed[$key] -eq 'critical'
             if ($null -ne $silence) { $null = Remove-Silence -Array $c.array -Subject $c.name -Why unscheduled; $silence = $null }
             Add-DashboardEvent -Array $c.array -Kind protection -Level warn `
                 -Text ('{0}: {1} -> no snapshot schedule (its volumes are unprotected)' -f $c.name, $levelName[$old]) `
-                -Subject $c.name -NoNotify:($baselineArrays.Contains([string]$c.array))
+                -Subject $c.name -NoNotify:($baselineArrays.Contains([string]$c.array)) -EvenAtCritical:$emailedCritical
             if ($script:protectionAlerts.emailed.Remove($key)) { $script:eventsDirty = $true }
         }
         elseif ($changed) {

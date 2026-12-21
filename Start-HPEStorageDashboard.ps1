@@ -173,7 +173,7 @@ recovering, new alarms, hardware problems and controller failovers, capacity cro
 spikes, and a volume collection's protection level changing. A problem that clears is reported for arrays that
 were emailed about in the last 24 hours (a volume collection's recovery whenever it was emailed about). The first
 time an array's protection is judged, one baseline email lists its collections already at warning or critical. The same
-message for the same array isn't repeated within -NotifyRepeatMinutes. Sending never holds up the dashboard;
+message for the same array isn't repeated within -NotifyRepeatMinutes (protection excepted). Sending never holds up the dashboard;
 if the relay can't be reached, the events wait and are retried with the next round.
 
 .PARAMETER SmtpPort
@@ -200,7 +200,8 @@ Which kinds of event to email, separated by commas: status, capacity, alarm, har
 all of them; an empty string emails none.
 
 .PARAMETER NotifyRepeatMinutes
-How long the same message for the same array is held back after it was emailed. Defaults to 60.
+How long the same message for the same array is held back after it was emailed. Defaults to 60. Protection emails
+are never held back: they go out on changes only, so each one is news.
 
 .PARAMETER DashboardUrl
 Address the emails link to. Defaults to this listener's address, with + or * replaced by this server's name.

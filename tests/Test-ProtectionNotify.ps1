@@ -2,7 +2,8 @@
 
 <#
 .SYNOPSIS
-Checks which protection events go into an email: the repeat window, and what a queue too long to send forgets.
+Checks which protection events go into an email: the repeat window, what a queue too long to send forgets, and a
+collection losing its snapshot schedules.
 
 .DESCRIPTION
 Dot-sources src\Common.ps1, src\Protection.ps1 and src\Events.ps1 (with email off, then a notification state of its
@@ -26,9 +27,9 @@ $source = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 's
 . (Join-Path -Path $source -ChildPath 'Protection.ps1')
 . (Join-Path -Path $source -ChildPath 'Events.ps1')
 
-# No silences; a log line is a failure here.
+# No silences; a logged warning or error is a failure here.
 function Get-Silence { $null }
-function Write-DashboardLog { throw "Logged: $args" }
+function Write-DashboardLog { param($Message, $Level) if ($Level) { throw "Logged: $Message" } }
 
 $problems = [System.Collections.Generic.List[string]]::new()
 
@@ -117,6 +118,36 @@ if ($was -ne 'warning') { $problems.Add("vc's critical dropped while its next wa
 $null = Send-Event -Kind alarm -Level warn -Text 'One more'
 $was = if ($script:protectionAlerts.emailed.ContainsKey('a|vc')) { $script:protectionAlerts.emailed['a|vc'] } else { 'nothing' }
 if ($was -ne 'warning') { $problems.Add("vc's critical and warning both dropped leave it emailed as '$was', expected 'warning' (as emailed before them)") }
+
+# A late collection that loses its snapshot schedules is a warning saying so, not back on time: a synchronous one too,
+# which stays judged synchronous; and at -NotifyLevel Critical it's sent when the last email said critical, so that
+# doesn't stand. A synchronous collection that still has its schedules is back on time.
+$script:silences = @{}
+function Get-VolumeProtection { @{} }
+function Update-Collection {
+    param([string]$Was, [string]$Level, [object[]]$Schedules, [switch]$Critical)
+    Reset-Notify
+    $script:notify.Critical = [bool]$Critical
+    $script:protectionAlerts.levels.Clear()
+    $script:protectionAlerts.baseline['a'] = 1
+    $script:protectionAlerts.emailed['a|vc'] = $Was
+    $previous = @{ collections = @(@{ array = 'a'; name = 'vc'; level = $Was }); unprotected = @() }
+    $collection = @{ array = 'a'; name = 'vc'; level = $Level; schedules = $Schedules; reason = $null; impacted = @(); lag = $null }
+    Update-ProtectionEvent -Previous $previous -Current @{ collections = @($collection); unprotected = @() }
+    @($script:notify.Queue | ForEach-Object -Process { '{0} {1}' -f $_.level, $_.text }) -join ', '
+}
+$unscheduled = 'warn vc: {0} -> no snapshot schedule (its volumes are unprotected)'
+foreach ($case in @(
+        @{ Label = 'no schedule'; Run = @{ Was = 'warning'; Level = 'none'; Schedules = @() }; Want = $unscheduled -f 'Warning' }
+        @{ Label = 'synchronous, no schedule'; Run = @{ Was = 'warning'; Level = 'synchronous'; Schedules = @() }; Want = $unscheduled -f 'Warning' }
+        @{ Label = 'synchronous, scheduled'; Run = @{ Was = 'warning'; Level = 'synchronous'; Schedules = @(@{ name = 's' }) }; Want = 'ok vc: Warning -> On time' }
+        @{ Label = 'critical, no schedule, at Critical'; Run = @{ Was = 'critical'; Level = 'none'; Schedules = @(); Critical = $true }; Want = $unscheduled -f 'Critical' }
+        @{ Label = 'warning, no schedule, at Critical'; Run = @{ Was = 'warning'; Level = 'none'; Schedules = @(); Critical = $true }; Want = '' }
+    )) {
+    $run = $case.Run
+    $got = Update-Collection @run
+    if ($got -ne $case.Want) { $problems.Add("$($case.Label): emailed '$got', expected '$($case.Want)'") }
+}
 
 # What was emailed before stays out of the event itself (it's saved in the timeline and served by /api/events).
 $leaked = @($script:notify.Queue | Where-Object -FilterScript { $_.PSObject.Properties.Name -contains 'emailedBefore' }).Count
