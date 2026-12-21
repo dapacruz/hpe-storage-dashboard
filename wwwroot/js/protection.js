@@ -146,7 +146,7 @@ function levelDot(cls, label) {
 // What the panel's filter box matches in each kind of row.
 const collectionFields = c => [c.array, c.name, c.partner, (LEVEL[c.level] || LEVEL.none).word, protectionText(c), protectionReason(c),
   partnerText(c), ...(c.impacted || []).map(v => v.name), c.stale ? 'last known' : ''];
-const unprotectedFields = a => [a.array, 'unprotected', 'no snapshot schedule', ...a.volumes.flatMap(v => [v.name, v.reason]), a.stale ? 'last known' : ''];
+const unprotectedFields = a => [a.array, 'unprotected', 'no snapshot schedule', ...a.volumes.flatMap(v => [v.name, v.reason]), ...(a.stale ? ['not read', 'last known'] : [])];
 
 export function renderProtectionList() {
   const ul = $('protList'), info = $('protInfo');

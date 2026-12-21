@@ -341,7 +341,9 @@ the summaries, and its changes are still recorded in the Events panel.
   can't be read (Not read) keeps its silence until it is read again.
 * **Unsilence** ends it by hand; nothing is emailed then.
 * A silenced collection that loses its snapshot schedules (deleted, or set to keep no snapshots) isn't late any more:
-  the silence ends, and the warning saying so is emailed, as are its volumes, now unprotected.
+  the silence ends, and the warning saying so is emailed, as are its volumes, now unprotected. With `-NotifyLevel
+  Critical`, that warning is emailed only after a critical (so the last email doesn't still say critical), and the
+  volumes' warnings aren't.
 * Setting a silence, and ending it by hand, on recovery or on its date with the collection on time, are recorded in
   the Events panel (info level, never emailed); an expiry on a collection still at warning or critical is the event
   above. A collection that is deleted or renamed loses its silence.
