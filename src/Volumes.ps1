@@ -64,13 +64,13 @@ function Get-VolumeWindow {
 }
 
 # ----- Volume used-space history ---------------------------------------------------------------------------
-# Each volume's used space (as the Used column shows it) in 1-hour slots over 7 days, for the sparkline
+# Each volume's used space (as the Used column shows it) in 3-hour slots over -ForecastDays, for the sparkline
 # under it, like the arrays' used-space sparkline. A slot holds the last value read in it; NaN where it has none.
 # Saved to -VolumeUsedFile every round, so a restart keeps it. Saved and sent in MiB (whole numbers) to keep
-# 1,600 volumes x 168 slots to ~2 MB; the page multiplies it back.
+# 1,600 volumes x 240 slots to ~2.5 MB; the page multiplies it back.
 
-$VolumeUsedSlotSeconds = 3600
-$VolumeUsedSlots       = 168    # 7 days; hourly so fast growth shows
+$VolumeUsedSlotSeconds = 10800
+$VolumeUsedSlots       = $ForecastDays * 8    # 3-hour slots, fine enough to show fast growth
 $volumeUsed            = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 # The Used column's figure: the data written to the volume, else total usage less snapshots.
@@ -361,7 +361,7 @@ function Get-VolumesJson {
 if ($VolumeUsedFile -and (Test-Path -LiteralPath $VolumeUsedFile -PathType Leaf)) {
     try {
         $savedUsed = Get-Content -LiteralPath $VolumeUsedFile -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-        # A file from before hourly slots (12-hour slots, bytes) can't be mapped onto these: start again.
+        # A file from another slot length (12-hour slots in bytes, or hourly) can't be mapped onto these: start again.
         if ($savedUsed['slotSeconds'] -ne $VolumeUsedSlotSeconds -or $savedUsed['unit'] -ne 'MiB') { throw 'it was written with a different slot length' }
         $savedSlot = [long]$savedUsed['slot']
         foreach ($key in $savedUsed['volumes'].Keys) {
