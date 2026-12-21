@@ -642,39 +642,41 @@ function Update-ProtectionEvent {
         }
     }
 
-    # Volumes becoming unprotected, and protected again.
-    $nameSet = { param($Names) [System.Collections.Generic.HashSet[string]]::new([string[]]@($Names | Where-Object -FilterScript { $_ }), [System.StringComparer]::OrdinalIgnoreCase) }
+    # Volumes becoming unprotected, and protected again (Get-UnprotectedChange).
     $unprotectedBefore = @{}
     foreach ($a in @(Get-FieldValue -Object $Previous -Name 'unprotected')) {
-        if ($null -ne $a -and (Get-FieldValue -Object $a -Name 'known')) { $unprotectedBefore[[string]$a.array] = & $nameSet @($a.volumes | ForEach-Object -Process { [string]$_.name }) }
+        if ($null -ne $a -and (Get-FieldValue -Object $a -Name 'known')) { $unprotectedBefore[[string]$a.array] = [string[]]@($a.volumes | ForEach-Object -Process { [string]$_.name }) }
     }
     $volumeProtection = Get-VolumeProtection
+    $keptLists = $script:protectionAlerts.unprotected
     foreach ($a in @($Current.unprotected)) {
         if ($null -eq $a -or $a.stale -or -not $a.known) { continue }
         $array = [string]$a.array
-        $now   = & $nameSet @($a.volumes | ForEach-Object -Process { [string]$_.name })
-        $before = if ($unprotectedBefore.ContainsKey($array)) { $unprotectedBefore[$array] }
-                  elseif ($script:protectionAlerts.unprotected.ContainsKey($array)) { & $nameSet $script:protectionAlerts.unprotected[$array] }
-        if ($null -ne $before) {
-            foreach ($v in @($a.volumes | Where-Object -FilterScript { -not $before.Contains([string]$_.name) })) {
+        $names = [string[]]@($a.volumes | ForEach-Object -Process { [string]$_.name })
+        # Compared with the judgement before the round, else the list kept in the event file (an empty list is a
+        # list); never judged, nothing to compare with.
+        $hasBefore = $unprotectedBefore.ContainsKey($array) -or $keptLists.ContainsKey($array)
+        if ($hasBefore) {
+            $before = if ($unprotectedBefore.ContainsKey($array)) { $unprotectedBefore[$array] } else { $keptLists[$array] }
+            $change = Get-UnprotectedChange -Array $array -Before $before -Now @($a.volumes) -Judged $volumeProtection
+            foreach ($v in $change.unprotected) {
                 Add-DashboardEvent -Array $array -Kind protection -Level warn -Text ('{0}: unprotected, {1}' -f $v.name, $v.reason) `
                     -Volume $v.name -NoNotify:($baselineArrays.Contains($array))
             }
-            foreach ($name in @($before | Where-Object -FilterScript { -not $now.Contains($_) } | Sort-Object)) {
-                # Protected again: in a collection judged on a snapshot schedule. Gone, offline or a replica isn't.
-                $judged = $null
-                if (-not $volumeProtection.TryGetValue((Get-VolumeKey -Array $array -Name $name), [ref]$judged) -or $judged.Level -in 'none', 'unread') { continue }
-                Add-DashboardEvent -Array $array -Kind protection -Level ok -Text ('{0}: protected, in volume collection {1}' -f $name, $judged.Collection) `
-                    -Volume $name -NoNotify:($baselineArrays.Contains($array))
+            foreach ($v in $change.protected) {
+                Add-DashboardEvent -Array $array -Kind protection -Level ok -Text ('{0}: protected, in volume collection {1}' -f $v.name, $v.collection) `
+                    -Volume $v.name -NoNotify:($baselineArrays.Contains($array))
             }
         }
-        $names = [string[]]@($a.volumes | ForEach-Object -Process { [string]$_.name })
-        $kept  = $script:protectionAlerts.unprotected
-        if (-not $kept.ContainsKey($array) -or ($kept[$array] -join '|') -cne ($names -join '|')) { $kept[$array] = $names; $script:eventsDirty = $true }
-        # Volumes no longer unprotected (protected, gone, offline) are forgotten as emailed.
+        if (-not $keptLists.ContainsKey($array) -or ($keptLists[$array] -join '|') -cne ($names -join '|')) { $keptLists[$array] = $names; $script:eventsDirty = $true }
+        # Volumes on it no longer unprotected (protected, gone, offline) are forgotten as emailed.
+        $unprotectedKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($name in $names) { [void]$unprotectedKeys.Add((Get-VolumeKey -Array $array -Name $name)) }
+        $prefix = Get-VolumeKey -Array $array -Name ''
         foreach ($key in @($script:protectionAlerts.emailedVolumes.Keys)) {
-            $parts = $key.Split('|', 2)
-            if ($parts[0] -eq $array -and -not $now.Contains($parts[1])) { [void]$script:protectionAlerts.emailedVolumes.Remove($key); $script:eventsDirty = $true }
+            if ($key.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and -not $unprotectedKeys.Contains($key)) {
+                [void]$script:protectionAlerts.emailedVolumes.Remove($key); $script:eventsDirty = $true
+            }
         }
     }
 

@@ -371,12 +371,15 @@ function Get-UnprotectedVolume {
 
     $volumes = Get-FieldValue -Object $Protection -Name 'Volumes'
     if ($null -eq $volumes -or -not (Get-FieldValue -Object $Protection -Name 'AllVolumes') -or (Get-FieldValue -Object $Protection -Name 'Error')) { return $null }
-    # Each collection's schedules: none, only ones that keep no snapshots, or a snapshot schedule.
+    # Each collection's schedules: a snapshot schedule, only ones that keep no snapshots (num_retain 0), or none (no
+    # schedule, or only ones that can't run: no period).
     $scheduleOf = @{}
     foreach ($s in @(Get-FieldValue -Object $Protection -Name 'Schedules')) {
         if ($null -eq $s) { continue }
         $id = [string](Get-FieldValue -Object $s -Name 'CollectionId')
-        if (Test-SnapshotSchedule -Schedule $s) { $scheduleOf[$id] = 'snapshots' } elseif (-not $scheduleOf.ContainsKey($id)) { $scheduleOf[$id] = 'none kept' }
+        $retain = Get-FieldValue -Object $s -Name 'Retain'
+        if (Test-SnapshotSchedule -Schedule $s) { $scheduleOf[$id] = 'snapshots' }
+        elseif ($null -ne $retain -and "$retain" -ne '' -and [double]$retain -le 0 -and $scheduleOf[$id] -ne 'snapshots') { $scheduleOf[$id] = 'none kept' }
     }
     $collectionSchedule = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($c in @(Get-FieldValue -Object $Protection -Name 'Collections')) {
@@ -399,6 +402,35 @@ function Get-UnprotectedVolume {
         })
     }
     , $unprotected.ToArray()
+}
+
+# How one array's unprotected volumes changed between two judgements: -Before, the names unprotected then; -Now,
+# the unprotected volumes now (Get-UnprotectedVolume); -Judged, each judged volume's protection by volume key
+# (Get-VolumeProtection). Names are compared ignoring case, as the array does. Returns unprotected (the -Now rows
+# not unprotected before) and protected ({ name, collection } for each one unprotected before that is in a
+# collection judged on a snapshot schedule now; one gone, offline or a replica isn't).
+function Get-UnprotectedChange {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [string[]]$Before,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [object[]]$Now,
+        [Parameter(Mandatory)] [System.Collections.Generic.IDictionary[string, object]]$Judged
+    )
+    $was = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @($Before)) { if ($name) { [void]$was.Add($name) } }
+    $is = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($v in @($Now)) { if ($null -ne $v) { [void]$is.Add([string]$v.name) } }
+    $protected = foreach ($name in @($was | Where-Object -FilterScript { -not $is.Contains($_) } | Sort-Object)) {
+        $volume = $null
+        if ($Judged.TryGetValue((Get-VolumeKey -Array $Array -Name $name), [ref]$volume) -and $volume.Level -notin 'none', 'unread') {
+            [ordered]@{ name = $name; collection = $volume.Collection }
+        }
+    }
+    [ordered]@{
+        unprotected = @(@($Now) | Where-Object -FilterScript { $null -ne $_ -and -not $was.Contains([string]$_.name) })
+        protected   = @($protected)
+    }
 }
 
 # What protection to keep when a detail round couldn't read it: the last protection that was read, from the

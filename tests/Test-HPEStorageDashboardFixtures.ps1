@@ -1472,7 +1472,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
             @{ Faults = @('unprotected'); Want = @('Warning\s.*\[protection\]\s+vol-16: unprotected, in no volume collection$') }
             @{ Faults = @('unprotected'); Want = @() }
         )
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
         Stop-FixtureDashboard -Dashboard $dashboard
         Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
         Wait-FirstCollection
@@ -1499,7 +1499,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
         )
 
         # Without the cache file: the event file's list is compared with, so vol-16 leaving is still emailed.
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
         Stop-FixtureDashboard -Dashboard $dashboard
         Remove-Item -LiteralPath (Join-Path -Path $unprotectedWork -ChildPath 'cache.json')
         $before = @(Get-RelayMessage -Relay $relay).Count
@@ -1511,7 +1511,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
         $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.PSObject.Properties['volume'] -and $_.volume -eq 'vol-16' })
         Assert-That -Condition ($recorded.Count -eq 5) -Message "/api/events has $($recorded.Count) events about vol-16, expected 5 (unprotected and protected twice, then unprotected)"
 
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The unprotected volume dashboards logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {

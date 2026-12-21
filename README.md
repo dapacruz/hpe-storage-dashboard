@@ -453,7 +453,7 @@ set up state at load time (reading a history file, say) must load before anythin
 | File | What it holds |
 | --- | --- |
 | `Logging.ps1` | The dashboard log, and `Get-ErrorLocation` for file:line in messages. |
-| `Common.ps1` | Shared helpers: `Get-FieldValue` (a field that may be missing) and `Save-FileAtomic` (temp file and swap). |
+| `Common.ps1` | Shared helpers: `Get-FieldValue` (a field that may be missing), `Save-FileAtomic` (temp file and swap), `Get-VolumeKey`, and which volumes protection judges (`Test-OnlineNonReplicaVolume`, `Test-ReplicaVolume`). |
 | `Protection.ps1` | Judging replication lag and missed snapshots per schedule and volume collection, partner health, impacted volumes, unprotected volumes and each volume's protection (for `/api/volumes`), and the `/api/protection` data. |
 | `Collector.ps1` | The script block the collection thread job runs: ping, connect, read each array. |
 | `Capacity.ps1` | Capacity history and the days-to-full forecast. |

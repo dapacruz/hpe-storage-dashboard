@@ -98,6 +98,36 @@ $covered.Volumes = @(New-Volume -Name 'in-scheduled' -Collection 'scheduled')
 $none = Get-UnprotectedVolume -Protection $covered
 if ($null -eq $none -or @($none).Count -ne 0) { $problems.Add("With every volume scheduled, got $($none | ConvertTo-Json -Compress); expected no unprotected volumes") }
 
+# ----- Changes between two judgements (Get-UnprotectedChange) -----------------------------------------------------
+# -Before: the names unprotected at the last judgement; -Now: the unprotected volumes now; -Judged: each judged
+# volume's protection by volume key (Get-VolumeProtection). Returns unprotected (the volumes newly unprotected) and
+# protected (names with a snapshot schedule again, and their collection).
+function Test-Change {
+    param([string]$Case, [string[]]$Before, [string[]]$Now, [hashtable]$Judged = @{}, [string]$Unprotected, [string]$Protected)
+    $map = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in $Judged.Keys) { $map["a|$k"] = [pscustomobject]@{ Lag = $null; Level = $Judged[$k]; Collection = 'vc' } }
+    $rows = @($Now | Where-Object -FilterScript { $_ } | ForEach-Object -Process { [ordered]@{ name = $_; reason = 'in no volume collection' } })
+    try { $got = Get-UnprotectedChange -Array 'a' -Before $Before -Now $rows -Judged $map }
+    catch { $script:problems.Add("${Case}: $($_.Exception.Message)"); return }
+    $u = (@($got.unprotected | ForEach-Object -Process { $_.name }) | Sort-Object) -join ','
+    $p = (@($got.protected | ForEach-Object -Process { '{0}@{1}' -f $_.name, $_.collection }) | Sort-Object) -join ','
+    if ($u -ne $Unprotected -or $p -ne $Protected) { $script:problems.Add("${Case}: unprotected '$u', protected '$p'; expected '$Unprotected', '$Protected'") }
+}
+Test-Change 'None before, one now' -Before @() -Now @('v1') -Unprotected 'v1' -Protected ''
+Test-Change 'One before, a name it contains now' -Before @('vol-15') -Now @('vol-15', 'vol-1') -Unprotected 'vol-1' -Protected ''
+Test-Change 'The last one protected' -Before @('v1') -Now @() -Judged @{ v1 = 'ok' } -Unprotected '' -Protected 'v1@vc'
+Test-Change 'A rename in case only' -Before @('V1', 'v2') -Now @('v1', 'v2') -Unprotected '' -Protected ''
+Test-Change 'Gone, offline or a replica: not protected' -Before @('v1', 'v2', 'v3') -Now @() -Judged @{ v2 = 'none'; v3 = 'unread' } -Unprotected '' -Protected ''
+Test-Change 'Unchanged' -Before @('v1', 'v2') -Now @('v2', 'v1') -Unprotected '' -Protected ''
+Test-Change 'Several each way' -Before @('v1', 'v2') -Now @('v2', 'v3', 'v4') -Judged @{ v1 = 'warning' } -Unprotected 'v3,v4' -Protected 'v1@vc'
+
+# A schedule with no period isn't one that keeps no snapshots: its collection has no snapshot schedule.
+$noPeriod = [ordered]@{} + $protection
+$noPeriod.Schedules = @([ordered]@{ Id = 's9'; Name = 'broken'; CollectionId = 'c2'; Period = 0; PeriodUnit = 'hours'; Retain = 5 })
+$listed = Get-UnprotectedVolume -Protection $noPeriod
+$reason = @($listed | Where-Object -FilterScript { $_.name -eq 'in-empty' } | ForEach-Object -Process { $_.reason })
+if ($reason -ne 'volume collection empty has no snapshot schedule') { $problems.Add("A collection whose only schedule has no period gives '$reason', expected 'volume collection empty has no snapshot schedule'") }
+
 foreach ($problem in $problems) { Write-Output "FAIL: $problem" }
 if ($problems.Count) { exit 1 }
 Write-Output 'Unprotected volumes: all checks passed.'

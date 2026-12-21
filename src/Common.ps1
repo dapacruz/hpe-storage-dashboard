@@ -25,6 +25,20 @@ function Get-FieldValue {
     if ($null -ne $property) { $property.Value } else { $null }
 }
 
+# A volume's key across the fleet, in protection, the history and detail stores and detail stores, the saved files and /api/volumeseries: "<array>|<volume>"
+# (volume names are unique within an array, not across arrays). The page builds the same key (volumeKey in
+# volumedetail.js).
+function Get-VolumeKey {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Name
+    )
+
+    "$Array|$Name"
+}
+
 # Whether a volume (from a volume list, or as protection keeps it) is a downstream replica: a copy replicated to
 # this array, protected through its source volume on the upstream array.
 function Test-ReplicaVolume {
