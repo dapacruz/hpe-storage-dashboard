@@ -1,6 +1,6 @@
 // The Arrays/Volumes table: rows, the view switch, fit-to-width, copy buttons and row sparklines.
 import { cancelPrefetch, prefetchVolumeSeries, refreshVolumeSeries, toggleVolumeDetail, volumeDetailRow, volumeKey } from './volumedetail.js';
-import { $, addQd, alarmTip, durationText, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, signed, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
+import { $, addQd, alarmTip, durationText, el, exactFilterText, forecastInfo, freeReason, GIB, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, signed, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
 import { state } from './state.js';
 import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volEncryption, volFree, volFreePct, volProtection, volReplicated, volReplication, volUsed, PROTECTION_DOT, volFreeSev, volStale, volUsedPct } from './columns.js';
 import { closeFilterPopover, describe, openAtPress, setColumnFilter, toggleFilterPopover, visibleRows } from './filters.js';
@@ -399,12 +399,21 @@ export function renderVolumeRows() {
       (v.UsedBytes != null ? `\nTotal usage with snapshots: ${size(v.UsedBytes)}` : '');
     const ut = v.UsedTrend;
     if (ut) {
-      const pts = ut.Points, delta = pts[pts.length - 1][1] - pts[0][1];
+      const pts = ut.Points, now = pts[pts.length - 1];
+      const ys = pts.map(p => p[1]);
+      const spanH = Math.round((now[0] - pts[0][0]) / 3600);
+      // Change over the last 24 h (or the history there is, if shorter): amber at >= 1% of the volume's size,
+      // red at >= 3%, and at least 1 GiB, so growth stands out and small volumes' noise doesn't.
+      const base = [...pts].reverse().find(p => p[0] <= now[0] - 86400) || pts[0];
+      const delta = now[1] - base[1], hours = Math.round((now[0] - base[0]) / 3600);
+      const pct = v.SizeBytes > 0 ? delta / v.SizeBytes : 0;
+      const cls = delta >= GIB ? (pct >= 0.03 ? 'soon' : pct >= 0.01 ? 'near' : '') : '';
       const trend = el('div', 'trend');
-      trend.title = `Used space over the last ${Math.round(ut.Spans / 86400)} d: ${size(Math.min(...pts.map(p => p[1])))} to ${size(Math.max(...pts.map(p => p[1])))}\n` +
-        `Change over the history kept: ${signed(delta)}`;
+      trend.title = `Used space over the last ${spanH >= 48 ? Math.round(spanH / 24) + ' d' : spanH + ' h'}: ${size(Math.min(...ys))} to ${size(Math.max(...ys))}\n` +
+        `Last ${hours >= 24 ? '24 h' : hours + ' h'}: ${signed(delta)}${v.SizeBytes > 0 ? ` (${(pct * 100).toFixed(1)}% of its size)` : ''}\n` +
+        'Highlighted when the change is at least 1 GiB and 1% of the volume\'s size; red at 3%.';
       trend.append(sparkline(pts));
-      if (delta) trend.append(el('span', 'change', signed(delta)));
+      if (delta) trend.append(el('span', 'change' + (cls ? ' ' + cls : ''), `${signed(delta)} / ${hours >= 24 ? '24 h' : hours + ' h'}`));
       uc.append(trend);
     }
     cells.used = uc;
@@ -472,7 +481,7 @@ export async function loadVolumes(force) {
                SizeBytes: x.size, UsedBytes: x.used, WrittenBytes: x.wr, SnapBytes: x.snap, Snaps: x.snaps, Connections: x.conns, At: x.at * 1000,
                Encryption: x.enc, Serial: x.sn, Collection: x.vc, ReplicationRole: x.rr, ReplicationPartner: x.rp,
                Description: x.desc, Target: x.tgt, Compression: x.cmp, Dedupe: x.dd, LimitPercent: x.lim,
-               ReplicationLag: x.lag, ProtectionLevel: x.pl, UsedTrend: used.length > 1 ? { Points: used, Spans: (x.u || []).length * d.usedSlotSeconds } : null,
+               ReplicationLag: x.lag, ProtectionLevel: x.pl, UsedTrend: used.length > 1 ? { Points: used.map(([i, b]) => [i * d.usedSlotSeconds, b * d.usedUnit]), SlotSeconds: d.usedSlotSeconds } : null,
                ReadIops: x.ri, WriteIops: x.wi, ReadThroughput: x.rt, WriteThroughput: x.wt, ReadLatency: x.rl, WriteLatency: x.wl,
                spark: addQd({ iops: sr[0], tp: sr[1], lat: sr[2], iopsNow: iops, tpNow: tp, latNow: lat }) };
     });
