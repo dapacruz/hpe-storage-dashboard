@@ -167,7 +167,7 @@ function Update-ResyncTracking {
 # snapshot, which includes the cache file after a restart). A reachable array becomes Stale; Down and
 # LoginFailed keep their status but still show the last-known numbers, flagged with DataStale.
 # What a row that couldn't be read keeps from its last good read (see Merge-LastGoodData).
-$LastGoodFields = 'GroupName', 'Version', 'Model', 'Alarms', 'AlarmCount', 'AlarmSeverity', 'AlarmTotal', 'AlarmsAll',
+$LastGoodFields = 'GroupName', 'IpAddress', 'Version', 'Model', 'Alarms', 'AlarmCount', 'AlarmSeverity', 'AlarmTotal', 'AlarmsAll',
                   'VolumeCount', 'VolumeOffline', 'Hardware', 'CapacityBytes', 'UsedBytes', 'FreeBytes', 'FreePercent'
 
 function Merge-LastGoodData {
