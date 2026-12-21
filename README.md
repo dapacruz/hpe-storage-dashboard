@@ -40,7 +40,10 @@ Web dashboard for HPE Nimble/Alletra arrays: status, capacity, performance and v
     has a row listing them (amber, after the collections at warning and critical; its tooltip gives each one's
     reason, used data and whether it's connected), with **Show volumes**; the header adds how many there are. When
     this round couldn't read them (protection or the volume list not read), the last list read stays, marked stale
-    with when it was read; an array whose volumes were never read is named under the list.
+    with when it was read; an array whose volumes were never read is named under the list. Its filter box (regex,
+    `!` to exclude) narrows the list, on top of the global filter, by array, collection, partner, level, reason,
+    partner health and impacted volume names (`last known` finds stale rows; unprotected rows match by array, volume
+    name, reason or `unprotected`); the header counts stay fleet-wide.
   * **Events**: the event timeline (see Email alerts below).
   * **Logs**: the arrays' log entries, grouped by issue or newest first.
   * **Performance**: a heatmap or line charts of every array against its normal for the hour, over 24 hours, 7 days
