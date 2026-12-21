@@ -35,6 +35,8 @@ $protectionAlerts = @{
 # What each queued protection event's subject was emailed as before it (Register-EmailedEvent), by the event
 # itself, for Undo-EmailedEvent; forgotten with the event.
 $emailedBefore = [System.Runtime.CompilerServices.ConditionalWeakTable[object, object]]::new()
+# The queued warnings that take back a critical (-EvenAtCritical): dropped from a full queue last, as baselines are.
+$takesBack = [System.Runtime.CompilerServices.ConditionalWeakTable[object, object]]::new()
 # Arrays whose baseline email is queued but not sent yet: marked in baseline once it is, so a restart before then
 # sends it.
 $protectionBaselineQueued = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -137,13 +139,14 @@ function Add-NotificationEvent {
         $n.Recent[$key] = $now
         Register-EmailedEvent -Entry $Entry -Now $now
         $n.Queue.Add($Entry)
-        # At most 200 waiting (the relay down a long time): the oldest go first, baseline emails last, since nothing
-        # would queue them again. Not those in a send in progress (Send-PendingNotification removes them when sent).
+        if ($EvenAtCritical) { $script:takesBack.AddOrUpdate($Entry, $true) }
+        # At most 200 waiting (the relay down a long time): the oldest go first; baseline emails and warnings taking
+        # back a critical last, since nothing would queue them again. Not those in a send in progress (Send-PendingNotification removes them when sent).
         # One dropped was never emailed after all (Undo-EmailedEvent).
         while ($n.Queue.Count -gt 200) {
             $sending = if ($null -ne $n.Pending) { $n.Pending.Items } else { @() }
             $drop = @($n.Queue | Where-Object -FilterScript { $sending -notcontains $_ })
-            $oldest = @($drop | Where-Object -FilterScript { -not (Get-FieldValue -Object $_ -Name 'baseline') }) + $drop | Select-Object -First 1
+            $oldest = @($drop | Where-Object -FilterScript { -not ((Get-FieldValue -Object $_ -Name 'baseline') -or $script:takesBack.TryGetValue($_, [ref]$null)) }) + $drop | Select-Object -First 1
             if ($null -eq $oldest) { break }
             $at = $n.Queue.IndexOf($oldest)
             $n.Queue.RemoveAt($at)
@@ -611,6 +614,8 @@ function Update-ProtectionEvent {
         [Parameter(Mandatory)] [object]$Current
     )
 
+    # A collection with a schedule none of which could be judged (bad data, an old cache): it keeps its last level.
+    $unjudged = { param($C) (Get-FieldValue -Object $C -Name 'scheduled') -eq $true -and @($C.schedules).Count -eq 0 }
     $levelName = @{ ok = 'On time'; warning = 'Warning'; critical = 'Critical' }
     $reasonText = { param($Collection, [string]$Level) if ($Level -ne 'ok' -and $Collection.reason) { " ($($Collection.reason))" } else { '' } }
     $detailText = {
@@ -627,7 +632,9 @@ function Update-ProtectionEvent {
         if ($null -eq $c) { continue }
         $level = if ($c.level -eq 'unread') { $c.lastLevel } else { $c.level }
         if ($null -eq $level) { continue }
-        $before[(Get-CollectionKey -Array $c.array -Name $c.name)] = Get-ProtectionAlertLevel -Level $level
+        $key = Get-CollectionKey -Array $c.array -Name $c.name
+        if (-not (& $unjudged $c)) { $before[$key] = Get-ProtectionAlertLevel -Level $level }
+        elseif ($script:protectionAlerts.levels.ContainsKey($key)) { $before[$key] = $script:protectionAlerts.levels[$key] }
         [void]$judgedBefore.Add([string]$c.array)
     }
 
@@ -645,6 +652,7 @@ function Update-ProtectionEvent {
     $knownArrays = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($key in $levels.Keys) { [void]$knownArrays.Add($key.Split('|')[0]) }
     foreach ($c in $judged) {
+        if (& $unjudged $c) { continue }
         $key = Get-CollectionKey -Array $c.array -Name $c.name
         # Not judged before this round: its last level kept (levels), or on time if its array was judged (a new
         # collection). An array with no levels yet but its baseline sent (an event file from before levels were kept)
@@ -677,7 +685,7 @@ function Update-ProtectionEvent {
         # time either. A warning, emailed (its silence, about being late, ends first); its volumes are unprotected and
         # alerted on their own. It isn't emailed as late any more, so a later recovery isn't news. A synchronous
         # collection stays synchronous without schedules. -NotifyLevel Critical sends it too after a critical email.
-        if ($changed -and $new -eq 'ok' -and @($c.schedules).Count -eq 0) {
+        if ($changed -and $new -eq 'ok' -and -not (Get-FieldValue -Object $c -Name 'scheduled')) {
             $emailedCritical = $script:protectionAlerts.emailed.ContainsKey($key) -and $script:protectionAlerts.emailed[$key] -eq 'critical'
             if ($null -ne $silence) { $null = Remove-Silence -Array $c.array -Subject $c.name -Why unscheduled; $silence = $null }
             Add-DashboardEvent -Array $c.array -Kind protection -Level warn `
