@@ -1,6 +1,6 @@
 // The Arrays/Volumes table: rows, the view switch, fit-to-width, copy buttons and row sparklines.
 import { cancelPrefetch, prefetchVolumeSeries, refreshVolumeSeries, toggleVolumeDetail, volumeDetailRow, volumeKey } from './volumedetail.js';
-import { $, addQd, alarmTip, durationText, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
+import { $, addQd, alarmTip, durationText, el, exactFilterText, forecastInfo, freeReason, hwSev, hwTip, iopsText, latText, lost, ms, pctText, PILL_CLASS, qdText, rate, rowSev, sevOf, signed, size, sparkline, stamp, STATUS_LABEL, svgEl, tib, time, trendInfo } from './format.js';
 import { state } from './state.js';
 import { COL, COLUMNS, SPARK_COLS, VIEWS, applyColumnVisibility, loadColumnOrder, loadHiddenColumns, orderedColumns, sizeOrDash, sparkOf, toggleColumnMenu, versionShort, useViewColumns, volCountOf, volEncryption, volFree, volFreePct, volProtection, volReplicated, volReplication, volUsed, PROTECTION_DOT, volFreeSev, volStale, volUsedPct } from './columns.js';
 import { closeFilterPopover, describe, openAtPress, setColumnFilter, toggleFilterPopover, visibleRows } from './filters.js';
@@ -397,6 +397,16 @@ export function renderVolumeRows() {
     if (pct) uc.append(el('div', 'cellsub', pct));
     uc.title = 'Volume usage: data written to the volume, as the array shows it' +
       (v.UsedBytes != null ? `\nTotal usage with snapshots: ${size(v.UsedBytes)}` : '');
+    const ut = v.UsedTrend;
+    if (ut) {
+      const pts = ut.Points, delta = pts[pts.length - 1][1] - pts[0][1];
+      const trend = el('div', 'trend');
+      trend.title = `Used space over the last ${Math.round(ut.Spans / 86400)} d: ${size(Math.min(...pts.map(p => p[1])))} to ${size(Math.max(...pts.map(p => p[1])))}\n` +
+        `Change over the history kept: ${signed(delta)}`;
+      trend.append(sparkline(pts));
+      if (delta) trend.append(el('span', 'change', signed(delta)));
+      uc.append(trend);
+    }
     cells.used = uc;
     cells.free = el('td', 'num dim', sizeOrDash(volFree(v)));
     cells.free.title = v.WrittenBytes != null ? 'Size less the data written to the volume' : 'Size less Used, without snapshots';
@@ -457,11 +467,12 @@ export async function loadVolumes(force) {
       const tp = x.rt == null ? null : x.rt + (x.wt || 0);
       const lat = iops > 0 ? ((x.rl || 0) * x.ri + (x.wl || 0) * (x.wi || 0)) / iops : null;
       const sr = x.s || [[], [], []];
+      const used = (x.u || []).map((b, i) => b == null ? null : [i, b]).filter(Boolean);
       return { isVolume: true, Name: x.n, Array: x.a, Pool: x.pool, Folder: x.folder, Policy: x.pp, Online: x.on,
                SizeBytes: x.size, UsedBytes: x.used, WrittenBytes: x.wr, SnapBytes: x.snap, Snaps: x.snaps, Connections: x.conns, At: x.at * 1000,
                Encryption: x.enc, Serial: x.sn, Collection: x.vc, ReplicationRole: x.rr, ReplicationPartner: x.rp,
                Description: x.desc, Target: x.tgt, Compression: x.cmp, Dedupe: x.dd, LimitPercent: x.lim,
-               ReplicationLag: x.lag, ProtectionLevel: x.pl,
+               ReplicationLag: x.lag, ProtectionLevel: x.pl, UsedTrend: used.length > 1 ? { Points: used, Spans: (x.u || []).length * d.usedSlotSeconds } : null,
                ReadIops: x.ri, WriteIops: x.wi, ReadThroughput: x.rt, WriteThroughput: x.wt, ReadLatency: x.rl, WriteLatency: x.wl,
                spark: addQd({ iops: sr[0], tp: sr[1], lat: sr[2], iopsNow: iops, tpNow: tp, latNow: lat }) };
     });

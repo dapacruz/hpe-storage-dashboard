@@ -32,7 +32,7 @@
 
   // Runtime data next to the scripts: hide it from search and the explorer clutter.
   "search.exclude": {
-    "cache.json": true, "history.json": true, "logs.json": true, "perf.json": true, "volperf.json": true,
+    "cache.json": true, "history.json": true, "logs.json": true, "perf.json": true, "volperf.json": true, "volused.json": true,
     "events.json": true, "volhist.bin": true, "logs/**": true
   },
   "files.exclude": { "logs": true }
