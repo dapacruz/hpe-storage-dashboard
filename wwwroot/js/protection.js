@@ -2,9 +2,10 @@
 // Every volume collection the arrays judge (from /api/protection), worst first: its array, partner (and its health:
 // paused, unreachable), replication lag or missed snapshots, level (or Not read, Synchronous, new), and impacted
 // volumes. The status payload carries the counts and a version; the list is fetched when the version changes.
-// The header counts the whole fleet (like the tiles); the list follows the global filter and its own filter box, and is drawn only while
-// the panel is open (opening it draws it from what was already fetched). Each row can be silenced (its email
-// stopped, with a reason, until a date; see the Silence dialog) and a silenced row says so and can be unsilenced.
+// The header counts the whole fleet (like the tiles); the list follows the global filter and its own filter box, and
+// is drawn only while the panel is open (opening it draws it from what was already fetched). Each row can be silenced
+// (its email stopped, with a reason, until a date; see the Silence dialog) and a silenced row says so and can be
+// unsilenced.
 // Each array with unprotected volumes (online, not replicas, no snapshot schedule; see GLOSSARY.md) has a row listing
 // them, after the collections at warning and critical.
 import { $, FAILED, STATUS_LABEL, addReason, durationText, el, size } from './format.js';
