@@ -63,6 +63,10 @@ $problems = [System.Collections.Generic.List[string]]::new()
 $checks   = 0
 $timeout  = $TimeoutSeconds
 
+# A server log line that says something inside the dashboard failed: an error, or a step it caught and logged as a
+# warning so the round could go on. (Not what the fixtures make fail on purpose: logins, REST requests, the relay.)
+$logFailure = '\sERROR\s|(?:Event timeline update|Fleet trend|History/forecast update|Notification queueing|Protection events|Protection judgement before the round|Request|Resync tracking|Row sparklines|Spike detection|Volume list|Volume protection) failed'
+
 function Assert-That {
     param([bool]$Condition, [string]$Message)
     $script:checks++
@@ -810,7 +814,7 @@ try {
         }
     }
 
-    $errors = @(Get-Content -LiteralPath $serverLog | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+    $errors = @(Get-Content -LiteralPath $serverLog | Where-Object -FilterScript { $_ -match $logFailure })
     Assert-That -Condition ($errors.Count -eq 0) -Message "The server logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
 }
 catch {
@@ -869,7 +873,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         $summaryMail = @(Get-RelayMessage -Relay $relay)[-1]
         Assert-That -Condition ($summaryMail.Body -match 'unprotected —') -Message "The summary email's text doesn't show '—' for unprotected data: $($summaryMail.Body)"
 
-        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The alert email run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {
@@ -957,7 +961,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
         Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($lagScenario)
         Invoke-DetailRound
         $before = (Get-Api -Path '/api/status').protection.version
-        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
         Start-FixtureDashboard -Work $lagWork -Scenarios @($lagScenario)
         Wait-FirstCollection
@@ -965,7 +969,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
         Assert-That -Condition ($before -and $after -eq $before) -Message "The protection version changed across a restart on the same cache: '$before' then '$after'"
         $kept = @((Get-Api -Path '/api/protection').collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
         Assert-That -Condition ($kept.Count -eq 1 -and $kept[0].level -eq 'unread' -and $kept[0].stale -and $kept[0].lastLevel -eq 'ok') -Message "After a restart, unread volcoll-2 is $(@($kept | ForEach-Object -Process { '{0} (last {1}, stale {2})' -f $_.level, $_.lastLevel, $_.stale }) -join ', '); expected Not read, last on time, stale"
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The protection steps' dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {
@@ -1046,7 +1050,7 @@ elseif (@($partnerScenarios | Where-Object -FilterScript { -not (Test-Path -Lite
             $sync = @($fleetProtection.collections | Where-Object -FilterScript { $_.array -eq $upstream.Target -and $_.name -eq 'volcoll-2' }) | Select-Object -First 1
             Assert-That -Condition ($null -ne $sync -and $sync.partnerHealth.name -eq 'owned-by-group-1' -and $null -eq $sync.partnerHealth.array) -Message "${label}: synchronous volcoll-2's partner health is $($sync.partnerHealth | ConvertTo-Json -Compress); expected owned-by-group-1, not monitored"
         }
-        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The partner steps' dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {
@@ -1176,7 +1180,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
         Assert-That -Condition ((@($timeline.kinds) -join ',') -eq 'status,capacity,alarm,hardware,performance,protection') -Message "/api/events lists kinds '$(@($timeline.kinds) -join ',')'"
         $recorded = @($timeline.events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.subject -eq 'volcoll-2' })
         Assert-That -Condition ($recorded.Count -eq 4 -and @($recorded | Where-Object -FilterScript { $_.detail -like 'Lag *' }).Count -eq 4) -Message "/api/events has $($recorded.Count) protection events about volcoll-2, expected 4 with a lag: $(@($recorded | ForEach-Object -Process { '{0} [{1}]' -f $_.text, $_.detail }) -join '; ')"
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
 
         # -NotifyLevel Critical: a baseline of warnings only sends nothing, nor does critical -> warning; the recovery
@@ -1194,7 +1198,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
         )
         # A restart without the cache file (no judgement to compare with) goes by what was emailed: still critical is no
         # change, so nothing is emailed; its recovery still is.
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
         Remove-Item -LiteralPath (Join-Path -Path $criticalWork -ChildPath 'cache.json')
         $before = @(Get-RelayMessage -Relay $relay).Count
@@ -1210,14 +1214,14 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
         # Again without the cache, now at warning (never emailed at this level): no change, so nothing is recorded either.
         $changes = { @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.subject -eq 'volcoll-2' }).Count }
         $recordedBefore = & $changes
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
         Remove-Item -LiteralPath (Join-Path -Path $criticalWork -ChildPath 'cache.json')
         Start-FixtureDashboard -Work $criticalWork -Scenarios @($protectionScenario) -Arguments "$mailArguments -NotifyLevel Critical"
         Wait-FirstCollection
         $recordedAfter = & $changes
         Assert-That -Condition ($recordedAfter -eq $recordedBefore) -Message "After a restart without the cache, a collection still at warning added $($recordedAfter - $recordedBefore) protection event(s), expected none"
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
 
         # Without protection in -NotifyKinds: no baseline email and no change emailed, though the change is recorded.
@@ -1235,7 +1239,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
         $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.text -like 'volcoll-2: Warning -> Critical*' })
         Assert-That -Condition ($recorded.Count -eq 1) -Message "Without protection in -NotifyKinds, /api/events has $($recorded.Count) 'Warning -> Critical' events for volcoll-2, expected 1"
 
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The protection alert runs' dashboards logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {
@@ -1371,7 +1375,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
         Assert-That -Condition ($r.StatusCode -eq 200 -and $null -ne (Get-CollectionSilence)) -Message "Silencing volcoll-2 again answered $($r.StatusCode): $($r.Content)"
         $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; remove = $true }
         Assert-That -Condition ($r.StatusCode -eq 200 -and $null -eq (Get-CollectionSilence)) -Message "Unsilencing volcoll-2 answered $($r.StatusCode) and left it $(if ($null -eq (Get-CollectionSilence)) { 'unsilenced' } else { 'silenced' }): $($r.Content)"
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
 
         # -NotifyLevel Critical: a silenced collection's recovery from a warning (which that level never emails) sends
@@ -1393,7 +1397,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
             @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Critical -> On time'; Lag = '\d+[mh]' }
         )
 
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The silence runs' dashboards logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {
@@ -1408,8 +1412,9 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
 # ----- Unprotected volumes ------------------------------------------------------------------------------------------
 # A seventh dashboard on array1, email on through the fake relay. Its 14 volumes in no volume collection are listed
 # as unprotected and never emailed. Then one email per round that changes them: vol-16 leaving volcoll-1
-# (unprotected), and back (protected); a new volume with no schedule; volcoll-1's schedules keeping no snapshots (its
-# three volumes in one email), and back. Unchanged rounds and a restart email nothing. With the volume list unread,
+# (unprotected), and back (protected), twice within the repeat window; a new volume with no schedule; volcoll-1, late
+# on snapshots, then its schedules keeping no snapshots (a warning for it, not "On time", and its three volumes in
+# one email), and back. Unchanged rounds and a restart email nothing. With the volume list unread,
 # the last list stays listed, stale, and nothing is emailed. After a restart without the cache file, a change is still
 # found (the event file keeps the list) and emailed.
 
@@ -1443,8 +1448,9 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
     try {
         $null  = New-Item -Path $unprotectedWork -ItemType Directory
         $relay = Start-FakeSmtpRelay
-        # No repeat window: vol-16 is protected again twice, in the same words, within minutes.
-        $mailArguments = "-SmtpServer localhost -SmtpPort $($relay.Port) -MailTo $mailTo -NotifyRepeatMinutes 0"
+        # The default repeat window: vol-16 is protected again twice, in the same words, within minutes, and both are
+        # emailed (protection isn't held back by it).
+        $mailArguments = "-SmtpServer localhost -SmtpPort $($relay.Port) -MailTo $mailTo"
         Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
         Wait-FirstCollection
         $array = $unprotectedScenario.Target
@@ -1472,7 +1478,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
             @{ Faults = @('unprotected'); Want = @('Warning\s.*\[protection\]\s+vol-16: unprotected, in no volume collection$') }
             @{ Faults = @('unprotected'); Want = @() }
         )
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
         Start-FixtureDashboard -Work $unprotectedWork -Scenarios @($unprotectedScenario) -Arguments $mailArguments
         Wait-FirstCollection
@@ -1480,7 +1486,9 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
             @{ Faults = @('unprotected'); Want = @() }
             @{ Faults = @(); Want = @('Cleared\s.*\[protection\]\s+vol-16: protected, in volume collection volcoll-1$') }
             @{ Faults = @('newvolume'); Want = @('Warning\s.*\[protection\]\s+vol-new: unprotected, in no volume collection$') }
-            @{ Faults = @('newvolume', 'noretain'); Want = $three }
+            @{ Faults = @('newvolume', 'snapmissed'); Want = @('Warning\s.*\[protection\]\s+volcoll-1: On time -> Warning \(missed snapshots\)$') }
+            # Late, then its schedules keep no snapshots: a warning saying so, not "On time".
+            @{ Faults = @('newvolume', 'noretain'); Want = @($three) + 'Warning\s.*\[protection\]\s+volcoll-1: Warning -> no snapshot schedule \(its volumes are unprotected\)$' }
         )
         $now = & $listed
         $wantNow = (@($loose -split ',') + 'vol-15', 'vol-16', 'vol-17', 'vol-new' | Sort-Object) -join ','
@@ -1499,7 +1507,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
         )
 
         # Without the cache file: the event file's list is compared with, so vol-16 leaving is still emailed.
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Stop-FixtureDashboard -Dashboard $dashboard
         Remove-Item -LiteralPath (Join-Path -Path $unprotectedWork -ChildPath 'cache.json')
         $before = @(Get-RelayMessage -Relay $relay).Count
@@ -1511,7 +1519,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $unprotected
         $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.PSObject.Properties['volume'] -and $_.volume -eq 'vol-16' })
         Assert-That -Condition ($recorded.Count -eq 5) -Message "/api/events has $($recorded.Count) events about vol-16, expected 5 (unprotected and protected twice, then unprotected)"
 
-        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s|Protection events failed' })
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The unprotected volume dashboards logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }
     catch {

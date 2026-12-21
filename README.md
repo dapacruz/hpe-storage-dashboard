@@ -291,6 +291,7 @@ event in the Events panel; the ones below are also emailed.
 | `performance` | Spike back to normal (with its duration and peak) | Cleared |
 | `protection` | A volume collection's level changes to warning or critical (on time → warning, warning → critical, critical → warning, ...), with its reason (e.g. `behind: partner paused`), its lag and its impacted volumes | Critical or Warning, by the new level |
 | `protection` | A volume collection back on time | Cleared |
+| `protection` | A volume collection at warning or critical loses its snapshot schedules (deleted, or set to keep no snapshots): not "back on time" but no longer judged; its volumes are alerted on as unprotected | Warning |
 | `protection` | A volume becomes unprotected (taken out of its volume collection, its collection's schedules deleted or set to keep no snapshots, a new volume created without a schedule, one back online), with why | Warning |
 | `protection` | An unprotected volume has a snapshot schedule again | Cleared |
 | `protection` | Baseline email: the first time an array's protection is judged, every volume collection already at warning or critical, in one email (with `-NotifyLevel Critical`, the critical ones only) | Critical or Warning, by each one's level |
@@ -329,6 +330,8 @@ the summaries, and its changes are still recorded in the Events panel.
   Critical`, only for a critical one); after that it is emailed on changes as usual. A collection whose protection
   can't be read (Not read) keeps its silence until it is read again.
 * **Unsilence** ends it by hand; nothing is emailed then.
+* A silenced collection that loses its snapshot schedules (deleted, or set to keep no snapshots) isn't late any more:
+  the silence ends, and the warning saying so is emailed, as are its volumes, now unprotected.
 * Setting a silence, and ending it by hand, on recovery or on its date with the collection on time, are recorded in
   the Events panel (info level, never emailed); an expiry on a collection still at warning or critical is the event
   above. A collection that is deleted or renamed loses its silence.
@@ -372,7 +375,9 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
   problem was emailed (a change or the baseline), however long ago; that is kept in the event file across restarts
   (see `docs/adr/0001-protection-recovery-emailed-per-collection.md`).
 * **Repeats**: the same message for the same array isn't sent again within 60 minutes
-  (`-NotifyRepeatMinutes`), so a flapping array doesn't flood the inbox.
+  (`-NotifyRepeatMinutes`), so a flapping array doesn't flood the inbox. Protection is the exception: it is
+  recorded on changes only (at most once per detail round), so each one is sent, and the last email always says how
+  things are (a volume protected, unprotected and protected again within the hour sends all three).
 * **Restarts**: the first round after a restart compares with the saved snapshot, so changes while the dashboard
   was stopped are reported. With no saved snapshot (first ever run, or a new array), nothing is reported until
   the second round. Protection also keeps each volume collection's last level in the event file, so it is compared
@@ -380,7 +385,9 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
   everything again. Those levels were judged with the thresholds of the run that kept them: a restart without the
   snapshot and with new `-Protection*` thresholds reports the collections the new thresholds move as changes.
 * **Failures**: sending never holds up the dashboard. If the relay can't be reached or times out (60 seconds), the
-  events wait and are retried 5 minutes later; up to 200 are kept. Failures are logged and shown on the page.
+  events wait and are retried 5 minutes later; up to 200 are kept (the oldest dropped first, baseline emails last).
+  A protection problem dropped that way was never emailed, so its recovery isn't sent either. Failures are logged
+  and shown on the page.
 * **Relay**: port 25 by default (`-SmtpPort`), STARTTLS with `-SmtpUseSsl`, and a login with
   `-SmtpCredentialPath` (a DPAPI credential file created as the task's account). Sender defaults to
   `hpe-storage-dashboard@<this server's domain>` (`-MailFrom`).
@@ -402,7 +409,8 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
 | `tests\Test-HPEStorageDashboardFixtures.ps1` | Starts the dashboard against the fixtures and checks what it serves. |
 | `tests\Connect-FixtureGroup.ps1` | Stands in for `Connect-HPEGroup.ps1` in that test: answers from a fixture folder. |
 | `tests\Test-ProtectionSchedule.ps1` | Checks the schedule judgement behind replication lag and missed snapshots, with fixed times. |
-| `tests\Test-UnprotectedVolumes.ps1` | Checks which volumes are judged unprotected. |
+| `tests\Test-UnprotectedVolumes.ps1` | Checks which volumes are judged unprotected, and how two judgements' lists differ. |
+| `tests\Test-ProtectionNotify.ps1` | Checks which protection events go into an email: the repeat window, and a queue too long to send. |
 | `tests\Test-SummaryProtection.ps1` | Checks which volumes the summary's data protection counts (online, not replicas). |
 | `tests\stubs\` | An empty `HPEStorage` module, so the test also runs where the toolkit isn't installed. |
 | `PSScriptAnalyzerSettings.psd1` | PowerShell analyzer rules (used by VS Code's PowerShell extension). |
@@ -499,7 +507,10 @@ volumes and emails each change: one taken out of its collection (`unprotected`) 
 unprotected, on unchanged rounds or after a restart; the last list kept, stale, with the volume list unread
 (`volumefail`); and a change found after a restart without the cache file. It takes about a minute.
 
-Run `.\tests\Test-UnprotectedVolumes.ps1` after changing which volumes count as unprotected.
+Run `.\tests\Test-UnprotectedVolumes.ps1` after changing which volumes count as unprotected, and
+`.\tests\Test-ProtectionNotify.ps1` after changing which protection events are emailed. Every fixture dashboard's
+log is also checked for steps the server caught and logged as failed (`Protection events failed` and the like), so
+a failure that doesn't stop a round still fails the test.
 
 Run `.\tests\Test-ProtectionSchedule.ps1` after changing how schedules are judged. It calls the judgement with
 fixed times: a weekday schedule on Monday morning, hours past midnight, daylight-saving changes, replicate-every,
