@@ -155,7 +155,7 @@ function Start-FixtureDashboard {
     -MappingFile $(& $quote $mapFile) -ConnectScript $(& $quote (Join-Path -Path $PSScriptRoot -ChildPath 'Connect-FixtureGroup.ps1')) ``
     -PingCount 1 -PingTimeoutMilliseconds 500 -ConnectAttempts 1 -LogTimeoutSeconds 60 ``
     -CacheFile $(& $data 'cache.json') -HistoryFile $(& $data 'history.json') -LogCacheFile $(& $data 'logs.json') ``
-    -PerfHistoryFile $(& $data 'perf.json') -VolumePerfFile $(& $data 'volperf.json') -VolumeHistoryFile $(& $data 'volhist.bin') ``
+    -PerfHistoryFile $(& $data 'perf.json') -VolumePerfFile $(& $data 'volperf.json') -VolumeUsedFile $(& $data 'volused.json') -VolumeHistoryFile $(& $data 'volhist.bin') ``
     -EventFile $(& $data 'events.json') -SummaryNotesFile $(& $data 'summary-notes.json') -SilenceFile $(& $data 'silences.json') -LogPath $(& $data 'log') $Arguments
 "@
 

@@ -77,7 +77,7 @@ function Get-VolumeUsedBytes {
     param($Volume)
     $written = $Volume.PSObject.Properties['WrittenBytes']
     if ($null -ne $written -and $null -ne $written.Value) { return [double]$written.Value }
-    if ($null -ne $Volume.UsedBytes) { return [double][math]::Max(0, $Volume.UsedBytes - [double]$Volume.SnapBytes) }
+    if ($null -ne $Volume.UsedBytes) { return [double][math]::Max(0.0, $Volume.UsedBytes - [double]$Volume.SnapBytes) }
     $null
 }
 
