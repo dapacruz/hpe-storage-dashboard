@@ -72,6 +72,7 @@ $newDashRow = {
         Family        = $Target.Family
         Model         = $null           # distinct models of the group's member arrays
         ConsoleUrl    = $Target.ConsoleUrl
+        IpAddress     = $null           # management IP: the active network config's mgmt_ip; until read, the address the name resolves to (ping reply, else DNS)
         Status        = 'Unknown'       # Up | Down | LoginFailed | Error (Stale is assigned on merge)
         GroupName     = $null
         Version       = $null           # NimbleOS version the group runs (version_current)
@@ -153,6 +154,7 @@ $collector = {
                     $reply = $pinger.Send($dashTarget.Name, $dashOpt.PingTimeoutMs)
                     if ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) {
                         $rtts.Add($reply.RoundtripTime)
+                        if (-not $dashRow.IpAddress -and $reply.Address) { $dashRow.IpAddress = $reply.Address.ToString() }
                     }
                     else {
                         $pingNote = "Ping: $($reply.Status)"
@@ -167,6 +169,15 @@ $collector = {
         }
         finally {
             $pinger.Dispose()
+        }
+
+        if (-not $dashRow.IpAddress) {
+            try {
+                $resolved = @([System.Net.Dns]::GetHostAddresses($dashTarget.Name) | Where-Object AddressFamily -eq 'InterNetwork' | Select-Object -First 1)
+                if ($resolved.Count -eq 0) { $resolved = @([System.Net.Dns]::GetHostAddresses($dashTarget.Name) | Select-Object -First 1) }
+                if ($resolved.Count -gt 0) { $dashRow.IpAddress = $resolved[0].ToString() }
+            }
+            catch { $null = $_ }    # unresolvable: the column stays empty
         }
 
         $reachable           = $rtts.Count -gt 0
@@ -227,6 +238,14 @@ $collector = {
                     catch {
                         $dashRow.Message = "Model lookup failed: $($_.Exception.Message)"
                     }
+
+                    # Management IP, also best-effort: the active network configuration's mgmt_ip. Failing keeps
+                    # the resolved address set above.
+                    try {
+                        $mgmtIp = & $readProp (Get-NSNetworkConfig -name active -ErrorAction Stop | Select-Object -First 1) 'mgmt_ip'
+                        if ($mgmtIp) { $dashRow.IpAddress = [string]$mgmtIp }
+                    }
+                    catch { $null = $_ }
 
                     # Active alarms, also best-effort. Fields per Get-NSAlarm's filter parameters (toolkit 4.0):
                     # activity = alarm text, status = open/acknowledged, severity, category, object_name/_type.

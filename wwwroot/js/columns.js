@@ -11,7 +11,7 @@ import { render } from './main.js';
 // examples: field searches and what they find, offered in the search suggestions.
 // sort: value to order by. text: what a regex filter on that column is tested against (what you see, plus
 // the status/severity words so "critical" or "unreach" work on Status and Free %). csv: the CSV export's
-// [header, value] pairs for it (see exportCsv).
+// [header, value] pairs for it (see exportCsv); csvAlways: exported even while the column is hidden.
 export const ARRAY_COLUMNS = [
   { key: 'status',   label: 'Status',
     sort: r => SEV_RANK[rowSev(r)] * 1000 + (r.FreePercent ?? 999), text: r => [STATUS_LABEL[r.Status] || r.Status, r.Status, r.Severity, r.DataStale ? 'stale' : '',
@@ -23,6 +23,8 @@ export const ARRAY_COLUMNS = [
                ['Ping avg (ms)', r.PingMs ?? '']] },
   { key: 'name',     label: 'Array',    sort: r => r.Name.toLowerCase(),             text: r => [r.Name],
     csv: r => [['Array', r.Name], ['Console URL', r.ConsoleUrl || '']] },
+  { key: 'ip',       label: 'Management IP', csvAlways: true, sort: r => ipKey(r.IpAddress),        text: r => [r.IpAddress || '—'],
+    csv: r => [['Management IP', r.IpAddress || '']] },
   { key: 'model',    label: 'Model',    sort: r => (r.Model || '').toLowerCase(),     text: r => [r.Model || '—', r.Family],
     csv: r => [['Model', r.Model || ''], ['PowerShell ArrayType', r.Family || '']] },
   { key: 'group',    label: 'Group',    sort: r => (r.GroupName || '').toLowerCase(), text: r => [r.GroupName || '—'],
@@ -69,6 +71,9 @@ export const ARRAY_COLUMNS = [
     sort: r => sparkOf(r)?.qdNow ?? -1, text: r => [qdText(sparkOf(r)?.qdNow)],
     csv: r => [['Queue depth', sparkOf(r)?.qdNow != null ? sparkOf(r).qdNow.toFixed(2) : '']] }
 ];
+
+// Sorts addresses numerically (10.0.0.9 before 10.0.0.10); no address last, anything that isn't dotted-quad by text.
+export const ipKey = ip => !ip ? '~' : /^\d+(\.\d+){3}$/.test(ip) ? ip.split('.').map(n => n.padStart(3, '0')).join('.') : ip.toLowerCase();
 
 export const SPARK_COLS = new Set(['lat', 'iops', 'tp', 'qd']);
 
@@ -278,7 +283,7 @@ export let COL = Object.fromEntries(COLUMNS.map(c => [c.key, c]));
 export const VIEWS = {
   // A browser with nothing saved shows the columns in the order they're defined (Default order goes back to
   // that), less defaultHidden. fields: details searchable by name besides the columns.
-  arrays:  { columns: ARRAY_COLUMNS, fields: ARRAY_FIELDS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version'] },
+  arrays:  { columns: ARRAY_COLUMNS, fields: ARRAY_FIELDS, ls: '',    file: 'HPEArrays',  defaultHidden: ['model', 'group', 'version', 'ip'] },
   volumes: { columns: VOL_COLUMNS,   fields: VOL_FIELDS,   csvMore: VOL_CSV_MORE, ls: 'Vol', file: 'HPEVolumes',
              defaultHidden: ['pool', 'folder', 'policy', 'enc', 'serial', 'volcoll', 'partner', 'replicated', 'protection', 'lag', 'conns'] }
 };
@@ -304,7 +309,7 @@ export function csvCell(v) {
 
 export function exportCsv(all = false) {
   const view = VIEWS[state.tview];
-  const shown = orderedColumns().filter(c => all || !state.hiddenCols.has(c.key));
+  const shown = orderedColumns().filter(c => all || c.csvAlways || !state.hiddenCols.has(c.key));
   const cols = all ? shown.filter(c => !c.csvTail) : shown;
   const tail = all ? shown.filter(c => c.csvTail).sort((a, b) => a.csvTail - b.csvTail).map(c => c.csv) : [];
   const extra = all ? [...view.fields.filter(f => f.csv).map(f => f.csv), ...tail, ...(view.csvMore ? [view.csvMore] : [])] : [];
@@ -377,7 +382,7 @@ export function moveColumn(key, delta) {
 }
 
 // Columns added after the first release of the column chooser.
-const LATER_COLUMNS = new Set(['version']);
+const LATER_COLUMNS = new Set(['version', 'ip']);
 
 // Columns that were first released shown and are now hidden by default. A browser that saved its choice while
 // they were shown hides them once (they were shown because they came that way, not by choice); the key records

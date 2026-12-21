@@ -245,6 +245,14 @@ export function renderRows() {
     verCell.append(el('div', 'clip', versionShort(r.Version)));
     if (r.Version) verCell.title = `NimbleOS ${r.Version}`;
     cells.version = verCell;
+    const ipCell = el('td', 'dim shrink');
+    if (r.IpAddress) {
+      const ig = el('div', 'arraygroup');
+      ig.append(el('span', 'clip', r.IpAddress), copyButton(r.IpAddress));
+      ipCell.append(ig);
+    }
+    else ipCell.append(el('div', 'clip', '—'));
+    cells.ip = ipCell;
     cells.capacity = el('td', 'num dim', tib(r.CapacityBytes));
     const usedCell = el('td', 'num dim', tib(r.UsedBytes));
     const ti = trendInfo(r);
