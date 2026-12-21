@@ -40,9 +40,11 @@ if ($CacheFile -and (Test-Path -LiteralPath $CacheFile -PathType Leaf)) {
         }
         # Caches written before the fix in Merge-LastGoodData hold an unreadable row's one last known alarm as an object,
         # not a list (the page iterates it).
-        foreach ($row in $snapshot.Rows) {
-            $alarms = $row.PSObject.Properties['Alarms']
-            if ($null -ne $alarms) { $alarms.Value = @(if ($null -ne $alarms.Value) { $alarms.Value }) }
+        & {
+            foreach ($row in $snapshot.Rows) {
+                $alarms = $row.PSObject.Properties['Alarms']
+                if ($null -ne $alarms) { $alarms.Value = @(if ($null -ne $alarms.Value) { $alarms.Value }) }
+            }
         }
         # A snapshot younger than the interval isn't re-collected at startup.
         $lastStart = $snapshot.GeneratedAt
