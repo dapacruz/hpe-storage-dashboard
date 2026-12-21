@@ -188,8 +188,9 @@ function Get-ProtectionCollectedAt {
 }
 
 # Levels, worst first. A schedule is ok, new (not judged yet), warning or critical; a volume collection also
-# unread (its array's protection couldn't be read this round), synchronous (not judged on lag) or none (no schedule).
-$ProtectionLevelRank = @{ critical = 0; warning = 1; unread = 2; ok = 3; synchronous = 4; new = 5; none = 6 }
+# unread (its array's protection couldn't be read this round), synchronous (not judged on lag), unjudged (it has a
+# snapshot schedule, but none could be judged) or none (no schedule).
+$ProtectionLevelRank = @{ critical = 0; warning = 1; unread = 2; ok = 3; synchronous = 4; new = 5; unjudged = 6; none = 7 }
 
 # Sort-Object properties that put judged items (schedules or volume collections: level, judgedLag, critAt) worst
 # first: by level, then by how far the judged lag has gone towards critical (never taken counts as furthest).
@@ -291,6 +292,7 @@ function Get-ArrayProtection {
         if ($null -eq $worst) { $worst = @{ level = 'none'; problem = $null; lag = $null; judgedLag = $null; interval = $null; warnAt = $null; critAt = $null } }
         $level = $worst.level
         if ($synchronous -and $level -notin 'critical', 'warning') { $level = 'synchronous' }
+        if ($ownSchedules.Count -and -not $judged.Count) { $level = 'unjudged' }
 
         $partnerName = [string](Get-FieldValue -Object $collection -Name 'Partner')
         $health = $null
@@ -353,7 +355,6 @@ function Get-ArrayProtection {
             warnAt      = $worst.warnAt
             critAt      = $worst.critAt
             schedules   = $judged
-            scheduled   = $ownSchedules.Count -gt 0    # it has a snapshot schedule, judged or not
             judgedAt    = $now
             stale       = $false
             lastLevel   = $null

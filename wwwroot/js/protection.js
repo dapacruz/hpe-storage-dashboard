@@ -23,6 +23,7 @@ const LEVEL = {
   ok: { dot: 'ok', color: '', word: 'on time' },
   synchronous: { dot: 'ok', color: '', word: 'synchronous' },
   new: { dot: '', color: '', word: 'new, not judged yet' },
+  unjudged: { dot: '', color: '', word: "can't be judged" },
   none: { dot: '', color: '', word: 'no snapshot schedule' }
 };
 
@@ -67,6 +68,7 @@ export function protectionText(c) {
   switch (c.level) {
     case 'none': return 'no snapshot schedule';
     case 'new': return 'new schedule, not judged until its first snapshot is due';
+    case 'unjudged': return "snapshot schedules can't be judged";
     case 'synchronous': return `synchronous replication to ${c.partner || 'its partner'}, ${syncText(c)} (not judged on lag)`;
     case 'unread': return `protection couldn't be read; last ${(LEVEL[c.lastLevel] || LEVEL.none).word} (stale)`;
   }
@@ -86,6 +88,7 @@ export function protectionReason(c) {
     return `Not read: ${c.error || "this round couldn't read the array's protection"}. Last judged ${(LEVEL[c.lastLevel] || LEVEL.none).word}${when}; no alert and no "cleared" until it's read again.`;
   }
   if (c.level === 'synchronous') return `Synchronous: replicates every write to ${c.partner || 'its partner'} (${syncText(c)}), so it isn't judged on replication lag; its snapshot schedules still are.`;
+  if (c.level === 'unjudged') return "Can't be judged: it has a snapshot schedule, but what was read about it isn't enough to judge it; no alert and no \"cleared\" until it is.";
   if (c.level === 'new') return 'New: no snapshot yet, and none was due long enough ago to judge (first expected run plus the amber margin).';
   return '';
 }

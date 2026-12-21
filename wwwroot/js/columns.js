@@ -197,17 +197,17 @@ const VOL_FIELDS = [
 ];
 
 // A volume's protection level in words, as the Protection panel says it: on time, warning, critical, not read,
-// synchronous, new; unprotected (see GLOSSARY.md) for an online volume, not a replica, with no snapshot schedule: in
+// synchronous, new, can't be judged; unprotected (see GLOSSARY.md) for an online volume, not a replica, with no snapshot schedule: in
 // a collection without one (the panel's "no snapshot schedule", which also finds it), or in no volume collection;
 // null for the rest, which aren't judged (offline, replicas, or the array didn't say: no replication role means
 // the volume's collection fields weren't read either).
-const PROTECTION_WORD = { ok: 'on time', warning: 'warning', critical: 'critical', unread: 'not read', synchronous: 'synchronous', new: 'new', none: 'unprotected' };
+const PROTECTION_WORD = { ok: 'on time', warning: 'warning', critical: 'critical', unread: 'not read', synchronous: 'synchronous', new: 'new', unjudged: "can't be judged", none: 'unprotected' };
 export const volProtection = v => v.ProtectionLevel ? PROTECTION_WORD[v.ProtectionLevel] || v.ProtectionLevel
   : !v.Collection && v.ReplicationRole && v.Online !== false && volReplicated(v) !== 'replica' ? 'unprotected' : null;
 // The Protection column's sort, worst first when descending: the panel's order (critical, warning, not read, then
 // the judged levels), with unprotected after warning, as it's a standing gap rather than a reading problem.
-const PROTECTION_RANK = { critical: 7, warning: 6, unprotected: 5, 'not read': 4, 'on time': 3, synchronous: 2, new: 1 };
-// The Protection column's dot (see table.js); not read and new have none to show, as nothing is known to be wrong.
+const PROTECTION_RANK = { critical: 7, warning: 6, unprotected: 5, 'not read': 4, 'on time': 3, synchronous: 2, new: 1, "can't be judged": 0 };
+// The Protection column's dot (see table.js); not read, new and can't be judged have none to show, as nothing is known to be wrong.
 export const PROTECTION_DOT = { 'on time': 'ok', synchronous: 'ok', warning: 'warn', unprotected: 'warn', critical: 'crit' };
 
 // Whether a volume replicates, from its replication role: 'yes' (to its partner), 'replica' (a copy from it),

@@ -335,8 +335,9 @@ function Get-SummaryReplicationStatus {
         'ok' { 'On time', 'ok', 3 }
         'synchronous' { 'Synchronous', 'ok', 4 }
         'new' { 'New', 'na', 5 }
-        'none' { 'No schedule', 'na', 6 }
-        default { $Level, 'na', 7 }
+        'unjudged' { "Can't be judged", 'na', 6 }
+        'none' { 'No schedule', 'na', 7 }
+        default { $Level, 'na', 8 }
     }
 }
 

@@ -216,7 +216,12 @@ function Undo-EmailedEvent {
         $other = Get-ProtectionAlertKey -Entry $_
         $null -ne $other -and [object]::ReferenceEquals($other.Emailed, $alert.Emailed) -and $other.Key -eq $alert.Key -and $script:emailedBefore.TryGetValue($_, [ref]$null)
     } | Select-Object -First 1
-    if ($null -ne $next) { $script:emailedBefore.AddOrUpdate($next, $kept); return }
+    if ($null -ne $next) {
+        $script:emailedBefore.AddOrUpdate($next, $kept)
+        # At -NotifyLevel Critical, a warning taking back this critical goes too, when no critical was emailed before.
+        if ($script:notify.Critical -and $kept.Level -ne 'critical' -and $script:takesBack.TryGetValue($next, [ref]$null)) { [void]$script:notify.Queue.Remove($next) }
+        return
+    }
     $now = $null
     [void]$alert.Emailed.TryGetValue($alert.Key, [ref]$now)
     if ($now -ne (Get-EmailedLevel -Entry $Entry)) { return }
@@ -614,8 +619,6 @@ function Update-ProtectionEvent {
         [Parameter(Mandatory)] [object]$Current
     )
 
-    # A collection with a schedule none of which could be judged (bad data, an old cache): it keeps its last level.
-    $unjudged = { param($C) (Get-FieldValue -Object $C -Name 'scheduled') -eq $true -and @($C.schedules).Count -eq 0 }
     $levelName = @{ ok = 'On time'; warning = 'Warning'; critical = 'Critical' }
     $reasonText = { param($Collection, [string]$Level) if ($Level -ne 'ok' -and $Collection.reason) { " ($($Collection.reason))" } else { '' } }
     $detailText = {
@@ -633,7 +636,8 @@ function Update-ProtectionEvent {
         $level = if ($c.level -eq 'unread') { $c.lastLevel } else { $c.level }
         if ($null -eq $level) { continue }
         $key = Get-CollectionKey -Array $c.array -Name $c.name
-        if (-not (& $unjudged $c)) { $before[$key] = Get-ProtectionAlertLevel -Level $level }
+        # One that couldn't be judged (bad data, an old cache) keeps its last level.
+        if ($level -ne 'unjudged') { $before[$key] = Get-ProtectionAlertLevel -Level $level }
         elseif ($script:protectionAlerts.levels.ContainsKey($key)) { $before[$key] = $script:protectionAlerts.levels[$key] }
         [void]$judgedBefore.Add([string]$c.array)
     }
@@ -652,7 +656,7 @@ function Update-ProtectionEvent {
     $knownArrays = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($key in $levels.Keys) { [void]$knownArrays.Add($key.Split('|')[0]) }
     foreach ($c in $judged) {
-        if (& $unjudged $c) { continue }
+        if ($c.level -eq 'unjudged') { continue }
         $key = Get-CollectionKey -Array $c.array -Name $c.name
         # Not judged before this round: its last level kept (levels), or on time if its array was judged (a new
         # collection). An array with no levels yet but its baseline sent (an event file from before levels were kept)
@@ -685,7 +689,7 @@ function Update-ProtectionEvent {
         # time either. A warning, emailed (its silence, about being late, ends first); its volumes are unprotected and
         # alerted on their own. It isn't emailed as late any more, so a later recovery isn't news. A synchronous
         # collection stays synchronous without schedules. -NotifyLevel Critical sends it too after a critical email.
-        if ($changed -and $new -eq 'ok' -and -not (Get-FieldValue -Object $c -Name 'scheduled')) {
+        if ($changed -and $new -eq 'ok' -and @($c.schedules).Count -eq 0) {
             $emailedCritical = $script:protectionAlerts.emailed.ContainsKey($key) -and $script:protectionAlerts.emailed[$key] -eq 'critical'
             if ($null -ne $silence) { $null = Remove-Silence -Array $c.array -Subject $c.name -Why unscheduled; $silence = $null }
             Add-DashboardEvent -Array $c.array -Kind protection -Level warn `
@@ -761,9 +765,14 @@ function Update-ProtectionEvent {
     # Baseline emails: marked sent when they are (Send-PendingNotification); an array with nothing to list at once.
     foreach ($array in $baselineArrays) {
         $entries = @()
-        foreach ($c in @($judged | Where-Object -FilterScript { $_.array -eq $array -and (Get-ProtectionAlertLevel -Level $_.level) -ne 'ok' })) {
-            $entry = New-DashboardEvent -Array $array -Kind protection -Level (ConvertTo-EventLevel -Severity $c.level) `
-                -Text ('{0} is {1}{2}' -f $c.name, $levelName[$c.level], (& $reasonText $c $c.level)) -Subject $c.name -Detail (& $detailText $c)
+        foreach ($c in @($judged | Where-Object -FilterScript { $_.array -eq $array })) {
+            # One that can't be judged now is listed at the level it was last judged.
+            $key = Get-CollectionKey -Array $c.array -Name $c.name
+            $level = if ($c.level -ne 'unjudged') { $c.level } elseif ($levels.ContainsKey($key)) { $levels[$key] } else { 'ok' }
+            if ((Get-ProtectionAlertLevel -Level $level) -eq 'ok') { continue }
+            $detail = if ($c.level -eq 'unjudged') { "Its snapshot schedules can't be judged now; as last judged." } else { & $detailText $c }
+            $entry = New-DashboardEvent -Array $array -Kind protection -Level (ConvertTo-EventLevel -Severity $level) `
+                -Text ('{0} is {1}{2}' -f $c.name, $levelName[$level], (& $reasonText $c $level)) -Subject $c.name -Detail $detail
             $entry | Add-Member -NotePropertyName baseline -NotePropertyValue $true
             Add-NotificationEvent -Entry $entry
             $entries += $entry
