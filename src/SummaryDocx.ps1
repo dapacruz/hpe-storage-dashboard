@@ -480,7 +480,7 @@ function New-DocxReplicationStatus {
     $w = @(1900, 1300, 1100, 1650, 1300, 900, 1498)
     $head = { param($t, $wd, $align = 'left') New-DocxCell -Width $wd -Fill $c.Head -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $t -Bold -Color 'FFFFFF' -Size 8) -Align $align -Before 2 -After 2 -Tight) }
     $cell = { param($t, $wd, $align = 'left', $fill, [string]$color) New-DocxCell -Width $wd -Fill $fill -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 8.5 -Color $color -NoProof) -Align $align -Before 2 -After 2 -Tight) }
-    $trows = @((& $head 'Volume collection' $w[0]) + (& $head 'Partner' $w[1]) + (& $head 'Status' $w[2]) + (& $head 'Why' $w[3]) + (& $head 'Lag' $w[4] 'right') + (& $head 'Impacted' $w[5] 'right') + (& $head 'Note' $w[6]))
+    $trows = @((& $head 'Volume collection' $w[0]) + (& $head 'Partner' $w[1]) + (& $head 'Status' $w[2]) + (& $head 'Why' $w[3]) + (& $head 'Lag' $w[4] 'right') + (& $head 'Impacted volumes' $w[5] 'right') + (& $head 'Note' $w[6]))
     foreach ($r in $rows) {
         $note = if ($null -ne $r.silence) {
             $until = [datetime]::MinValue

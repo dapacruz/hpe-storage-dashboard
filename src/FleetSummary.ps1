@@ -223,7 +223,9 @@ function Get-FleetProtectionStatus {
         if ($null -ne $unprotected -and $unprotected -gt 0) { '{0} unprotected' -f (Format-SummaryShare $unprotected) }
     )
     # All protected only when the share is known: collections on time say nothing of volumes with no schedule.
+    # Nor when no collection could be judged yet: then only the schedules are known.
     $text = if ($parts.Count) { $parts -join ' · ' }
+        elseif ($null -ne $unprotected -and $replLevel -eq 'na' -and $null -ne $repl -and -not $repl.available) { 'None unprotected · replication not read' }
         elseif ($null -ne $unprotected) { 'All protected' }
         elseif ($nothing) { $nothing }
         elseif ($replLevel -eq 'ok') { 'Collections on time' }
@@ -234,6 +236,7 @@ function Get-FleetProtectionStatus {
         if ($null -ne $unprotected) { '{0} of the data has no snapshot schedule' -f (Format-SummaryCoverage $unprotected) }
         elseif ($nothing) { 'No online volumes of its own to protect: replicas are protected through their source volumes, and offline volumes serve no data' }
         if ($replLevel -ne 'na') { $repl.text.TrimEnd('.') }
+        elseif ($null -ne $repl -and -not $repl.available) { $repl.reason.TrimEnd('.') }
         if ($stale) { 'Stale: protection couldn''t be read in the last collection, so collections are as last judged' }
     ) -join '. '
     [ordered]@{ level = $level; text = $text; title = $title + '.'; items = $items.ToArray() }
@@ -269,7 +272,7 @@ function Get-FleetExecutiveSummary {
     }
     $levelRank = @{ crit = 0; warn = 1 }
     $areaRank  = @{ health = 0; capacity = 1; performance = 2; protection = 3; software = 4; recommendation = 5 }
-    $attention = @($items | Sort-Object -Property { $levelRank[$_.level] }, { $areaRank[$_.area] }, { $_.arrays[0].group })
+    $attention = @($items | Sort-Object -Stable -Property { $levelRank[$_.level] }, { $areaRank[$_.area] }, { $_.arrays[0].group })
     $flagged   = @($attention | ForEach-Object -Process { $_.arrays } | ForEach-Object -Process { $_.name } | Sort-Object -Unique)
     $quiet     = @($rows | Where-Object -FilterScript { $flagged -notcontains $_.array } | ForEach-Object -Process { $_.group })
 
@@ -343,7 +346,7 @@ function Get-FleetExecutiveSummary {
             # many of those are silenced.
             critical           = [int](& $sum @($Summaries | ForEach-Object -Process { if ($_.protection.replication.available) { $_.protection.replication.counts.critical } }))
             warning            = [int](& $sum @($Summaries | ForEach-Object -Process { if ($_.protection.replication.available) { $_.protection.replication.counts.warning } }))
-            silenced           = @($attention | Where-Object -FilterScript { $_.area -eq 'protection' -and $_['note'] -like 'Silenced:*' }).Count
+            silenced           = [int](& $sum @($Summaries | ForEach-Object -Process { if ($_.protection.replication.available) { $_.protection.replication.counts.silenced } }))
         }
         software    = [ordered]@{
             versions = $versions

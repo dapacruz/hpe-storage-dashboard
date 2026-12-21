@@ -137,6 +137,7 @@ foreach ($case in @(
         @{ Name = 'half unprotected, a warning'; Summary = (New-Summary -Unprotected 60 -UnprotectedVolumes 9 -Collections @(& $behind 'warning')); Level = 'crit'; Text = '1 warning · 60% unprotected'; Items = 2 }
         @{ Name = 'no volume list, a warning'; Summary = (New-Summary -NotRead -Collections @(& $behind 'warning')); Level = 'warn'; Text = '1 warning'; Items = 1 }
         @{ Name = 'no volume list, on time'; Summary = (New-Summary -NotRead -Collections @(& $behind 'ok')); Level = 'ok'; Text = 'Collections on time'; Items = 0 }
+        @{ Name = 'replication never read'; Summary = (& { $x = New-Summary; $x.protection.replication = Get-SummaryReplication -Name 'array-a' -Fleet (New-Fleet -Collections @() -Errors @([ordered]@{ array = 'array-a'; error = 'Volume collections could not be read.' })); $x }); Level = 'ok'; Text = 'None unprotected · replication not read'; Items = 0 }
         @{ Name = 'nothing read'; Summary = (New-Summary -NotRead); Level = 'na'; Text = 'Not read'; Items = 0 }
         @{ Name = 'stale'; Summary = (New-Summary -Stale -Collections @(& $behind 'warning')); Level = 'warn'; Text = '1 warning (stale)'; Items = 1 }
     )) {
