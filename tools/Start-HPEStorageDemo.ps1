@@ -100,6 +100,6 @@ Write-Host "Demo data in $work. Open http://localhost:$Port/ (Ctrl+C to stop)."
     -MappingFile $mapFile -ConnectScript $connect `
     -PingCount 1 -ConnectAttempts 1 `
     -CacheFile (& $data 'cache.json') -HistoryFile (& $data 'history.json') -LogCacheFile (& $data 'logs.json') `
-    -PerfHistoryFile (& $data 'perf.json') -VolumePerfFile (& $data 'volperf.json') `
+    -PerfHistoryFile (& $data 'perf.json') -VolumePerfFile (& $data 'volperf.json') -VolumeUsedFile (& $data 'volused.json') `
     -VolumeHistoryFile (& $data 'volhist.bin') -EventFile (& $data 'events.json') `
     -SummaryNotesFile (& $data 'summary-notes.json') -SilenceFile (& $data 'silences.json') -LogPath (& $data 'log')

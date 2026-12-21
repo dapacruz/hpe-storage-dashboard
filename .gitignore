@@ -3,6 +3,7 @@ history.json
 logs.json
 perf.json
 volperf.json
+volused.json
 events.json
 summary-notes.json
 silences.json

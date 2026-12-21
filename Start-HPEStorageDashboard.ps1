@@ -154,6 +154,11 @@ Where each volume's last 24 hours of performance is saved (20-minute averages of
 latency), for the sparklines in the table's Volumes view. Rewritten every round; about 2 MB for 1,600 volumes.
 Defaults to volperf.json next to this script. Pass an empty string to keep it in memory only.
 
+.PARAMETER VolumeUsedFile
+Where each volume's used space is saved (12-hour values over -ForecastDays), for the sparkline under Used in the
+table's Volumes view. Rewritten every round; about 1 MB for 1,600 volumes. Defaults to volused.json next to this
+script. Pass an empty string to keep it in memory only.
+
 .PARAMETER VolumeHistoryFile
 Where each volume's read and write performance is saved, for the charts in a volume's expanded details:
 15-minute averages for 7 days and hourly averages for -PerfHistoryDays. Binary, about 60 MB for 1,600 volumes;
@@ -393,6 +398,9 @@ param(
     [int]$PerfHistoryDays = 30,
 
     [string]$VolumePerfFile = (Join-Path -Path $PSScriptRoot -ChildPath 'volperf.json'),
+
+    [AllowEmptyString()]
+    [string]$VolumeUsedFile = (Join-Path -Path $PSScriptRoot -ChildPath 'volused.json'),
 
     [AllowEmptyString()]
     [string]$VolumeHistoryFile = (Join-Path -Path $PSScriptRoot -ChildPath 'volhist.bin'),
