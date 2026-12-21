@@ -64,12 +64,13 @@ function Get-VolumeWindow {
 }
 
 # ----- Volume used-space history ---------------------------------------------------------------------------
-# Each volume's used space (as the Used column shows it) in 12-hour slots over -ForecastDays, for the sparkline
+# Each volume's used space (as the Used column shows it) in 1-hour slots over 7 days, for the sparkline
 # under it, like the arrays' used-space sparkline. A slot holds the last value read in it; NaN where it has none.
-# Saved to -VolumeUsedFile every round (60 numbers a volume), so a restart keeps it.
+# Saved to -VolumeUsedFile every round, so a restart keeps it. Saved and sent in MiB (whole numbers) to keep
+# 1,600 volumes x 168 slots to ~2 MB; the page multiplies it back.
 
-$VolumeUsedSlotSeconds = 43200
-$VolumeUsedSlots       = $ForecastDays * 2
+$VolumeUsedSlotSeconds = 3600
+$VolumeUsedSlots       = 168    # 7 days; hourly so fast growth shows
 $volumeUsed            = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 # The Used column's figure: the data written to the volume, else total usage less snapshots.
@@ -104,12 +105,13 @@ for ($i = 0; $i -lt $VolumeUsedSlots; $i++) { $nanRingUsed[$i] = [double]::NaN }
 
 # A volume's slots, oldest first, ending at slot $Slot; NaN for slots it has no value for.
 function Get-VolumeUsedWindow {
-    param($History, [long]$Slot)
+    param($History, [long]$Slot, [switch]$Mebibytes)
     $n   = $VolumeUsedSlots
     $out = [double[]]::new($n)
     for ($k = 0; $k -lt $n; $k++) {
         $s = $Slot - $n + 1 + $k
-        $out[$k] = if ($s -le $History.Last -and $s -gt $History.Last - $n) { $History.Ring[[int]($s % $n)] } else { [double]::NaN }
+        $value = if ($s -le $History.Last -and $s -gt $History.Last - $n) { $History.Ring[[int]($s % $n)] } else { [double]::NaN }
+        $out[$k] = if ($Mebibytes -and -not [double]::IsNaN($value)) { [math]::Round($value / 1MB) } else { $value }
     }
     $out
 }
@@ -120,12 +122,12 @@ function Save-VolumeUsedHistory {
     if (-not $VolumeUsedFile) { return }
     $null = Save-FileAtomic -Path $VolumeUsedFile -Description 'volume used-space history' -Text {
         $sb = [System.Text.StringBuilder]::new()
-        [void]$sb.Append('{"version":1,"slot":').Append($Slot).Append(',"slots":').Append($VolumeUsedSlots).Append(',"volumes":{')
+        [void]$sb.Append('{"version":1,"slot":').Append($Slot).Append(',"slots":').Append($VolumeUsedSlots).Append(',"slotSeconds":').Append($VolumeUsedSlotSeconds).Append(',"unit":"MiB","volumes":{')
         $first = $true
         foreach ($key in $script:volumeUsed.Keys) {
             if (-not $first) { [void]$sb.Append(',') }
             $first = $false
-            [void]$sb.Append((ConvertTo-JsonValue -Value $key)).Append(':[').Append((ConvertTo-JsonList -Values (Get-VolumeUsedWindow -History $script:volumeUsed[$key] -Slot $Slot))).Append(']')
+            [void]$sb.Append((ConvertTo-JsonValue -Value $key)).Append(':[').Append((ConvertTo-JsonList -Values (Get-VolumeUsedWindow -History $script:volumeUsed[$key] -Slot $Slot -Mebibytes))).Append(']')
         }
         [void]$sb.Append('}}')
         $sb.ToString()
@@ -302,7 +304,7 @@ function Get-VolumesJson {
         $sb = [System.Text.StringBuilder]::new()
         [void]$sb.Append('{"version":').Append($script:volumeVersion).Append(',"slot":').Append($slot)
         [void]$sb.Append(',"slotSeconds":').Append($VolumeSlotSeconds)
-        [void]$sb.Append(',"usedSlotSeconds":').Append($VolumeUsedSlotSeconds).Append(',"volumes":[')
+        [void]$sb.Append(',"usedSlotSeconds":').Append($VolumeUsedSlotSeconds).Append(',"usedUnit":1048576,"volumes":[')
         $first = $true
         foreach ($array in $script:volumeLatest.Keys) {
             $entry = $script:volumeLatest[$array]
@@ -332,7 +334,7 @@ function Get-VolumesJson {
                 else { [void]$sb.Append(',"lag":null,"pl":null') }
                 $u = $null
                 if ($script:volumeUsed.TryGetValue((Get-VolumeKey -Array $array -Name $v.Name), [ref]$u)) {
-                    [void]$sb.Append(',"u":[').Append((ConvertTo-JsonList -Values (Get-VolumeUsedWindow -History $u -Slot $usedSlot))).Append(']')
+                    [void]$sb.Append(',"u":[').Append((ConvertTo-JsonList -Values (Get-VolumeUsedWindow -History $u -Slot $usedSlot -Mebibytes))).Append(']')
                 }
                 $h = $null
                 if ($script:volumeHist.TryGetValue((Get-VolumeKey -Array $array -Name $v.Name), [ref]$h)) {
@@ -359,14 +361,16 @@ function Get-VolumesJson {
 if ($VolumeUsedFile -and (Test-Path -LiteralPath $VolumeUsedFile -PathType Leaf)) {
     try {
         $savedUsed = Get-Content -LiteralPath $VolumeUsedFile -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        # A file from before hourly slots (12-hour slots, bytes) can't be mapped onto these: start again.
+        if ($savedUsed['slotSeconds'] -ne $VolumeUsedSlotSeconds -or $savedUsed['unit'] -ne 'MiB') { throw 'it was written with a different slot length' }
         $savedSlot = [long]$savedUsed['slot']
         foreach ($key in $savedUsed['volumes'].Keys) {
             $series = @($savedUsed['volumes'][$key])
             $h = [pscustomobject]@{ Last = $savedSlot; Ring = [double[]]$nanRingUsed.Clone() }
-            # The saved window ends at its slot; a window of another length (another -ForecastDays) keeps its newest slots.
+            # The saved window ends at its slot; a window of another length keeps its newest slots.
             for ($k = 0; $k -lt [math]::Min($series.Count, $VolumeUsedSlots); $k++) {
                 $value = $series[$series.Count - 1 - $k]
-                if ($null -ne $value) { $h.Ring[[int](($savedSlot - $k) % $VolumeUsedSlots)] = [double]$value }
+                if ($null -ne $value) { $h.Ring[[int](($savedSlot - $k) % $VolumeUsedSlots)] = [double]$value * 1MB }
             }
             $volumeUsed[$key] = $h
         }

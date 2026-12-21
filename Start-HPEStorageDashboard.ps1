@@ -155,8 +155,8 @@ latency), for the sparklines in the table's Volumes view. Rewritten every round;
 Defaults to volperf.json next to this script. Pass an empty string to keep it in memory only.
 
 .PARAMETER VolumeUsedFile
-Where each volume's used space is saved (12-hour values over -ForecastDays), for the sparkline under Used in the
-table's Volumes view. Rewritten every round; about 1 MB for 1,600 volumes. Defaults to volused.json next to this
+Where each volume's used space is saved (hourly values for 7 days, in MiB), for the sparkline and 24-hour change
+under Used in the table's Volumes view. Rewritten every round; about 2 MB for 1,600 volumes. Defaults to volused.json next to this
 script. Pass an empty string to keep it in memory only.
 
 .PARAMETER VolumeHistoryFile
