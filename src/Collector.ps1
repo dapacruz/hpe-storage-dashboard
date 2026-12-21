@@ -173,8 +173,9 @@ $collector = {
 
         if (-not $dashRow.IpAddress) {
             try {
-                $resolved = @([System.Net.Dns]::GetHostAddresses($dashTarget.Name) | Where-Object AddressFamily -eq 'InterNetwork' | Select-Object -First 1)
-                if ($resolved.Count -eq 0) { $resolved = @([System.Net.Dns]::GetHostAddresses($dashTarget.Name) | Select-Object -First 1) }
+                $addresses = @([System.Net.Dns]::GetHostAddresses($dashTarget.Name))
+                $resolved  = @($addresses | Where-Object AddressFamily -eq 'InterNetwork' | Select-Object -First 1)
+                if ($resolved.Count -eq 0) { $resolved = @($addresses | Select-Object -First 1) }
                 if ($resolved.Count -gt 0) { $dashRow.IpAddress = $resolved[0].ToString() }
             }
             catch { $null = $_ }    # unresolvable: the column stays empty
