@@ -1052,6 +1052,50 @@ elseif (@($partnerScenarios | Where-Object -FilterScript { -not (Test-Path -Lite
     }
 }
 
+# ----- An unreadable array's last known alarms -------------------------------------------------------------------
+# A dashboard on array1 with one alarm (its only one, the fault's), then its login rejected: the row keeps its last known alarm (DataStale),
+# and /api/status still sends Alarms as a list, as the page's Alarms panel iterates it.
+
+$staleScenario = @{ Fixture = 'array1'; Faults = @('alarm'); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $staleScenario.Fixture) -PathType Container) {
+    $staleWork = Join-Path -Path $work -ChildPath 'stale-alarms'
+    $dashboard = $null
+    try {
+        $null = New-Item -Path $staleWork -ItemType Directory
+        Start-FixtureDashboard -Work $staleWork -Scenarios @($staleScenario)
+        Wait-FirstCollection
+        $readCount = @(@(((Get-Page -Path '/api/status').Content | ConvertFrom-Json).arrays)[0].Alarms).Count
+        Assert-That -Condition ($readCount -eq 1) -Message "array1 with the alarm fault reads $readCount alarms, expected 1 (the case under test)"
+        $staleScenario.Faults = @('alarm', 'login')
+        Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($staleScenario)
+        Wait-Until -What 'the login to be rejected' -Condition {
+            $now = (Get-Page -Path '/api/status').Content | ConvertFrom-Json
+            if (@($now.arrays | Where-Object -FilterScript { $_.Status -eq 'LoginFailed' }).Count) { return $true }
+            if (-not $now.collecting) { $null = Get-Page -Path '/api/status?refresh=1' }
+            $false
+        }
+        $row = @(((Get-Page -Path '/api/status').Content | ConvertFrom-Json).arrays)[0]
+        Assert-That -Condition ($row.DataStale -and $row.Alarms -is [array] -and @($row.Alarms).Count -eq 1) -Message "An unreadable array's last known alarm is sent as $(if ($null -eq $row.Alarms) { 'null' } else { $row.Alarms.GetType().Name }) (DataStale $($row.DataStale)), expected a list of 1"
+
+        # A cache file from before the fix holds that alarm as a lone object: loaded, it's a list again.
+        Stop-FixtureDashboard -Dashboard $dashboard
+        $cacheFile = Join-Path -Path $staleWork -ChildPath 'cache.json'
+        $cache = Get-Content -LiteralPath $cacheFile -Raw | ConvertFrom-Json
+        $cache.arrays[0].Alarms = @($cache.arrays[0].Alarms)[0]
+        Set-Content -LiteralPath $cacheFile -Value ($cache | ConvertTo-Json -Depth 8)
+        Start-FixtureDashboard -Work $staleWork -Scenarios @($staleScenario)
+        Wait-Until -What 'the server to start' -Condition { (Get-Page -Path '/api/status').StatusCode -eq 200 }
+        $row = @(((Get-Page -Path '/api/status').Content | ConvertFrom-Json).arrays)[0]
+        Assert-That -Condition ($row.Alarms -is [array] -and @($row.Alarms).Count -eq 1) -Message "From a cache file holding one alarm as an object, it's sent as $(if ($null -eq $row.Alarms) { 'null' } else { $row.Alarms.GetType().Name }), expected a list of 1"
+    }
+    catch {
+        $problems.Add("Stale alarms: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+    }
+}
+
 # ----- Protection alerts ---------------------------------------------------------------------------------------
 # A fifth dashboard on array1, email on through the fake relay, volcoll-2's partner paused from the start: the first
 # judged round sends one baseline email listing volcoll-2 (warning, behind: partner paused, its impacted volumes),
