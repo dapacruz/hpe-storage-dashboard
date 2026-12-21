@@ -198,9 +198,10 @@ function Get-SummaryNothingToProtect {
 # is protected through its source, which is counted on its own array, and an offline volume serves no data. Those
 # left out are given in excluded (and its text, the footnote under the table).
 function Get-SummaryProtection {
-    param([string]$Name)
+    param([string]$Name, $VolumeLevel)
 
     $result = [ordered]@{ available = $false; reason = $null }
+    $levelOf = $VolumeLevel    # each volume's replication level, for the shares' replication column
     $latest = $null
     if (-not $script:volumeLatest.TryGetValue($Name, [ref]$latest) -or @($latest.Volumes).Count -eq 0) {
         $result.reason = 'No volume list has been collected from this array yet.'
@@ -284,6 +285,14 @@ function Get-SummaryProtection {
             }
         }
         $pct = { param($x) if ($total -gt 0) { $x / $total * 100 } else { 0 } }
+        # Replication: the members' worst level (-VolumeLevel), "—" with none judged.
+        $replication = $null
+        if ($null -ne $levelOf) {
+            $judged = @(foreach ($v in $Members) { $l = $null; if ($levelOf.TryGetValue([string]$v.Name, [ref]$l)) { $l } })
+            $worst = @($judged | Sort-Object -Stable -Property { (Get-SummaryReplicationStatus -Level $_.level)[2] }) | Select-Object -First 1
+            $status = if ($null -ne $worst) { Get-SummaryReplicationStatus -Level $worst.level } else { @([string][char]0x2014, 'na') }
+            $replication = [ordered]@{ status = $status[0]; tone = $status[1]; stale = @($judged | Where-Object -FilterScript { $_.stale }).Count -gt 0 }
+        }
         [ordered]@{
             name        = $Label
             volumes     = @($Members).Count
@@ -294,6 +303,7 @@ function Get-SummaryProtection {
             replicated  = & $pct $replicated
             unprotected = & $pct $unprotected
             unprotectedVolumes = $unprotectedCount
+            replication = $replication
         }
     }
 
@@ -311,6 +321,111 @@ function Get-SummaryProtection {
     $result.all           = $all
     $result.partners      = @($volumes | Where-Object -FilterScript { $_.SnapReplicated -and $_.ReplicationPartner } |
                               ForEach-Object -Process { [string]$_.ReplicationPartner } | Sort-Object -Unique)
+    $result
+}
+
+# A volume collection's (or volume's) level as the summaries show it: its words, its tone (the fleet grid's ok, warn,
+# crit, na) and its rank (worst first).
+function Get-SummaryReplicationStatus {
+    param([string]$Level)
+    switch ($Level) {
+        'critical' { 'Critical', 'crit', 0 }
+        'warning' { 'Warning', 'warn', 1 }
+        'unread' { 'Not read', 'na', 2 }
+        'ok' { 'On time', 'ok', 3 }
+        'synchronous' { 'Synchronous', 'ok', 4 }
+        'new' { 'New', 'na', 5 }
+        'none' { 'No schedule', 'na', 6 }
+        default { $Level, 'na', 7 }
+    }
+}
+
+# Each judged volume's replication level on array -Name, by volume name (ignoring case): its own level from
+# -VolumeProtection (Get-VolumeProtection: its collection's, or warning alone lagging the rest), or when its
+# protection wasn't read, its collection's last level, marked stale (as every one is with -Stale). Each is { level, stale }.
+function Get-SummaryVolumeReplication {
+    param([string]$Name, $Fleet, $VolumeProtection, [switch]$Stale)
+    $collections = @{}
+    foreach ($c in @($Fleet.collections | Where-Object -FilterScript { $_.array -eq $Name })) { $collections[[string]$c.name] = $c }
+    $levels = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $prefix = Get-VolumeKey -Array $Name -Name ''
+    foreach ($entry in @($VolumeProtection.GetEnumerator())) {
+        if (-not $entry.Key.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $c = $collections[[string]$entry.Value.Collection]
+        $level = $entry.Value.Level; $isStale = [bool]$Stale
+        if ($null -ne $c -and $c.stale) { $isStale = $true }
+        if ($level -eq 'unread' -and $null -ne $c -and $c.lastLevel) { $level = $c.lastLevel }
+        $levels[$entry.Key.Substring($prefix.Length)] = [ordered]@{ level = $level; stale = $isStale }
+    }
+    $levels
+}
+
+# Replication status for an array's summary: its volume collections as judged (-Fleet, Get-FleetProtection), worst
+# first. Each is { name, partner, level, status, tone, reason, lag, lagText, interval, intervalText, impacted (how
+# many volumes), stale, silence ({ reason, untilDate } while silenced: a silence stops email only, so it's shown) }.
+# One whose protection couldn't be read keeps its last judgement, marked stale (as does every one with -Stale: the
+# array itself wasn't read in the last collection); one never judged is Not read. level is the worst tone (crit,
+# warn, ok; na with nothing judged), text a sentence on how many need attention, and note says when it's stale.
+function Get-SummaryReplication {
+    param([string]$Name, $Fleet, [switch]$Stale)
+
+    $result = [ordered]@{ available = $false; reason = $null }
+    $mine = @($Fleet.collections | Where-Object -FilterScript { $_.array -eq $Name })
+    $readError = @($Fleet.errors | Where-Object -FilterScript { $_.array -eq $Name }) | Select-Object -First 1
+    if ($mine.Count -eq 0 -and $null -ne $readError) {
+        $result.reason = 'The array''s replication couldn''t be read yet ({0}).' -f ([string]$readError.error).TrimEnd('.')
+        return $result
+    }
+    if ($mine.Count -eq 0 -and @($Fleet.unprotected | ForEach-Object -Process { $_.array }) -notcontains $Name) {
+        $result.reason = 'Replication status isn''t known yet: it''s read with the detail data (every few minutes after startup).'
+        return $result
+    }
+
+    $collections = @(foreach ($c in $mine) {
+        $level = if ($c.level -eq 'unread' -and $c.lastLevel) { $c.lastLevel } else { $c.level }
+        $status = Get-SummaryReplicationStatus -Level $level
+        $silence = Get-Silence -Array $Name -Kind 'protection' -Subject $c.name
+        [ordered]@{
+            name         = $c.name
+            partner      = $c.partner
+            level        = $level
+            status       = $status[0]
+            tone         = $status[1]
+            reason       = $c.reason
+            lag          = $c.lag
+            lagText      = if ($null -ne $c.lag) { Format-DurationText -Seconds $c.lag } else { $null }
+            interval     = $c.interval
+            intervalText = if ($c.interval) { Format-SummaryDuration -Seconds $c.interval } else { $null }
+            impacted     = @($c.impacted).Count
+            stale        = [bool]$c.stale -or [bool]$Stale
+            judgedAt     = $c.judgedAt
+            silence      = if ($null -ne $silence) { [ordered]@{ reason = $silence.reason; untilDate = $silence.untilDate } } else { $null }
+        }
+    })
+    # Worst first by the level shown (the fleet's order, with Not read ones moved to their last level).
+    $collections = @($collections | Sort-Object -Stable -Property { (Get-SummaryReplicationStatus -Level $_.level)[2] })
+    $count = { param($Level) @($collections | Where-Object -FilterScript { $_.level -eq $Level }).Count }
+    $critical = & $count 'critical'; $warning = & $count 'warning'
+    $result.available   = $true
+    $result.level       = if ($critical) { 'crit' } elseif ($warning) { 'warn' } elseif (@($collections | Where-Object -FilterScript { $_.tone -eq 'ok' }).Count) { 'ok' } else { 'na' }
+    $result.counts      = [ordered]@{ total = $collections.Count; critical = $critical; warning = $warning; silenced = @($collections | Where-Object -FilterScript { $null -ne $_.silence }).Count }
+    $result.collections = $collections
+    $plural = { param([int]$N, [string]$Word) '{0} {1}{2}' -f $N, $Word, $(if ($N -ne 1) { 's' } else { '' }) }
+    $result.text = if ($collections.Count -eq 0) { 'No volume collections of its own to judge (a collection holding only replicas is judged on its upstream array).' }
+        elseif ($critical + $warning) {
+            '{0} of {1} need{2} attention: {3}.' -f ($critical + $warning), (& $plural $collections.Count 'volume collection'), $(if ($critical + $warning -eq 1) { 's' } else { '' }),
+                (Join-SummaryList @($(if ($critical) { "$critical critical" }), $(if ($warning) { "$warning warning" })))
+        }
+        else {
+            $parts = @($collections | Group-Object -Property { $_.status } | ForEach-Object -Process { '{0} {1}' -f $_.Count, $_.Name.ToLowerInvariant() })
+            'No volume collection needs attention ({0}).' -f (Join-SummaryList $parts)
+        }
+    $result.stale = @($collections | Where-Object -FilterScript { $_.stale }).Count -gt 0
+    $result.note  = if ($result.stale) {
+        $at = @($collections | Where-Object -FilterScript { $_.stale -and $null -ne $_.judgedAt } | ForEach-Object -Process { [long]$_.judgedAt } | Measure-Object -Minimum)
+        $when = if ($at.Count) { ' on ' + [DateTimeOffset]::FromUnixTimeSeconds($at.Minimum).ToLocalTime().ToString('d MMM yyyy HH:mm', $script:invariant) } else { '' }
+        'Stale: the array''s protection couldn''t be read in the last collection, so its replication is shown as last judged{0}.' -f $when
+    }
     $result
 }
 
@@ -606,7 +721,11 @@ function Get-ExecutiveSummary {
     }
 
     $perf       = Get-SummaryPerformance -Name $item.Name
-    $protection = Get-SummaryProtection -Name $item.Name
+    # Replication: the fleet's judged protection for this array (stale too when the array wasn't read last time).
+    $fleetProtection = Get-FleetProtection
+    $arrayStale = $null -ne $row -and $row.Status -ne 'Up'
+    $protection = Get-SummaryProtection -Name $item.Name -VolumeLevel (Get-SummaryVolumeReplication -Name $item.Name -Fleet $fleetProtection -VolumeProtection (Get-VolumeProtection) -Stale:$arrayStale)
+    $protection.replication = Get-SummaryReplication -Name $item.Name -Fleet $fleetProtection -Stale:$arrayStale
     $estate     = Get-SummaryEstate -Name $item.Name -Row $row -GroupDetails $groupDet -Savings $savings -Protection $protection
 
     # Health the arrays report: unacknowledged alarms and hardware problems.
@@ -1267,7 +1386,7 @@ function Invoke-SummaryMailSend {
         [void]$text.AppendLine("Executive summaries for $($summaries.Count) array(s) are attached as $what documents.").AppendLine()
     }
     [void]$html.Append('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px">')
-    [void]$html.Append('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th><th>Used</th><th>Data reduction</th><th>Recommendation</th><th>Unprotected data</th></tr>')
+    [void]$html.Append('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th><th>Used</th><th>Data reduction</th><th>Recommendation</th><th>Protection</th></tr>')
     $message = [System.Net.Mail.MailMessage]::new()
     try {
         if ($fleet) {
@@ -1286,12 +1405,11 @@ function Invoke-SummaryMailSend {
             $used = if ($null -ne $s.capacity.usedPct) { '{0}%' -f [math]::Round($s.capacity.usedPct) } else { '—' }
             $dr   = if ($s.savings.available -and $s.savings.ratio) { '{0}x' -f (Format-SummaryNumber -Value $s.savings.ratio -Decimals 2) } else { '—' }
             $rec  = $s.recommendation.headline + $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' })
-            $none = Get-SummaryNothingToProtect -Protection $s.protection
-            $unp  = if ($s.protection.available) { Format-SummaryShare $s.protection.all.unprotected } elseif ($none) { $none } else { '—' }
+            # Protection as the fleet grid gives it: the worse of unprotected data and the worst volume collection.
+            $prot = (Get-FleetProtectionStatus -Summary $s).text
             [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
-                (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $unp)))
-            $unpText = if ($none) { 'nothing to protect ({0})' -f $none.ToLowerInvariant() } else { "unprotected $unp" }
-            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, {4}' -f $s.group, $used, $dr, $rec, $unpText))
+                (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $prot)))
+            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, protection {4}' -f $s.group, $used, $dr, $rec, $prot))
             if ($fleet) { continue }
             if ($Pending.Format -eq 'pdf') {
                 $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[$i].Path)

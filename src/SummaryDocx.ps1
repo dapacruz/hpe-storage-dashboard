@@ -331,6 +331,7 @@ function New-DocxProtectionTable {
         @{ Label = 'Snapshot frequency (RPO)'; Columns = @($Protection.freqColumns | ForEach-Object -Process { $_.label }); Values = { param($a) $a.freq } }
         @{ Label = 'Local snapshot retention'; Columns = @($Protection.retainColumns | ForEach-Object -Process { $_.label }); Values = { param($a) $a.retain } }
         @{ Label = 'Disaster recovery'; Columns = @('Replicated', 'Local only', 'Unprotected'); Values = { param($a) $a.replicated, $a.local, $a.unprotected }; Warm = 2; Unit = 1.1 }
+        @{ Label = 'Replication'; Columns = @(if ($null -ne (Get-FieldValue -Object $Protection.all -Name 'replication')) { 'Status' }); Values = { param($a) , $a.replication }; Status = $true }
     ) | Where-Object -FilterScript { $_.Columns.Count })
     $nData   = 0; foreach ($g in $groups) { $nData += $g.Columns.Count }
     # Widths from the labels, measured in Arial Bold, so a column label never wraps: each column fits its label
@@ -357,6 +358,7 @@ function New-DocxProtectionTable {
         if (-not $g.ContainsKey('Warm')) { $g.Warm = -1 }
         $n = $g.Columns.Count
         $g.Width = [math]::Max(700, (& $widest $g.Columns 8))                                                 # columns
+        if ($g.ContainsKey('Status')) { $g.Width = [math]::Max($g.Width, (& $widest @('Synchronous*') 9)) }   # status words
         $g.Width = [math]::Max($g.Width, [math]::Ceiling((& $widest ($g.Label -split ' ') 8.5) / $n))         # longest word
         $g.Want  = [math]::Max($g.Width, [math]::Ceiling((& $twoLines $g.Label 8.5) / $n))                    # two lines
         $need += $g.Width * $n; $want += $g.Want * $n
@@ -406,6 +408,13 @@ function New-DocxProtectionTable {
         $color = if ($p -ge 75) { 'FFFFFF' } elseif ($p -le 0) { $c.Muted } else { $c.Text }
         New-DocxCell -Width $Width -Fill $fill -Paragraphs (& $text (Format-SummaryShare $p) $color $size -Bold:($Total -or $p -ge 75) -Body)
     }
+    # A replication status: the worst level of the row's volumes, filled as the fleet grid fills it; * when stale.
+    $status = {
+        param($Replication, [int]$Width, [bool]$Total)
+        $fill = $script:FleetLevelFill[[string]$Replication.tone]
+        $color = if ($Replication.tone -eq 'na') { $c.Muted } else { $c.Text }
+        New-DocxCell -Width $Width -Fill $fill -Paragraphs (& $text ($Replication.status + $(if ($Replication.stale) { '*' } else { '' })) $color $size -Bold:$Total -Body)
+    }
 
     $rows = [System.Collections.Generic.List[object]]::new()
     $top = (New-DocxCell -Width $appWidth -VMerge restart -VAlign bottom -Paragraphs (& $text 'Application' $c.Text 8 -Bold -Align left)) +
@@ -429,7 +438,7 @@ function New-DocxProtectionTable {
         foreach ($g in $groups) {
             $cells += & $gap
             $values = @(& $g.Values $a)
-            for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $false }
+            for ($i = 0; $i -lt $values.Count; $i++) { $cells += if ($g.ContainsKey('Status')) { & $status $values[$i] $g.Width $false } else { & $share $values[$i] $g.Width ($i -eq $g.Warm) $false } }
         }
         $rows.Add($cells)
     }
@@ -447,10 +456,44 @@ function New-DocxProtectionTable {
     foreach ($g in $groups) {
         $cells += & $gap
         $values = @(& $g.Values $a)
-        for ($i = 0; $i -lt $values.Count; $i++) { $cells += & $share $values[$i] $g.Width ($i -eq $g.Warm) $true }
+        for ($i = 0; $i -lt $values.Count; $i++) { $cells += if ($g.ContainsKey('Status')) { & $status $values[$i] $g.Width $true } else { & $share $values[$i] $g.Width ($i -eq $g.Warm) $true } }
     }
     $rows.Add($cells)
     New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 2 -Borders Spaced
+}
+
+# Replication status, as the page shows it (summary.js replicationStatus): how many volume collections need
+# attention, whether that's stale, and a row for each one at warning or critical (or never read), silenced ones marked.
+function New-DocxReplicationStatus {
+    param($Replication)
+    $c = $script:DocxColor; $rep = $Replication
+    $out = [System.Text.StringBuilder]::new()
+    [void]$out.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text 'Replication status')))
+    if (-not $rep.available) {
+        [void]$out.Append((New-DocxParagraph -Runs (New-DocxRun -Text $rep.reason -Color $c.Muted -Size 9.5)))
+        return $out.ToString()
+    }
+    [void]$out.Append((New-DocxParagraph -Runs (New-DocxRun -Text $rep.text)))
+    if ($rep.note) { [void]$out.Append((New-DocxParagraph -Runs (New-DocxRun -Text $rep.note -Color $c.Muted -Size 9.5))) }
+    $rows = @($rep.collections | Where-Object -FilterScript { $_.tone -in 'crit', 'warn' -or $_.level -eq 'unread' })
+    if ($rows.Count -eq 0) { return $out.ToString() }
+    $w = @(1900, 1300, 1100, 1650, 1300, 900, 1498)
+    $head = { param($t, $wd, $align = 'left') New-DocxCell -Width $wd -Fill $c.Head -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $t -Bold -Color 'FFFFFF' -Size 8) -Align $align -Before 2 -After 2 -Tight) }
+    $cell = { param($t, $wd, $align = 'left', $fill, [string]$color) New-DocxCell -Width $wd -Fill $fill -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 8.5 -Color $color -NoProof) -Align $align -Before 2 -After 2 -Tight) }
+    $trows = @((& $head 'Volume collection' $w[0]) + (& $head 'Partner' $w[1]) + (& $head 'Status' $w[2]) + (& $head 'Why' $w[3]) + (& $head 'Lag' $w[4] 'right') + (& $head 'Impacted' $w[5] 'right') + (& $head 'Note' $w[6]))
+    foreach ($r in $rows) {
+        $note = if ($null -ne $r.silence) {
+            $until = [datetime]::MinValue
+            'Silenced: {0}, until {1}' -f $r.silence.reason, $(if ([datetime]::TryParseExact([string]$r.silence.untilDate, 'yyyy-MM-dd', $script:invariant, 'None', [ref]$until)) { $until.ToString('d MMM yyyy', $script:invariant) } else { $r.silence.untilDate })
+        }
+        else { '' }
+        $lag = if ($r.lagText) { $r.lagText + $(if ($r.intervalText) { " (every $($r.intervalText))" } else { '' }) } else { [string][char]0x2014 }
+        $trows += (& $cell $r.name $w[0]) + (& $cell $(if ($r.partner) { $r.partner } else { [string][char]0x2014 }) $w[1]) +
+                  (& $cell ($r.status + $(if ($r.stale) { ' (stale)' } else { '' })) $w[2] 'left' $script:FleetLevelFill[[string]$r.tone]) +
+                  (& $cell ([string]$r.reason) $w[3]) + (& $cell $lag $w[4] 'right') + (& $cell ([string]$r.impacted) $w[5] 'right') + (& $cell $note $w[6] 'left' $null $c.Muted)
+    }
+    [void]$out.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))
+    $out.ToString()
 }
 
 # The whole document as bytes.
@@ -613,6 +656,8 @@ function New-SummaryDocxBody {
     else {
         [void]$body.Append((& $muted $prot.reason))
     }
+    $replication = Get-FieldValue -Object $prot -Name 'replication'
+    if ($null -ne $replication) { [void]$body.Append((New-DocxReplicationStatus -Replication $replication)) }
 
     # Appendix: charts, on landscape pages
     $hasCharts = $sv.available -or ($prot.available -and @($prot.apps).Count)

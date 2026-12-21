@@ -856,7 +856,7 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         Assert-That -Condition ($mail.Html -match 'New critical alarm') -Message "The alert email has no HTML view naming the alarm"
 
         # A summary email for an array whose data protection isn't available (its volume collections can't be read):
-        # it's sent, its table showing no unprotected share.
+        # it's sent, its table showing no unprotected share and never All protected.
         $alertScenario.Faults = @('protread')
         Set-FixturePlan -Path $dashboard.PlanFile -Scenarios @($alertScenario)
         Invoke-DetailRound
@@ -867,7 +867,8 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         Assert-That -Condition ($asked.StatusCode -eq 200) -Message "The summary email was refused ($($asked.StatusCode)): $($asked.Content)"
         Wait-Until -What 'the summary email' -Condition { @(Get-RelayMessage -Relay $relay).Count -gt $before }
         $summaryMail = @(Get-RelayMessage -Relay $relay)[-1]
-        Assert-That -Condition ($summaryMail.Body -match 'unprotected —') -Message "The summary email's text doesn't show '—' for unprotected data: $($summaryMail.Body)"
+        # Its protection is the fleet grid's: no share without schedules, so at most its (stale) collections' level.
+        Assert-That -Condition ($summaryMail.Body -match 'protection (Not read|Collections on time \(stale\))' -and $summaryMail.Body -notmatch 'All protected') -Message "The summary email's text doesn't show protection as not known: $($summaryMail.Body)"
 
         $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The alert email run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
@@ -950,6 +951,48 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $lagScenario
             $warnings = [int]($step.Level -eq 'warning') + [int]($step.Snapshots -eq 'warning')
             Assert-That -Condition ($counts.warning -eq $warnings -and $counts.critical -eq [int]($step.Level -eq 'critical')) -Message "${label}: /api/status counts $($counts.warning) warning and $($counts.critical) critical"
             Assert-That -Condition ($counts.unread -eq 2 * [int]($step.Level -eq 'unread')) -Message "${label}: /api/status counts $($counts.unread) unread collections"
+
+            # The summaries: the array's replication status (a Not read collection as last judged, marked stale), and
+            # the fleet's protection level and Needs attention items. Its last level here: what volcoll-2 shows.
+            $shown = if ($step.Level -eq 'unread') { 'critical' } else { $step.Level }
+            $status = @{ ok = 'On time'; warning = 'Warning'; critical = 'Critical' }[$shown]
+            $tone   = @{ ok = 'ok'; warning = 'warn'; critical = 'crit' }[$shown]
+            $summary = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($lagScenario.Target))"
+            $repl = $summary.protection.replication
+            $listed = @($repl.collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
+            Assert-That -Condition ($repl.available -and $listed.Count -eq 1) -Message "${label}: the summary's replication lists volcoll-2 $($listed.Count) times (available: $($repl.available), $($repl.reason))"
+            if ($listed.Count -eq 1) {
+                $unreadStep = $step.Level -eq 'unread'
+                Assert-That -Condition ($listed[0].status -eq $status -and [bool]$listed[0].stale -eq $unreadStep -and [bool]$repl.stale -eq $unreadStep -and [bool]$repl.note -eq $unreadStep) -Message "${label}: the summary shows volcoll-2 $($listed[0].status) (stale: $($listed[0].stale), note '$($repl.note)'); expected $status, stale $unreadStep"
+                # The protection table's Replication column: all data shows the worst of volcoll-1 and volcoll-2.
+                if ($summary.protection.available) {
+                    $worst = if ($shown -eq 'critical') { 'Critical' } elseif ($shown -eq 'warning' -or $step.Snapshots -eq 'warning') { 'Warning' } else { 'On time' }
+                    Assert-That -Condition ($summary.protection.all.replication.status -eq $worst) -Message "${label}: all data's replication column shows '$($summary.protection.all.replication.status)', expected $worst"
+                }
+            }
+            $fleet = Get-Api -Path '/api/summary/fleet'
+            $row = @($fleet.rows | Where-Object -FilterScript { $_.array -eq $lagScenario.Target }) | Select-Object -First 1
+            $items = @($fleet.attention.items | Where-Object -FilterScript { $_.area -eq 'protection' -and $_.PSObject.Properties['collection'] -and $_.collection -eq 'volcoll-2' })
+            $worse = @{ ok = 2; warn = 1; crit = 0; na = 3 }
+            Assert-That -Condition ($null -ne $row -and $worse[$row.protection.level] -le $worse[$tone]) -Message "${label}: the fleet grid's protection is $($row.protection.level) '$($row.protection.text)', expected at least $tone"
+            Assert-That -Condition ($fleet.protection.critical -eq [int]($shown -eq 'critical') -and $fleet.protection.warning -eq [int]($shown -eq 'warning') + [int]($step.Snapshots -eq 'warning')) -Message "${label}: the fleet summary counts $($fleet.protection.critical) critical and $($fleet.protection.warning) warning collections"
+            if ($tone -eq 'ok') { Assert-That -Condition ($items.Count -eq 0) -Message "${label}: the fleet's Needs attention lists on-time volcoll-2" }
+            else {
+                Assert-That -Condition ($items.Count -eq 1 -and $items[0].level -eq $tone -and $items[0].issue -like 'Volume collection volcoll-2 is behind on replication*' -and $items[0].action -like 'Check replication to *') -Message "${label}: the fleet's Needs attention has $($items | ConvertTo-Json -Compress -Depth 4); expected volcoll-2 at $tone"
+                if ($items.Count -eq 1) { Assert-That -Condition ([bool]($items[0].note -like 'Stale: last judged *') -eq ($step.Level -eq 'unread')) -Message "${label}: volcoll-2's attention note is '$($items[0].note)'" }
+            }
+            if ($step.Level -in 'critical', 'unread') {
+                # The Word documents still build with protection items, a replication column and its table.
+                foreach ($route in "/api/summary/docx?array=$([uri]::EscapeDataString($lagScenario.Target))", '/api/summary/fleet/docx') {
+                    $docx = Get-Page -Path $route
+                    Assert-That -Condition ($docx.StatusCode -eq 200) -Message "${label}: $route answered $($docx.StatusCode)"
+                    if ($docx.StatusCode -ne 200) { continue }
+                    $zip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new([byte[]]$docx.Content), [System.IO.Compression.ZipArchiveMode]::Read)
+                    try { $reader = [System.IO.StreamReader]::new($zip.GetEntry('word/document.xml').Open()); $documentXml = ([xml]$reader.ReadToEnd()).OuterXml; $reader.Dispose() }
+                    finally { $zip.Dispose() }
+                    Assert-That -Condition ($documentXml -match 'Replication status' -and $documentXml -match 'volcoll-2') -Message "${label}: $route doesn't show volcoll-2's replication status"
+                }
+            }
         }
         # A restart on the same cache judges the same protection, so its version is unchanged (the page doesn't refetch),
         # and protection that couldn't be read before it stays Not read with its last judgement (from the cache file).
@@ -1323,6 +1366,13 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
         )
         $counts = (Get-Api -Path '/api/status').protection
         Assert-That -Condition ($counts.critical -eq 1) -Message "/api/status counts $($counts.critical) critical collections with volcoll-2 silenced at critical, expected 1"
+        # Silenced, it's still in the summaries: in the fleet's Needs attention, marked with the reason and until date.
+        $fleet = Get-Api -Path '/api/summary/fleet'
+        $item = @($fleet.attention.items | Where-Object -FilterScript { $_.area -eq 'protection' -and $_.PSObject.Properties['collection'] -and $_.collection -eq 'volcoll-2' })
+        Assert-That -Condition ($item.Count -eq 1 -and $item[0].level -eq 'crit' -and $item[0].note -like 'Silenced: Partner move, until *') -Message "Silenced volcoll-2 in the fleet's Needs attention: $($item | ConvertTo-Json -Compress -Depth 4)"
+        Assert-That -Condition ($fleet.protection.silenced -eq 1) -Message "The fleet summary counts $($fleet.protection.silenced) silenced collections, expected 1"
+        $listed = @((Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($array))").protection.replication.collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
+        Assert-That -Condition ($listed.Count -eq 1 -and $listed[0].silence.reason -eq 'Partner move' -and $listed[0].silence.untilDate) -Message "Silenced volcoll-2 in the array's summary: $($listed | ConvertTo-Json -Compress -Depth 4)"
         $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.text -like 'volcoll-2: * -> *' })
         Assert-That -Condition ($recorded.Count -eq 2) -Message "/api/events has $($recorded.Count) level changes for silenced volcoll-2, expected 2"
         Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced, recovering' -Steps @(

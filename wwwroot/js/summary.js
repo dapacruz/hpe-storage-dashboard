@@ -251,6 +251,7 @@ function renderArray(s, { edit = false, id = '' } = {}) {
   } else {
     page.append(el('p', 'muted', prot.reason));
   }
+  if (prot.replication) page.append(...replicationStatus(prot.replication));
 
   // Appendix
   if (sv.available || (prot.available && prot.apps.length)) {
@@ -274,13 +275,39 @@ function renderArray(s, { edit = false, id = '' } = {}) {
   return sections;
 }
 
-// Application, Volumes, then the frequency, retention and disaster recovery groups: each labeled over a thin dark
+// Replication status: how many volume collections need attention, whether that's stale, and a row for each one at
+// warning or critical (or never read), silenced ones marked (a silence stops email only).
+function replicationStatus(rep) {
+  const out = [el('h3', '', 'Replication status')];
+  if (!rep.available) { out.push(el('p', 'muted', rep.reason)); return out; }
+  out.push(el('p', '', rep.text));
+  if (rep.note) out.push(el('p', 'muted stale', rep.note));
+  const rows = rep.collections.filter(c => c.tone === 'crit' || c.tone === 'warn' || c.level === 'unread');
+  if (!rows.length) return out;
+  const t = el('table', 'savings repl');
+  t.innerHTML = '<thead><tr><th>Volume collection</th><th>Partner</th><th>Status</th><th>Why</th><th class="num">Lag</th><th class="num">Impacted volumes</th><th>Note</th></tr></thead>';
+  const tb = el('tbody');
+  for (const c of rows) {
+    const tr = el('tr');
+    const status = el('td', `lvl ${c.tone}`, c.status + (c.stale ? ' (stale)' : ''));
+    const note = c.silence ? `Silenced: ${c.silence.reason}, until ${new Date(`${c.silence.untilDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : '';
+    tr.append(el('td', 'name', c.name), el('td', '', c.partner || '—'), status, el('td', '', c.reason || ''),
+      el('td', 'num', c.lagText ? `${c.lagText}${c.intervalText ? ` (every ${c.intervalText})` : ''}` : '—'), el('td', 'num', String(c.impacted)), el('td', 'muted', note));
+    tb.append(tr);
+  }
+  t.append(tb);
+  out.push(t);
+  return out;
+}
+
+// Application, Volumes, then the frequency, retention, disaster recovery and replication groups: each labeled over a thin dark
 // rule, with a white gutter between groups. A group of one column is wider so its label fits.
 function protectionTable(prot) {
   const groups = [
     { label: 'Snapshot frequency (RPO)', cols: prot.freqColumns.map(c => c.label), values: a => a.freq },
     { label: 'Local snapshot retention', cols: prot.retainColumns.map(c => c.label), values: a => a.retain },
-    { label: 'Disaster recovery', cols: ['Replicated', 'Local only', 'Unprotected'], values: a => [a.replicated, a.local, a.unprotected], warm: 2, unit: 1.1 }
+    { label: 'Disaster recovery', cols: ['Replicated', 'Local only', 'Unprotected'], values: a => [a.replicated, a.local, a.unprotected], warm: 2, unit: 1.1 },
+    { label: 'Replication', cols: prot.all.replication ? ['Status'] : [], values: a => [a.replication], status: true, unit: 1.6 }
   ].filter(g => g.cols.length);
   for (const g of groups) g.unit ??= g.cols.length === 1 ? 1.5 : 1;
   const units = groups.reduce((n, g) => n + g.unit * g.cols.length, 0) || 1;
@@ -311,6 +338,13 @@ function protectionTable(prot) {
     for (const g of groups) {
       tr.append(el('td', 'gap'));
       g.values(a).forEach((p, i) => {
+        if (g.status) {
+          // A volume collection level: worst of the application's volumes, as the fleet grid colors it.
+          const td = el('td', `lvl ${p.tone}`, p.status + (p.stale ? '*' : ''));
+          if (p.stale) td.title = 'Stale: as last judged (protection couldn\'t be read in the last collection)';
+          tr.append(td);
+          return;
+        }
         const td = el('td', p >= 75 ? 'dark' : p <= 0 ? 'none' : '', share(p));
         const bg = (i === g.warm ? heatWarm : heat)(p);
         if (bg) td.style.background = bg;
@@ -491,6 +525,7 @@ function renderFleet(f, hrefOf, combined) {
     li.append(dot);
     a.arrays.forEach((x, i) => { if (i) li.append(el('b', '', ', ')); li.append(arrayLink(x, hrefOf, 'name')); });
     li.append(`: ${a.issue} `, el('b', 'act', `→ ${a.action}`));
+    if (a.note) li.append(' ', el('span', 'note', a.note));
     ul.append(li);
   }
   if (items.length) page.append(ul);
