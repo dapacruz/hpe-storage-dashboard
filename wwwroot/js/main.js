@@ -6,7 +6,7 @@ import { closeFilterPopover, compileFilter, openAtPress, renderScopebar, setColu
 import { fitColumns, loadVolumes, renderHead, renderRows, setTableView, updateFitNote } from './table.js';
 import { renderFleet, renderFleetPerf, renderMeta, renderTiles, renderVolumePerf, updateIcon } from './tiles.js';
 import { renderAlarmsHead, renderAlarmsList } from './alarms.js';
-import { loadProtection, renderProtectionHead } from './protection.js';
+import { initSilenceDialog, loadProtection, renderProtectionHead } from './protection.js';
 import { loadEvents, renderEventsHead, renderEventsList } from './events.js';
 import { loadLogs, renderLogsHead, renderLogsList } from './logs.js';
 import { loadPerfMap, renderPerfHead, renderPerfMap, savePerfPrefs } from './perf.js';
@@ -108,6 +108,7 @@ export function wireEvents() {
     try { localStorage.setItem('hpeDashProtectionOpen', state.protection.open ? '1' : '0'); } catch { /* ignore */ }
     renderProtectionHead();
   });
+  initSilenceDialog();
 
   try { state.events.open = localStorage.getItem('hpeDashEventsOpen') === '1'; } catch { /* storage unavailable */ }
   $('eventsToggle').addEventListener('click', () => {

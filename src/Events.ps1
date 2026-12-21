@@ -110,6 +110,13 @@ function Add-NotificationEvent {
             'ok' { if (-not (Test-RecoveryNews -Entry $Entry -Now $now)) { return } }
             default { return }
         }
+        # A silenced volume collection's problems aren't emailed, but count as emailed (Register-EmailedEvent), so its
+        # recovery is: one the level would have emailed but for the silence.
+        if ($Entry.kind -eq 'protection' -and $Entry.level -ne 'ok' -and
+            $null -ne (Get-Silence -Array $Entry.array -Kind 'protection' -Subject $Entry.subject)) {
+            Register-EmailedEvent -Entry $Entry -Now $now
+            return
+        }
         $key = '{0}|{1}' -f $Entry.array, $Entry.text
         if ($NotifyRepeatMinutes -gt 0 -and $n.Recent.ContainsKey($key) -and ($now - $n.Recent[$key]).TotalMinutes -lt $NotifyRepeatMinutes) { return }
         $n.Recent[$key] = $now
@@ -129,7 +136,8 @@ function Add-NotificationEvent {
 }
 
 # Whether a Cleared event is news: someone was emailed about the problem. A volume collection's recovery is news
-# whenever its problem was emailed (docs/adr/0001); an array's other recoveries only within 24 hours.
+# whenever its problem was emailed, or would have been but for a silence (docs/adr/0001); an array's other recoveries
+# only within 24 hours.
 function Test-RecoveryNews {
     param($Entry, [datetime]$Now)
     if ($Entry.kind -eq 'protection') {
@@ -516,6 +524,12 @@ function Get-ProtectionAlertLevel {
 # collection already at warning or critical goes into the next email, once (marked in the event file when it is sent,
 # so a restart doesn't send it again). That round's changes on the array are recorded but not emailed, since the
 # baseline already lists them.
+#
+# A silenced collection (src/Silences.ps1) has its changes recorded but not emailed (Add-NotificationEvent), and is
+# left out of the baseline. Back on time, its Cleared is emailed (Test-RecoveryNews) and the silence ends. A silence
+# whose until has passed ends at the collection's next judgement: still at warning or critical with no change, one
+# event says so ("silence expired, still Warning"), emailed like a change; a change that round is emailed as usual.
+# A collection Not read keeps its silence, expired or not, until it is read again.
 function Update-ProtectionEvent {
     [CmdletBinding()]
     param(
@@ -571,10 +585,29 @@ function Update-ProtectionEvent {
                else { $null }
         $new = Get-ProtectionAlertLevel -Level $c.level
         if (-not $levels.ContainsKey($key) -or $levels[$key] -ne $new) { $levels[$key] = $new; $script:eventsDirty = $true }
-        if ($null -eq $old -or $old -eq $new) { continue }
-        Add-DashboardEvent -Array $c.array -Kind protection -Level $(if ($new -eq 'ok') { 'ok' } else { ConvertTo-EventLevel -Severity $new }) `
-            -Text ('{0}: {1} -> {2}{3}' -f $c.name, $levelName[$old], $levelName[$new], (& $reasonText $c $new)) `
-            -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))
+        $changed = $null -ne $old -and $old -ne $new
+        $expired = $false
+        $silence = Get-Silence -Array $c.array -Kind 'protection' -Subject $c.name
+        if ($null -ne $silence -and $new -ne 'ok' -and $silence.until -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) {
+            # Expired while still a problem: ended before the event, so the event is emailed.
+            $null = Remove-Silence -Array $c.array -Subject $c.name -Why expired -NoRecord
+            $silence = $null
+            $expired = $true
+            if (-not $changed) {
+                Add-DashboardEvent -Array $c.array -Kind protection -Level (ConvertTo-EventLevel -Severity $new) `
+                    -Text ('{0}: silence expired, still {1}{2}' -f $c.name, $levelName[$new], (& $reasonText $c $new)) `
+                    -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))
+            }
+        }
+        if ($changed) {
+            Add-DashboardEvent -Array $c.array -Kind protection -Level $(if ($new -eq 'ok') { 'ok' } else { ConvertTo-EventLevel -Severity $new }) `
+                -Text ('{0}: {1} -> {2}{3}{4}' -f $c.name, $levelName[$old], $levelName[$new], (& $reasonText $c $new), $(if ($expired) { ' (silence expired)' } else { '' })) `
+                -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))
+        }
+        # Back on time: the silence ends (after its Cleared, which it made news), as does one that ran out while on time.
+        if ($null -ne $silence -and $new -eq 'ok' -and ($changed -or $silence.until -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) {
+            $null = Remove-Silence -Array $c.array -Subject $c.name -Why $(if ($changed) { 'recovered' } else { 'expired' })
+        }
     }
 
     # Collections no longer there (deleted or renamed) on an array judged now are forgotten. Arrays not monitored now
@@ -585,6 +618,11 @@ function Update-ProtectionEvent {
     foreach ($kept in $script:protectionAlerts.emailed, $levels) {
         foreach ($key in @($kept.Keys)) {
             if ($judgedArrays -contains $key.Split('|')[0] -and -not $listed.Contains($key)) { [void]$kept.Remove($key); $script:eventsDirty = $true }
+        }
+    }
+    foreach ($silence in @($script:silences.Values | Where-Object -FilterScript { $_.kind -eq 'protection' -and $judgedArrays -contains $_.array })) {
+        if (-not $listed.Contains((Get-CollectionKey -Array $silence.array -Name $silence.subject))) {
+            $null = Remove-Silence -Array $silence.array -Subject $silence.subject -Why gone
         }
     }
 

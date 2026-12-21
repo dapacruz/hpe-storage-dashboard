@@ -18,7 +18,8 @@ runs an array with its monitored replication partner: the partner paused and unr
 impacted volumes, one volume lagging the rest, and each volume's lag and protection level. A fifth emails protection
 through the fake relay: one baseline email, not sent again after a restart, then one email per level change and none
 on unchanged rounds; with -NotifyLevel Critical only criticals and the recovery after one; and none at all without
-protection in -NotifyKinds. One line per problem; exits with 1 if it found any.
+protection in -NotifyKinds. A sixth silences a volume collection: the route's refusals, the silence kept
+across a restart, no email while silenced, Cleared on recovery, and one email when a silence expires. One line per problem; exits with 1 if it found any.
 
 The dashboard pings an array before logging in, so each scenario needs a name that answers a ping from this
 machine. Loopback addresses are used (127.0.0.1, 127.0.0.2, ...); where fewer answer (macOS), the scenarios
@@ -147,7 +148,7 @@ function Start-FixtureDashboard {
     -PingCount 1 -PingTimeoutMilliseconds 500 -ConnectAttempts 1 -LogTimeoutSeconds 60 ``
     -CacheFile $(& $data 'cache.json') -HistoryFile $(& $data 'history.json') -LogCacheFile $(& $data 'logs.json') ``
     -PerfHistoryFile $(& $data 'perf.json') -VolumePerfFile $(& $data 'volperf.json') -VolumeHistoryFile $(& $data 'volhist.bin') ``
-    -EventFile $(& $data 'events.json') -SummaryNotesFile $(& $data 'summary-notes.json') -LogPath $(& $data 'log') $Arguments
+    -EventFile $(& $data 'events.json') -SummaryNotesFile $(& $data 'summary-notes.json') -SilenceFile $(& $data 'silences.json') -LogPath $(& $data 'log') $Arguments
 "@
 
     $log     = Join-Path -Path $Work -ChildPath 'server.log'
@@ -1235,6 +1236,164 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $protectionS
     }
     catch {
         $problems.Add("Protection alerts: $($_.Exception.Message)")
+    }
+    finally {
+        if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }
+        Stop-FakeSmtpRelay -Relay $relay
+    }
+}
+
+# ----- Silences --------------------------------------------------------------------------------------------------
+# A sixth dashboard on array1, email on through the fake relay, everything on time at first (an empty baseline). The
+# silence route refuses a silence with no reason, one until more than 90 days ahead and one on an unknown collection;
+# a silence set on volcoll-2 shows on /api/protection and is kept across a restart. Silenced, volcoll-2 going to
+# warning and critical emails nothing; its recovery emails Cleared and ends the silence. A silence that expires (its
+# until rewritten into the past while the dashboard is stopped) on volcoll-2 at warning sends one email, and no more.
+# Unsilencing by hand ends a silence.
+
+function Send-Silence {
+    # POSTs a silence request (a hashtable) to the dashboard last started; returns the response.
+    param([hashtable]$Body)
+    Invoke-WebRequest -Uri ($script:dashboard.Base + '/api/protection/silence') -Method POST -ContentType 'application/json' `
+        -Body ($Body | ConvertTo-Json) -SkipHttpErrorCheck -TimeoutSec 30
+}
+
+function Get-CollectionSilence {
+    # volcoll-2's silence on /api/protection ($null when it has none).
+    $listed = @((Get-Api -Path '/api/protection').collections | Where-Object -FilterScript { $_.name -eq 'volcoll-2' })
+    if ($listed.Count -ne 1) { throw "/api/protection lists volcoll-2 $($listed.Count) times" }
+    $silence = $listed[0].PSObject.Properties['silence']
+    if ($null -ne $silence) { $silence.Value }
+}
+
+$silenceScenario = @{ Fixture = 'array1'; Faults = @(); Target = $targets[0] }
+if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScenario.Fixture) -PathType Container) {
+    $silenceWork = Join-Path -Path $work -ChildPath 'silences'
+    $mailTo    = 'storage-team@example.com'
+    $relay     = $null
+    $dashboard = $null
+    $errors    = @()
+    try {
+        $null  = New-Item -Path $silenceWork -ItemType Directory
+        $relay = Start-FakeSmtpRelay
+        $mailArguments = "-SmtpServer localhost -SmtpPort $($relay.Port) -MailTo $mailTo"
+        Start-FixtureDashboard -Work $silenceWork -Scenarios @($silenceScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        $array = $silenceScenario.Target
+
+        foreach ($refusal in @(
+                @{ Why = 'no reason'; Body = @{ array = $array; collection = 'volcoll-2' } }
+                @{ Why = 'a blank reason'; Body = @{ array = $array; collection = 'volcoll-2'; reason = '  ' } }
+                @{ Why = 'until 91 days ahead'; Body = @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).AddDays(91).ToString('yyyy-MM-dd') } }
+                @{ Why = 'until in the past'; Body = @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd') } }
+                @{ Why = 'until not a date'; Body = @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = 'soon' } }
+                @{ Why = 'an unknown collection'; Body = @{ array = $array; collection = 'no-such-collection'; reason = 'Partner move' } }
+                @{ Why = 'an unknown array'; Body = @{ array = 'no-such-array'; collection = 'volcoll-2'; reason = 'Partner move' } }
+                @{ Why = 'a removal with no silence'; Body = @{ array = $array; collection = 'volcoll-2'; remove = $true } }
+                @{ Why = 'a removal on an unknown collection'; Body = @{ array = $array; collection = 'no-such-collection'; remove = $true } }
+            )) {
+            $r = Send-Silence -Body $refusal.Body
+            Assert-That -Condition ($r.StatusCode -eq 400) -Message "A silence with $($refusal.Why) answered $($r.StatusCode), expected 400: $($r.Content)"
+        }
+        Assert-That -Condition ($null -eq (Get-CollectionSilence)) -Message 'A refused silence still shows on /api/protection'
+
+        # Set with the default until (30 days) and shown, then kept across a restart.
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move' }
+        Assert-That -Condition ($r.StatusCode -eq 200) -Message "Setting a silence answered $($r.StatusCode): $($r.Content)"
+        $silence = Get-CollectionSilence
+        $days = if ($null -ne $silence) { ([DateTimeOffset]::FromUnixTimeSeconds([long]$silence.until) - [DateTimeOffset]::UtcNow).TotalDays } else { 0 }
+        Assert-That -Condition ($null -ne $silence -and $silence.reason -eq 'Partner move' -and $days -gt 29 -and $days -le 31 -and $silence.set) -Message "volcoll-2's silence on /api/protection is $($silence | ConvertTo-Json -Compress), expected 'Partner move' for 30 days"
+        Stop-FixtureDashboard -Dashboard $dashboard
+        Start-FixtureDashboard -Work $silenceWork -Scenarios @($silenceScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        $kept = Get-CollectionSilence
+        Assert-That -Condition ($null -ne $kept -and $kept.reason -eq 'Partner move' -and $kept.until -eq $silence.until) -Message "After a restart, volcoll-2's silence is $($kept | ConvertTo-Json -Compress)"
+
+        # Silenced: going to warning, then critical, emails nothing, though both are recorded and counted; recovery
+        # emails Cleared (never emailed about it, so outside the usual rule) and ends the silence.
+        $before = @(Wait-RelayMessage -Relay $relay).Count
+        Assert-That -Condition ($before -eq 0) -Message "An on-time baseline sent $before email(s): $(@(Get-RelayMessage -Relay $relay | ForEach-Object -Process { $_.Subject }) -join '; ')"
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced' -Steps @(
+            @{ Faults = @('replbehind'); Change = $null }
+            @{ Faults = @('replcritical'); Change = $null }
+        )
+        $counts = (Get-Api -Path '/api/status').protection
+        Assert-That -Condition ($counts.critical -eq 1) -Message "/api/status counts $($counts.critical) critical collections with volcoll-2 silenced at critical, expected 1"
+        $recorded = @((Get-Api -Path '/api/events?days=1').events | Where-Object -FilterScript { $_.kind -eq 'protection' -and $_.text -like 'volcoll-2: * -> *' })
+        Assert-That -Condition ($recorded.Count -eq 2) -Message "/api/events has $($recorded.Count) level changes for silenced volcoll-2, expected 2"
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced, recovering' -Steps @(
+            @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Critical -> On time'; Lag = '\d+[mh]' }
+        )
+        Assert-That -Condition ($null -eq (Get-CollectionSilence)) -Message 'A silence still holds after its collection recovered'
+
+        # An expired silence on a collection still at warning: one email saying so, then nothing more.
+        # The page sends the day picked and the end of that day where the browser is (untilAt): the silence runs to that
+        # moment and shows that day, wherever the browser is; one where the browser's day is already the server's
+        # tomorrow (UTC+14), or still its yesterday (UTC-12), is today there.
+        foreach ($hours in 14, -12) {
+            $offset = [TimeSpan]::FromHours($hours)
+            $there  = [DateTimeOffset]::UtcNow.ToOffset($offset)
+            $endAt  = [DateTimeOffset]::new($there.Date.AddDays(1).AddSeconds(-1), $offset).ToUnixTimeSeconds()
+            $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = $there.ToString('yyyy-MM-dd'); untilAt = $endAt }
+            $got = Get-CollectionSilence
+            Assert-That -Condition ($r.StatusCode -eq 200 -and $got.untilDate -eq $there.ToString('yyyy-MM-dd') -and $got.until -eq $endAt) -Message "A silence until today at UTC$($hours.ToString('+0;-0')) answered $($r.StatusCode) and shows $($got | ConvertTo-Json -Compress), expected $($there.ToString('yyyy-MM-dd')) ending at $endAt"
+        }
+        foreach ($refusal in @(
+                @{ Why = 'an untilAt already past'; Body = @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).ToString('yyyy-MM-dd'); untilAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 60 } }
+                @{ Why = 'an untilAt days away from its date'; Body = @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).ToString('yyyy-MM-dd'); untilAt = [DateTimeOffset]::UtcNow.AddDays(5).ToUnixTimeSeconds() } }
+            )) {
+            $r = Send-Silence -Body $refusal.Body
+            Assert-That -Condition ($r.StatusCode -eq 400) -Message "A silence with $($refusal.Why) answered $($r.StatusCode), expected 400: $($r.Content)"
+        }
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).AddDays(5).ToString('yyyy-MM-dd') }
+        Assert-That -Condition ($r.StatusCode -eq 200 -and (Get-CollectionSilence).untilDate -eq (Get-Date).AddDays(5).ToString('yyyy-MM-dd')) -Message "Setting a silence with an until answered $($r.StatusCode) ($((Get-CollectionSilence).untilDate)): $($r.Content)"
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced again' -Steps @(@{ Faults = @('replbehind'); Change = $null })
+        Stop-FixtureDashboard -Dashboard $dashboard
+        $silenceFile = Join-Path -Path $silenceWork -ChildPath 'silences.json'
+        $stored = Get-Content -LiteralPath $silenceFile -Raw | ConvertFrom-Json
+        foreach ($s in @($stored.silences)) { $s.until = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 60 }
+        Set-Content -LiteralPath $silenceFile -Value ($stored | ConvertTo-Json -Depth 3)
+        $before = @(Get-RelayMessage -Relay $relay).Count
+        Start-FixtureDashboard -Work $silenceWork -Scenarios @($silenceScenario) -Arguments $mailArguments
+        Wait-FirstCollection
+        Invoke-DetailRound
+        Assert-That -Condition ($null -eq (Get-CollectionSilence)) -Message 'An expired silence still shows on /api/protection after a detail round'
+        $new = @(Wait-RelayMessage -Relay $relay | Select-Object -Skip $before)
+        Assert-That -Condition ($new.Count -eq 1 -and $new[0].Body -match 'Warning\s.*\[protection\]\s+volcoll-2: silence expired, still Warning \(behind\)') -Message "An expired silence on a collection at warning sent $($new.Count) email(s), expected 1 saying so: $(@($new | ForEach-Object -Process { $_.Body }) -join ' / ')"
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'After the silence expired' -Steps @(@{ Faults = @('replbehind'); Change = $null })
+
+        # Unsilenced by hand.
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move' }
+        Assert-That -Condition ($r.StatusCode -eq 200 -and $null -ne (Get-CollectionSilence)) -Message "Silencing volcoll-2 again answered $($r.StatusCode): $($r.Content)"
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; remove = $true }
+        Assert-That -Condition ($r.StatusCode -eq 200 -and $null -eq (Get-CollectionSilence)) -Message "Unsilencing volcoll-2 answered $($r.StatusCode) and left it $(if ($null -eq (Get-CollectionSilence)) { 'unsilenced' } else { 'silenced' }): $($r.Content)"
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+
+        # -NotifyLevel Critical: a silenced collection's recovery from a warning (which that level never emails) sends
+        # nothing; its recovery from a critical held back by the silence sends Cleared.
+        $criticalWork = Join-Path -Path $silenceWork -ChildPath 'critical'
+        $null = New-Item -Path $criticalWork -ItemType Directory
+        $silenceScenario.Faults = @()
+        Start-FixtureDashboard -Work $criticalWork -Scenarios @($silenceScenario) -Arguments "$mailArguments -NotifyLevel Critical"
+        Wait-FirstCollection
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move' }
+        Assert-That -Condition ($r.StatusCode -eq 200) -Message "Silencing volcoll-2 at -NotifyLevel Critical answered $($r.StatusCode): $($r.Content)"
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced at -NotifyLevel Critical' -Steps @(
+            @{ Faults = @('replbehind'); Change = $null }
+            @{ Faults = @(); Change = $null }
+        )
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move' }
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced at -NotifyLevel Critical, through critical' -Steps @(
+            @{ Faults = @('replcritical'); Change = $null }
+            @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Critical -> On time'; Lag = '\d+[mh]' }
+        )
+
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Assert-That -Condition ($errors.Count -eq 0) -Message "The silence runs' dashboards logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
+    }
+    catch {
+        $problems.Add("Silences: $($_.Exception.Message)")
     }
     finally {
         if ($null -ne $dashboard) { Stop-FixtureDashboard -Dashboard $dashboard }

@@ -5,6 +5,7 @@ perf.json
 volperf.json
 events.json
 summary-notes.json
+silences.json
 logs/
 cred.xml
 volhist.bin

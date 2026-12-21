@@ -220,6 +220,11 @@ controller CPU, comments), with the month the monthly email last went out and th
 fleet summary's month over month). Defaults to summary-notes.json next to this script. Pass an empty string to
 keep them in memory only.
 
+.PARAMETER SilenceFile
+Where silences are kept: the volume collections whose protection alerts are silenced, each with its reason, when it
+was set and until when (set and removed in the Protection panel). Defaults to silences.json next to this script.
+Pass an empty string to keep them in memory only (lost on restart).
+
 .PARAMETER SummaryDays
 How many days of performance an executive summary covers (weekdays, 5 AM to 5 PM Pacific Time). Defaults to 30,
 for a monthly report; at most -PerfHistoryDays.
@@ -424,6 +429,9 @@ param(
     [AllowEmptyString()]
     [string]$SummaryNotesFile = (Join-Path -Path $PSScriptRoot -ChildPath 'summary-notes.json'),
 
+    [AllowEmptyString()]
+    [string]$SilenceFile = (Join-Path -Path $PSScriptRoot -ChildPath 'silences.json'),
+
     [string]$PdfBrowserPath,
 
     [ValidateRange(1, 90)]
@@ -580,6 +588,7 @@ if ($inventory.Count -eq 0) {
 . (Join-Path -Path $dashboardSource -ChildPath 'CollectionResults.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Fleet.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Events.ps1')
+. (Join-Path -Path $dashboardSource -ChildPath 'Silences.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'Summary.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'SummaryDocx.ps1')
 . (Join-Path -Path $dashboardSource -ChildPath 'FleetSummary.ps1')
