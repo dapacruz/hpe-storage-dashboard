@@ -403,17 +403,19 @@ export function renderVolumeRows() {
       const ys = pts.map(p => p[1]);
       const spanH = Math.round((now[0] - pts[0][0]) / 3600);
       // Change over the last 24 h (or the history there is, if shorter): amber at >= 1% of the volume's size,
-      // red at >= 3%, and at least 1 GiB, so growth stands out and small volumes' noise doesn't.
+      // red at >= 3%, and at least 1 GiB, so growth stands out and small volumes' noise doesn't. After a gap in the
+      // history the base can be much older than 24 h: the label then says how long, and nothing is highlighted.
       const base = [...pts].reverse().find(p => p[0] <= now[0] - 86400) || pts[0];
       const delta = now[1] - base[1], hours = Math.round((now[0] - base[0]) / 3600);
+      const over = hours >= 24 && hours <= 36 ? '24 h' : hours >= 48 ? Math.round(hours / 24) + ' d' : hours + ' h';
       const pct = v.SizeBytes > 0 ? delta / v.SizeBytes : 0;
-      const cls = delta >= GIB ? (pct >= 0.03 ? 'soon' : pct >= 0.01 ? 'near' : '') : '';
+      const cls = delta >= GIB && hours <= 36 ? (pct >= 0.03 ? 'soon' : pct >= 0.01 ? 'near' : '') : '';
       const trend = el('div', 'trend');
       trend.title = `Used space over the last ${spanH >= 48 ? Math.round(spanH / 24) + ' d' : spanH + ' h'}: ${size(Math.min(...ys))} to ${size(Math.max(...ys))}\n` +
-        `Last ${hours >= 24 ? '24 h' : hours + ' h'}: ${signed(delta)}${v.SizeBytes > 0 ? ` (${(pct * 100).toFixed(1)}% of its size)` : ''}\n` +
-        'Highlighted when the change is at least 1 GiB and 1% of the volume\'s size; red at 3%.';
+        `Last ${over}: ${signed(delta)}${v.SizeBytes > 0 ? ` (${(pct * 100).toFixed(1)}% of its size)` : ''}\n` +
+        'Highlighted when the 24 h change is at least 1 GiB and 1% of the volume\'s size; red at 3%.';
       trend.append(sparkline(pts));
-      if (delta) trend.append(el('span', 'change' + (cls ? ' ' + cls : ''), `${signed(delta)} / ${hours >= 24 ? '24 h' : hours + ' h'}`));
+      if (delta) trend.append(el('span', 'change' + (cls ? ' ' + cls : ''), `${signed(delta)} / ${over}`));
       uc.append(trend);
     }
     cells.used = uc;

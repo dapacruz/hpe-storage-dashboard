@@ -151,12 +151,12 @@ How long performance history is kept, every sample: arrays (-PerfHistoryFile) an
 
 .PARAMETER VolumePerfFile
 Where each volume's last 24 hours of performance is saved (20-minute averages of IOPS, throughput and
-latency), for the sparklines in the table's Volumes view. Rewritten every round; about 2 MB for 1,600 volumes.
+latency), for the sparklines in the table's Volumes view. Rewritten every round; about 2.5 MB for 1,600 volumes.
 Defaults to volperf.json next to this script. Pass an empty string to keep it in memory only.
 
 .PARAMETER VolumeUsedFile
-Where each volume's used space is saved (hourly values for 7 days, in MiB), for the sparkline and 24-hour change
-under Used in the table's Volumes view. Rewritten every round; about 2 MB for 1,600 volumes. Defaults to volused.json next to this
+Where each volume's used space is saved (3-hour values over -ForecastDays, in MiB), for the sparkline and 24-hour change
+under Used in the table's Volumes view. Rewritten every round; about 2.5 MB for 1,600 volumes. Defaults to volused.json next to this
 script. Pass an empty string to keep it in memory only.
 
 .PARAMETER VolumeHistoryFile
