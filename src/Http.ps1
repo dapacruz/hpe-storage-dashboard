@@ -254,8 +254,9 @@ function Invoke-DashboardRequest {
                 Send-HttpResponse -Context $Context -ContentType $json -Body (Get-ProtectionJson)
             }
             '/api/protection/silence' {
-                # { array, collection, reason, until (yyyy-MM-dd, optional) } silences a volume collection's protection
-                # alerts; { array, collection, remove: true } ends its silence.
+                # { array, collection, reason, until (yyyy-MM-dd, optional), untilAt (the end of that day where it was
+                # picked, Unix seconds, optional) } silences a volume collection's protection alerts;
+                # { array, collection, remove: true } ends its silence.
                 try {
                     $body = Read-JsonBody -Request $request
                     $name = [string]$body['array']
@@ -267,7 +268,7 @@ function Invoke-DashboardRequest {
                         [ordered]@{ removed = Remove-Silence -Array $name -Subject $collection }
                     }
                     else {
-                        [ordered]@{ silence = Set-Silence -Array $name -Subject $collection -Reason ([string]$body['reason']) -Until ([string]$body['until']) }
+                        [ordered]@{ silence = Set-Silence -Array $name -Subject $collection -Reason ([string]$body['reason']) -Until ([string]$body['until']) -UntilAt ([string]$body['untilAt']) }
                     }
                     Save-EventTimeline
                 }

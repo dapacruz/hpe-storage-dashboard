@@ -184,8 +184,7 @@ const dayText = ymd => { const [y, m, d] = ymd.split('-').map(Number); return ne
 // "Silenced: Partner array being moved, until 1/20/2027": the day asked for, as the server keeps it.
 export const silenceText = s => `Silenced: ${s.reason}, until ${s.untilDate ? dayText(s.untilDate) : new Date(s.until * 1000).toLocaleDateString()}`;
 
-// A date input's value (yyyy-mm-dd, this browser's) for today plus some days: used only when the server didn't
-// give its own dates.
+// A date input's value (yyyy-mm-dd, this browser's calendar) for today plus some days.
 function dateValue(days) {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -202,8 +201,7 @@ async function postSilence(body) {
   return res.json();
 }
 
-// Opens the Silence dialog for a collection: reason empty, until 30 days from today (at most 90), by the server's
-// calendar, which decides what it accepts.
+// Opens the Silence dialog for a collection: reason empty, until today (the date when it's opened; at most 90 days on).
 function openSilenceDialog(c) {
   silencing = c;
   const dlg = /** @type {HTMLDialogElement} */ ($('silDialog'));
@@ -211,10 +209,9 @@ function openSilenceDialog(c) {
   const reason = /** @type {HTMLInputElement} */ ($('silReason'));
   const until = /** @type {HTMLInputElement} */ ($('silUntil'));
   reason.value = '';
-  const days = state.protection.silenceDates;
-  until.min = days ? days.today : dateValue(0);
-  until.max = days ? days.max : dateValue(90);
-  until.value = days ? days.default : dateValue(30);
+  until.min = dateValue(0);
+  until.max = dateValue(90);
+  until.value = dateValue(0);
   $('silStatus').textContent = '';
   $('silStatus').className = 'sumstatus';
   dlg.showModal();
@@ -253,7 +250,11 @@ export function initSilenceDialog() {
     const save = /** @type {HTMLButtonElement} */ ($('silSave'));
     save.disabled = true;
     try {
-      await postSilence({ array: c.array, collection: c.name, reason, until: /** @type {HTMLInputElement} */ ($('silUntil')).value });
+      // The day picked, and the end of it here: the silence runs to the end of that day where it was set.
+      const day = /** @type {HTMLInputElement} */ ($('silUntil')).value;
+      const [y, m, d] = day.split('-').map(Number);
+      const untilAt = Math.floor(new Date(y, m - 1, d, 23, 59, 59).getTime() / 1000);
+      await postSilence({ array: c.array, collection: c.name, reason, until: day, untilAt });
       dlg.close();
       await loadProtection(true);
     } catch (err) {
@@ -276,7 +277,6 @@ export async function loadProtection(force) {
     p.collections = d.collections || [];
     p.errors = d.errors || [];
     p.thresholds = d.thresholds || null;
-    p.silenceDates = d.silenceDates || null;
     p.loadedVersion = version;
   } catch (e) {
     p.collections = []; p.errors = [];

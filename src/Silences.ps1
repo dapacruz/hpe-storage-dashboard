@@ -3,7 +3,8 @@
 # Dot-sourced by Start-HPEStorageDashboard.ps1 into its script scope: it uses that script's parameters
 # and shares its $script: state, so files load in the order listed there.
 #
-# Each silence is { array; kind; subject; reason; until; set } (until and set in Unix seconds), keyed by
+# Each silence is { array; kind; subject; reason; until; untilDate; set } (until and set in Unix seconds, untilDate
+# the day picked, yyyy-MM-dd), keyed by
 # Get-SilenceKey and kept in -SilenceFile so a restart doesn't re-alert silenced problems. One stays here, and holds
 # (no email, still shown), past its until until the collection's next judgement ends it (Update-ProtectionEvent).
 
@@ -46,36 +47,36 @@ function Get-SilenceVersion {
     [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($held -join "`n")), 0, 4).ToLowerInvariant()
 }
 
-# When a silence asked for runs until, in Unix seconds: the end of the day given (yyyy-MM-dd, this server's time), or
-# of the day $SilenceDefaultDays from now when none is given. Throws an ArgumentException for one that isn't such a
-# date, is before today, or is more than $SilenceMaxDays days ahead.
+# When a silence asked for ends: At (Unix seconds) and Date (yyyy-MM-dd, the day shown). Until is the day picked;
+# UntilAt, when given, the end of that day where it was picked (the page sends the end of the browser's day, so a
+# silence until today runs to the end of today there); without it, the end of that day on this server. No Until: the
+# end of the day $SilenceDefaultDays from now, here. Throws an ArgumentException for a date that isn't yyyy-MM-dd, an
+# UntilAt more than 26 hours from the end of its date here (the most two time zones differ), or an end already past
+# or more than $SilenceMaxDays days ahead (counting the day it is set on).
 function ConvertTo-SilenceUntil {
     [CmdletBinding()]
-    [OutputType([long])]
-    param([AllowNull()] [AllowEmptyString()] [string]$Until)
+    [OutputType([hashtable])]
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Until,
+        [AllowNull()] [AllowEmptyString()] [string]$UntilAt
+    )
 
     $now = [DateTimeOffset]::Now
-    if (-not $Until) { return [DateTimeOffset]::new($now.Date.AddDays($script:SilenceDefaultDays + 1).AddSeconds(-1)).ToUnixTimeSeconds() }
     $day = [datetime]::MinValue
-    if (-not [datetime]::TryParseExact($Until, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$day)) {
+    if (-not $Until) { $day = $now.Date.AddDays($script:SilenceDefaultDays) }
+    elseif (-not [datetime]::TryParseExact($Until, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$day)) {
         throw [System.ArgumentException]::new("Until '$Until' is not a date (yyyy-MM-dd).")
     }
-    if ($day.Date -lt $now.Date) { throw [System.ArgumentException]::new("Until $Until is in the past.") }
-    if ($day.Date -gt $now.Date.AddDays($script:SilenceMaxDays)) { throw [System.ArgumentException]::new("Until $Until is more than $script:SilenceMaxDays days ahead.") }
-    [DateTimeOffset]::new($day.Date.AddDays(1).AddSeconds(-1)).ToUnixTimeSeconds()
-}
-
-# The dates the Silence dialog offers, this server's (yyyy-MM-dd): today (the earliest), the default and the latest.
-function Get-SilenceDateRange {
-    [CmdletBinding()]
-    [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    param()
-    $today = (Get-Date).Date
-    [ordered]@{
-        today   = $today.ToString('yyyy-MM-dd')
-        default = $today.AddDays($script:SilenceDefaultDays).ToString('yyyy-MM-dd')
-        max     = $today.AddDays($script:SilenceMaxDays).ToString('yyyy-MM-dd')
+    $at = [DateTimeOffset]::new($day.Date.AddDays(1).AddSeconds(-1)).ToUnixTimeSeconds()
+    if ($Until -and $UntilAt) {
+        $given = 0L
+        if (-not [long]::TryParse($UntilAt, [ref]$given)) { throw [System.ArgumentException]::new("UntilAt '$UntilAt' is not a time (Unix seconds).") }
+        if ([math]::Abs($given - $at) -gt 26 * 3600) { throw [System.ArgumentException]::new("UntilAt $UntilAt isn't the end of $Until anywhere.") }
+        $at = $given
     }
+    if ($at -le $now.ToUnixTimeSeconds()) { throw [System.ArgumentException]::new("Until $Until is in the past.") }
+    if ($at -gt $now.AddDays($script:SilenceMaxDays + 1).ToUnixTimeSeconds()) { throw [System.ArgumentException]::new("Until $Until is more than $script:SilenceMaxDays days ahead.") }
+    @{ At = $at; Date = $day.ToString('yyyy-MM-dd') }
 }
 
 # Silences one volume collection's protection alerts with a reason, until a date (ConvertTo-SilenceUntil), replacing
@@ -87,13 +88,14 @@ function Set-Silence {
         [Parameter(Mandatory)] [AllowEmptyString()] [string]$Array,
         [Parameter(Mandatory)] [AllowEmptyString()] [string]$Subject,
         [AllowNull()] [AllowEmptyString()] [string]$Reason,
-        [AllowNull()] [AllowEmptyString()] [string]$Until
+        [AllowNull()] [AllowEmptyString()] [string]$Until,
+        [AllowNull()] [AllowEmptyString()] [string]$UntilAt
     )
 
     $Reason = ([string]$Reason).Trim()
     if (-not $Reason) { throw [System.ArgumentException]::new('A silence needs a reason.') }
     if ($Reason.Length -gt 200) { throw [System.ArgumentException]::new('The reason is longer than 200 characters.') }
-    $untilAt = ConvertTo-SilenceUntil -Until $Until
+    $end = ConvertTo-SilenceUntil -Until $Until -UntilAt $UntilAt
     $judged = @((Get-FleetProtection).collections | Where-Object -FilterScript { $_.array -eq $Array -and $_.name -eq $Subject })
     if (-not $judged.Count) { throw [System.ArgumentException]::new("Unknown volume collection: $Subject on $Array.") }
     $Array = [string]$judged[0].array
@@ -101,13 +103,13 @@ function Set-Silence {
 
     $silence = [pscustomobject]@{
         array = $Array; kind = 'protection'; subject = $Subject; reason = $Reason
-        until = $untilAt; set = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        until = $end.At; untilDate = $end.Date; set = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     }
     if (-not $PSCmdlet.ShouldProcess("$Subject on $Array", 'Silence protection alerts')) { return }
     $script:silences[(Get-SilenceKey -Array $Array -Kind 'protection' -Subject $Subject)] = $silence
     Save-Silence
     Add-DashboardEvent -Array $Array -Kind protection -Level info -Subject $Subject `
-        -Text ('{0}: silenced until {1} ({2})' -f $Subject, [DateTimeOffset]::FromUnixTimeSeconds($untilAt).LocalDateTime.ToString('yyyy-MM-dd'), $Reason)
+        -Text ('{0}: silenced until {1} ({2})' -f $Subject, $end.Date, $Reason)
     $silence
 }
 
@@ -158,11 +160,12 @@ if ($SilenceFile -and (Test-Path -LiteralPath $SilenceFile -PathType Leaf)) {
         # One missing a field it needs (hand-edited) is left out.
         foreach ($saved in @(Get-FieldValue -Object $savedSilences -Name 'silences')) {
             $field = @{}
-            foreach ($name in 'array', 'kind', 'subject', 'reason', 'until', 'set') { $field[$name] = Get-FieldValue -Object $saved -Name $name }
+            foreach ($name in 'array', 'kind', 'subject', 'reason', 'until', 'untilDate', 'set') { $field[$name] = Get-FieldValue -Object $saved -Name $name }
             if ($null -eq $saved -or -not $field.array -or $field.kind -ne 'protection' -or -not $field.subject -or -not $field.reason -or $null -eq $field.until) { continue }
             $kept = [pscustomobject]@{
                 array = [string]$field.array; kind = 'protection'; subject = [string]$field.subject
                 reason = [string]$field.reason; until = [long]$field.until; set = [long]$field.set
+                untilDate = if ($field.untilDate) { [string]$field.untilDate } else { [DateTimeOffset]::FromUnixTimeSeconds([long]$field.until).LocalDateTime.ToString('yyyy-MM-dd') }
             }
             $silences[(Get-SilenceKey -Array $kept.array -Kind $kept.kind -Subject $kept.subject)] = $kept
         }

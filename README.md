@@ -293,7 +293,8 @@ are recorded in the Events panel but left out of the email, since the baseline l
 
 A **silence** stops protection email about one volume collection for a while, for a problem you already know about
 (a partner being moved, a replication being rebuilt). Set it with **Silence** on the collection's row in the
-Protection panel: a reason is required, and it runs until a date (30 days by default, at most 90). It stops email
+Protection panel: a reason is required, and it runs to the end of a day you pick (today by default, the date when
+you click Silence; at most 90 days on), in your browser's time zone. It stops email
 only: the collection still shows in the panel (marked `Silenced: <reason>, until <date>`), in the counts and in
 the summaries, and its changes are still recorded in the Events panel.
 
@@ -301,7 +302,7 @@ the summaries, and its changes are still recorded in the Events panel.
   out of a baseline email.
 * Back on time, its **Cleared** is emailed (even if nothing about it was emailed before, or not in the last 24
   hours) and the silence ends, so a later problem alerts again.
-* On its date (the end of that day, this server's time), the silence ends at the collection's next judgement (the
+* At the end of its day, the silence ends at the collection's next judgement (the
   next detail round); until then it still holds and shows. If the collection is still at warning or critical, one
   email says so (`volcoll-2: silence expired, still Warning (behind)`), at the usual level (with `-NotifyLevel
   Critical`, only for a critical one); after that it is emailed on changes as usual. A collection whose protection
@@ -312,9 +313,12 @@ the summaries, and its changes are still recorded in the Events panel.
 
 Silences are kept in `silences.json` next to the script (`-SilenceFile`), keyed by array, kind and collection, with
 when each was set, so a restart keeps them. The page sets them through `POST /api/protection/silence` with a JSON
-body `{ "array", "collection", "reason", "until": "yyyy-MM-dd" }` (`until` optional; the silence runs to the end of
-that day) or `{ "array", "collection", "remove": true }`; a request with no reason, an `until` in the past or more
-than 90 days ahead, an unknown array or collection, or a removal with no silence to remove is answered 400.
+body `{ "array", "collection", "reason", "until": "yyyy-MM-dd", "untilAt" }`: `untilAt` is the end of that day where
+it was picked (Unix seconds; the page sends its own); without it the silence runs to the end of that day on the
+server, and without `until` to the end of the day 30 days on. `{ "array", "collection", "remove": true }` ends a
+silence. A request with no reason, an end already past or more than 90 days ahead, an `untilAt` that isn't the end
+of its `until` in any time zone, an unknown array or collection, or a removal with no silence to remove is answered
+400.
 
 ### What is never emailed
 

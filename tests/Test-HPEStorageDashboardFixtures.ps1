@@ -1327,12 +1327,24 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
         Assert-That -Condition ($null -eq (Get-CollectionSilence)) -Message 'A silence still holds after its collection recovered'
 
         # An expired silence on a collection still at warning: one email saying so, then nothing more.
-        # The silence's date is the day asked for, and the dialog's dates are this server's (the browser may be elsewhere).
-        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).ToString('yyyy-MM-dd') }
-        Assert-That -Condition ($r.StatusCode -eq 200 -and (Get-CollectionSilence).untilDate -eq (Get-Date).ToString('yyyy-MM-dd')) -Message "A silence until today shows until '$((Get-CollectionSilence).untilDate)', expected $((Get-Date).ToString('yyyy-MM-dd'))"
-        $dates = (Get-Api -Path '/api/protection').silenceDates
-        $want = @(0, 30, 90 | ForEach-Object -Process { (Get-Date).AddDays($_).ToString('yyyy-MM-dd') }) -join ','
-        Assert-That -Condition ("$($dates.today),$($dates.default),$($dates.max)" -eq $want) -Message "/api/protection gives silence dates '$($dates.today),$($dates.default),$($dates.max)', expected $want"
+        # The page sends the day picked and the end of that day where the browser is (untilAt): the silence runs to that
+        # moment and shows that day, wherever the browser is; one where the browser's day is already the server's
+        # tomorrow (UTC+14), or still its yesterday (UTC-12), is today there.
+        foreach ($hours in 14, -12) {
+            $offset = [TimeSpan]::FromHours($hours)
+            $there  = [DateTimeOffset]::UtcNow.ToOffset($offset)
+            $endAt  = [DateTimeOffset]::new($there.Date.AddDays(1).AddSeconds(-1), $offset).ToUnixTimeSeconds()
+            $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = $there.ToString('yyyy-MM-dd'); untilAt = $endAt }
+            $got = Get-CollectionSilence
+            Assert-That -Condition ($r.StatusCode -eq 200 -and $got.untilDate -eq $there.ToString('yyyy-MM-dd') -and $got.until -eq $endAt) -Message "A silence until today at UTC$($hours.ToString('+0;-0')) answered $($r.StatusCode) and shows $($got | ConvertTo-Json -Compress), expected $($there.ToString('yyyy-MM-dd')) ending at $endAt"
+        }
+        foreach ($refusal in @(
+                @{ Why = 'an untilAt already past'; Body = @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).ToString('yyyy-MM-dd'); untilAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 60 } }
+                @{ Why = 'an untilAt days away from its date'; Body = @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).ToString('yyyy-MM-dd'); untilAt = [DateTimeOffset]::UtcNow.AddDays(5).ToUnixTimeSeconds() } }
+            )) {
+            $r = Send-Silence -Body $refusal.Body
+            Assert-That -Condition ($r.StatusCode -eq 400) -Message "A silence with $($refusal.Why) answered $($r.StatusCode), expected 400: $($r.Content)"
+        }
         $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move'; until = (Get-Date).AddDays(5).ToString('yyyy-MM-dd') }
         Assert-That -Condition ($r.StatusCode -eq 200 -and (Get-CollectionSilence).untilDate -eq (Get-Date).AddDays(5).ToString('yyyy-MM-dd')) -Message "Setting a silence with an until answered $($r.StatusCode) ($((Get-CollectionSilence).untilDate)): $($r.Content)"
         Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced again' -Steps @(@{ Faults = @('replbehind'); Change = $null })
