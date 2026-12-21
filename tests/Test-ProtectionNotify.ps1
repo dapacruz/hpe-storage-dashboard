@@ -89,6 +89,35 @@ if ($was -ne 'warning') { $problems.Add("vc's critical dropped from the queue le
 if ($script:protectionAlerts.emailedVolumes.ContainsKey('a|v1')) { $problems.Add('v1 dropped from the queue still counts as emailed') }
 if (Send-Event -Level ok -Text 'v1: protected, in volume collection vc' -Volume 'v1') { $problems.Add("v1's recovery went into email though its warning was dropped, never sent") }
 
+# The oldest dropped while a later event about the same volume waits: the later one now carries what was emailed
+# before both, so v1's last warning (still to be sent) keeps it emailed, and its recovery is news.
+Reset-Notify
+$null = Send-Event -Level warn -Text 'v1: unprotected, in no volume collection' -Volume 'v1'
+$null = Send-Event -Level ok -Text 'v1: protected, in volume collection vc' -Volume 'v1'
+$null = Send-Event -Level warn -Text 'v1: unprotected, in no volume collection' -Volume 'v1'
+for ($i = 0; $i -lt 198; $i++) { $null = Send-Event -Kind alarm -Level warn -Text "Alarm $i" }
+$queued = @($script:notify.Queue | Where-Object -FilterScript { $_.kind -eq 'protection' } | ForEach-Object -Process { $_.level }) -join ','
+if ($queued -ne 'ok,warn') { $problems.Add("After dropping v1's first warning the queue holds v1's '$queued', expected 'ok,warn'") }
+if (-not $script:protectionAlerts.emailedVolumes.ContainsKey('a|v1')) { $problems.Add("v1's first warning dropped while its last one still waits forgot that v1 is emailed") }
+# Now the recovery and the last warning dropped too: nothing about v1 is sent, so nothing counts as emailed.
+for ($i = 0; $i -lt 2; $i++) { $null = Send-Event -Kind alarm -Level warn -Text "More $i" }
+if (@($script:notify.Queue | Where-Object -FilterScript { $_.kind -eq 'protection' }).Count) { $problems.Add('v1 still has events queued after 200 later ones') }
+if ($script:protectionAlerts.emailedVolumes.ContainsKey('a|v1')) { $problems.Add("v1's warning, recovery and warning all dropped unsent still leave it emailed") }
+
+# A collection: emailed at warning, then critical and warning again queued; dropping the critical keeps warning
+# emailed (the later warning still waits); dropping that too leaves it as emailed before both: warning.
+Reset-Notify
+$null = Send-Event -Level warn -Text 'vc: On time -> Warning (behind)' -Subject 'vc'
+$script:notify.Queue.Clear()    # sent
+$null = Send-Event -Level crit -Text 'vc: Warning -> Critical (behind)' -Subject 'vc'
+$null = Send-Event -Level warn -Text 'vc: Critical -> Warning (behind)' -Subject 'vc'
+for ($i = 0; $i -lt 199; $i++) { $null = Send-Event -Kind alarm -Level warn -Text "Alarm $i" }
+$was = if ($script:protectionAlerts.emailed.ContainsKey('a|vc')) { $script:protectionAlerts.emailed['a|vc'] } else { 'nothing' }
+if ($was -ne 'warning') { $problems.Add("vc's critical dropped while its next warning waits leaves it emailed as '$was', expected 'warning'") }
+$null = Send-Event -Kind alarm -Level warn -Text 'One more'
+$was = if ($script:protectionAlerts.emailed.ContainsKey('a|vc')) { $script:protectionAlerts.emailed['a|vc'] } else { 'nothing' }
+if ($was -ne 'warning') { $problems.Add("vc's critical and warning both dropped leave it emailed as '$was', expected 'warning' (as emailed before them)") }
+
 # What was emailed before stays out of the event itself (it's saved in the timeline and served by /api/events).
 $leaked = @($script:notify.Queue | Where-Object -FilterScript { $_.PSObject.Properties.Name -contains 'emailedBefore' }).Count
 if ($leaked) { $problems.Add("$leaked queued event(s) carry emailedBefore") }

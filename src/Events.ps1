@@ -144,8 +144,9 @@ function Add-NotificationEvent {
             $drop = @($n.Queue | Where-Object -FilterScript { $sending -notcontains $_ })
             $oldest = @($drop | Where-Object -FilterScript { -not (Get-FieldValue -Object $_ -Name 'baseline') }) + $drop | Select-Object -First 1
             if ($null -eq $oldest) { break }
-            [void]$n.Queue.Remove($oldest)
-            Undo-EmailedEvent -Entry $oldest
+            $at = $n.Queue.IndexOf($oldest)
+            $n.Queue.RemoveAt($at)
+            Undo-EmailedEvent -Entry $oldest -Later @($n.Queue | Select-Object -Skip $at)
         }
     }
     catch { Write-DashboardLog -Level Warning -Message "Notification queueing failed: $($_.Exception.Message)" }
@@ -198,13 +199,20 @@ function Get-EmailedLevel {
     switch ($Entry.level) { 'crit' { 'critical' } 'ok' { $null } default { 'warning' } }
 }
 
-# Takes back Register-EmailedEvent for a protection event dropped from the queue unsent: what was emailed before it
-# is what was emailed. Only while nothing later has changed it.
+# Takes back Register-EmailedEvent for a protection event dropped from the queue unsent (-Later: the events queued
+# after it). When a later one is about the same volume collection or volume, it still decides what is emailed, and
+# takes over what was emailed before the dropped one (for when it is dropped too). Otherwise what was emailed before
+# it is what was emailed, unless something since changed it.
 function Undo-EmailedEvent {
-    param($Entry)
+    param($Entry, [object[]]$Later = @())
     $alert = Get-ProtectionAlertKey -Entry $Entry
     $kept  = $null
     if ($null -eq $alert -or -not $script:emailedBefore.TryGetValue($Entry, [ref]$kept)) { return }
+    $next = $Later | Where-Object -FilterScript {
+        $other = Get-ProtectionAlertKey -Entry $_
+        $null -ne $other -and [object]::ReferenceEquals($other.Emailed, $alert.Emailed) -and $other.Key -eq $alert.Key -and $script:emailedBefore.TryGetValue($_, [ref]$null)
+    } | Select-Object -First 1
+    if ($null -ne $next) { $script:emailedBefore.AddOrUpdate($next, $kept); return }
     $now = $null
     [void]$alert.Emailed.TryGetValue($alert.Key, [ref]$now)
     if ($now -ne (Get-EmailedLevel -Entry $Entry)) { return }
