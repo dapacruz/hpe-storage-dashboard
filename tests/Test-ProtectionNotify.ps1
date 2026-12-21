@@ -125,14 +125,14 @@ if ($was -ne 'warning') { $problems.Add("vc's critical and warning both dropped 
 $script:silences = @{}
 function Get-VolumeProtection { @{} }
 function Update-Collection {
-    param([string]$Was, [string]$Level, [object[]]$Schedules, [switch]$Critical)
+    param([string]$Was, [string]$Level, [object[]]$Schedules, [switch]$Scheduled, [switch]$Critical)
     Reset-Notify
     $script:notify.Critical = [bool]$Critical
     $script:protectionAlerts.levels.Clear()
     $script:protectionAlerts.baseline['a'] = 1
     $script:protectionAlerts.emailed['a|vc'] = $Was
     $previous = @{ collections = @(@{ array = 'a'; name = 'vc'; level = $Was }); unprotected = @() }
-    $collection = @{ array = 'a'; name = 'vc'; level = $Level; schedules = $Schedules; reason = $null; impacted = @(); lag = $null }
+    $collection = @{ array = 'a'; name = 'vc'; level = $Level; schedules = $Schedules; scheduled = $Scheduled; reason = $null; impacted = @(); lag = $null }
     Update-ProtectionEvent -Previous $previous -Current @{ collections = @($collection); unprotected = @() }
     @($script:notify.Queue | ForEach-Object -Process { '{0} {1}' -f $_.level, $_.text }) -join ', '
 }
@@ -140,7 +140,9 @@ $unscheduled = 'warn vc: {0} -> no snapshot schedule (its volumes are unprotecte
 foreach ($case in @(
         @{ Label = 'no schedule'; Run = @{ Was = 'warning'; Level = 'none'; Schedules = @() }; Want = $unscheduled -f 'Warning' }
         @{ Label = 'synchronous, no schedule'; Run = @{ Was = 'warning'; Level = 'synchronous'; Schedules = @() }; Want = $unscheduled -f 'Warning' }
-        @{ Label = 'synchronous, scheduled'; Run = @{ Was = 'warning'; Level = 'synchronous'; Schedules = @(@{ name = 's' }) }; Want = 'ok vc: Warning -> On time' }
+        @{ Label = 'synchronous, scheduled'; Run = @{ Was = 'warning'; Level = 'synchronous'; Schedules = @(@{ name = 's' }); Scheduled = $true }; Want = 'ok vc: Warning -> On time' }
+        @{ Label = 'synchronous, schedules not judged'; Run = @{ Was = 'warning'; Level = 'synchronous'; Schedules = @(); Scheduled = $true }; Want = '' }
+        @{ Label = 'schedules not judged'; Run = @{ Was = 'warning'; Level = 'none'; Schedules = @(); Scheduled = $true }; Want = '' }
         @{ Label = 'critical, no schedule, at Critical'; Run = @{ Was = 'critical'; Level = 'none'; Schedules = @(); Critical = $true }; Want = $unscheduled -f 'Critical' }
         @{ Label = 'warning, no schedule, at Critical'; Run = @{ Was = 'warning'; Level = 'none'; Schedules = @(); Critical = $true }; Want = '' }
     )) {
@@ -148,6 +150,28 @@ foreach ($case in @(
     $got = Update-Collection @run
     if ($got -ne $case.Want) { $problems.Add("$($case.Label): emailed '$got', expected '$($case.Want)'") }
 }
+
+# A round that can't judge a collection's schedules keeps its level, so the next judged one, still late, isn't news.
+$null = Update-Collection -Was warning -Level synchronous -Schedules @() -Scheduled
+$script:protectionAlerts.levels['a|vc'] = 'warning'    # as the round that judged it late left it
+$late = @{ array = 'a'; name = 'vc'; level = 'warning'; schedules = @(@{ name = 's' }); scheduled = $true; reason = $null; impacted = @(); lag = $null }
+$unjudged = @{ array = 'a'; name = 'vc'; level = 'synchronous'; schedules = @(); scheduled = $true }
+Update-ProtectionEvent -Previous @{ collections = @($unjudged); unprotected = @() } -Current @{ collections = @($late); unprotected = @() }
+if ($script:notify.Queue.Count) { $problems.Add("Still late after a round that couldn't judge it went into email: $($script:notify.Queue.text -join ', ')") }
+
+# A synchronous collection whose only schedule can't be judged (no creation time) still has a schedule.
+$read = @{
+    CollectedAt = [datetime]::UtcNow; TimeZone = 'UTC'; Volumes = @(); Partners = @()
+    Collections = @(@{ Id = '1'; Name = 'vc'; ReplicationType = 'synchronous' })
+    Schedules   = @(@{ Name = 's'; CollectionId = '1'; Period = 1; PeriodUnit = 'hours'; Retain = 5 })
+}
+$sync = Get-ArrayProtection -Array 'a' -Protection $read -WarnFactor 2 -CritFactor 4 -CritHours 24
+if (-not $sync.scheduled -or @($sync.schedules).Count) { $problems.Add("A synchronous collection with a schedule that can't be judged: scheduled $($sync.scheduled), $(@($sync.schedules).Count) judged, expected True, 0") }
+
+# The warning taking back a critical is dropped from a full queue last, like a baseline: nothing would queue it again.
+$null = Update-Collection -Was critical -Level none -Schedules @() -Critical
+for ($i = 0; $i -lt 200; $i++) { $null = Send-Event -Kind alarm -Level crit -Text "Alarm $i" }
+if (-not @($script:notify.Queue | Where-Object -FilterScript { $_.kind -eq 'protection' }).Count) { $problems.Add('A full queue dropped the warning taking back a critical before later alarms') }
 
 # What was emailed before stays out of the event itself (it's saved in the timeline and served by /api/events).
 $leaked = @($script:notify.Queue | Where-Object -FilterScript { $_.PSObject.Properties.Name -contains 'emailedBefore' }).Count

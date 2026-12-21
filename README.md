@@ -113,7 +113,7 @@ the last detail round.
 | New (gray) | a schedule with no snapshot (or, replicating, no replica) yet isn't judged until its first expected run plus the warning margin, counted from its creation; then amber and red as usual. A collection whose schedules are all new is new. |
 | Synchronous (green when in sync, gray otherwise) | a synchronous-replication collection isn't judged on replication lag: it shows Synchronous with the array's sync state (in sync, out of sync). Its schedules are still judged for missed snapshots, and a missed one makes it amber or red. |
 | Not read (gray, faded) | the round couldn't read the array's protection (a failed request). Its collections keep the level they had when last read, marked stale, and the error is shown; a read failure is never a recovery. Kept across restarts (the cache file holds it). |
-| No snapshot schedule (gray) | the collection has no schedule at all. |
+| No snapshot schedule (gray) | the collection has no snapshot schedule that keeps snapshots (a synchronous one shows Synchronous instead). |
 
 | Level | When | Parameter |
 | --- | --- | --- |
@@ -301,7 +301,7 @@ event in the Events panel; the ones below are also emailed.
 | `performance` | Spike back to normal (with its duration and peak) | Cleared |
 | `protection` | A volume collection's level changes to warning or critical (on time → warning, warning → critical, critical → warning, ...), with its reason (e.g. `behind: partner paused`), its lag and its impacted volumes | Critical or Warning, by the new level |
 | `protection` | A volume collection back on time | Cleared |
-| `protection` | A volume collection at warning or critical loses its snapshot schedules (deleted, or set to keep no snapshots): not "back on time" but no longer judged; its volumes are alerted on as unprotected | Warning |
+| `protection` | A volume collection at warning or critical loses its snapshot schedules (deleted, or set to keep no snapshots): not "back on time" but no longer judged; its volumes are alerted on as unprotected | Warning (sent with `-NotifyLevel Critical` too, after a critical) |
 | `protection` | A volume becomes unprotected (taken out of its volume collection, its collection's schedules deleted or set to keep no snapshots, a new volume created without a schedule, one back online), with why | Warning |
 | `protection` | An unprotected volume has a snapshot schedule again | Cleared |
 | `protection` | Baseline email: the first time an array's protection is judged, every volume collection already at warning or critical, in one email (with `-NotifyLevel Critical`, the critical ones only) | Critical or Warning, by each one's level |
@@ -379,7 +379,8 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
   the counts and the most severe event, for example
   `[HPE arrays] 1 critical, 2 warnings - nimble03: Online -> Unreachable (...)`. The body is a table (time,
   level, array, kind, event) with a link to the dashboard (`-DashboardUrl`).
-* **Level**: `-NotifyLevel Warning` (the default) sends warnings and criticals; `Critical` sends criticals only.
+* **Level**: `-NotifyLevel Warning` (the default) sends warnings and criticals; `Critical` sends criticals only
+  (and recoveries, and the warning that a collection last emailed as critical lost its snapshot schedules).
 * **Kinds**: `-NotifyKinds` limits it to some of `status`, `capacity`, `alarm`, `hardware`, `performance`,
   `protection` (default: all).
 * **Cleared** events are sent only for an array that was emailed about (warning or critical) in the last 24 hours,

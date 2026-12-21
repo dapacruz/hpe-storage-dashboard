@@ -193,7 +193,8 @@ Recipient addresses. Separate several with commas or semicolons (needed when pas
 scheduled task's command line).
 
 .PARAMETER NotifyLevel
-Warning (default) emails warnings and criticals; Critical emails criticals only.
+Warning (default) emails warnings and criticals; Critical emails criticals only (and recoveries, and the warning that a
+volume collection last emailed as critical lost its snapshot schedules).
 
 .PARAMETER NotifyKinds
 Which kinds of event to email, separated by commas: status, capacity, alarm, hardware, performance, protection. Defaults to

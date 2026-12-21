@@ -250,7 +250,9 @@ function Get-ArrayProtection {
         $id = [string](Get-FieldValue -Object $collection -Name 'Id')
         $synchronous = [string](Get-FieldValue -Object $collection -Name 'ReplicationType') -eq 'synchronous'
 
-        $judged = @(foreach ($schedule in @($schedules | Where-Object -FilterScript { [string](Get-FieldValue -Object $_ -Name 'CollectionId') -eq $id })) {
+        $ownSchedules = @($schedules | Where-Object -FilterScript { [string](Get-FieldValue -Object $_ -Name 'CollectionId') -eq $id })
+
+        $judged = @(foreach ($schedule in $ownSchedules) {
             $created = & $asLong (Get-FieldValue -Object $schedule -Name 'Created')
             $partner = Get-FieldValue -Object $schedule -Name 'Partner'
             # Protection cached before schedules carried a creation time can't tell a new schedule from one that never
@@ -351,6 +353,7 @@ function Get-ArrayProtection {
             warnAt      = $worst.warnAt
             critAt      = $worst.critAt
             schedules   = $judged
+            scheduled   = $ownSchedules.Count -gt 0    # it has a snapshot schedule, judged or not
             judgedAt    = $now
             stale       = $false
             lastLevel   = $null
