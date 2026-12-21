@@ -300,16 +300,19 @@ the summaries, and its changes are still recorded in the Events panel.
 
 * While silenced, nothing about the collection is emailed, including going from warning to critical, and it is left
   out of a baseline email.
-* Back on time, its **Cleared** is emailed (even if nothing about it was emailed before, or not in the last 24
-  hours) and the silence ends, so a later problem alerts again.
+* Back on time, its **Cleared** is emailed (however long ago its problem began) when its warning or critical would
+  have been emailed but for the silence (with `-NotifyLevel Critical`, only after a critical), and the silence ends,
+  so a later problem alerts again.
 * At the end of its day, the silence ends at the collection's next judgement (the
   next detail round); until then it still holds and shows. If the collection is still at warning or critical, one
-  email says so (`volcoll-2: silence expired, still Warning (behind)`), at the usual level (with `-NotifyLevel
+  email says so (`volcoll-2: silence expired, still Warning (behind)`; a change that round is emailed as usual, its
+  text ending `(silence expired)`), at the usual level (with `-NotifyLevel
   Critical`, only for a critical one); after that it is emailed on changes as usual. A collection whose protection
   can't be read (Not read) keeps its silence until it is read again.
 * **Unsilence** ends it by hand; nothing is emailed then.
-* Setting and ending a silence are recorded in the Events panel (info level, never emailed). A collection that is
-  deleted or renamed loses its silence.
+* Setting a silence, and ending it by hand, on recovery or on its date with the collection on time, are recorded in
+  the Events panel (info level, never emailed); an expiry on a collection still at warning or critical is the event
+  above. A collection that is deleted or renamed loses its silence.
 
 Silences are kept in `silences.json` next to the script (`-SilenceFile`), keyed by array, kind and collection, with
 when each was set, so a restart keeps them. The page sets them through `POST /api/protection/silence` with a JSON

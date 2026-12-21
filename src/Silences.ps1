@@ -75,7 +75,8 @@ function ConvertTo-SilenceUntil {
         $at = $given
     }
     if ($at -le $now.ToUnixTimeSeconds()) { throw [System.ArgumentException]::new("Until $Until is in the past.") }
-    if ($at -gt $now.AddDays($script:SilenceMaxDays + 1).ToUnixTimeSeconds()) { throw [System.ArgumentException]::new("Until $Until is more than $script:SilenceMaxDays days ahead.") }
+    # An hour's slack: a day's end past a daylight-saving fall-back is an hour further off.
+    if ($at -gt $now.AddDays($script:SilenceMaxDays + 1).AddHours(1).ToUnixTimeSeconds()) { throw [System.ArgumentException]::new("Until $Until is more than $script:SilenceMaxDays days ahead.") }
     @{ At = $at; Date = $day.ToString('yyyy-MM-dd') }
 }
 
@@ -157,17 +158,20 @@ function Save-Silence {
 if ($SilenceFile -and (Test-Path -LiteralPath $SilenceFile -PathType Leaf)) {
     try {
         $savedSilences = Get-Content -LiteralPath $SilenceFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        # One missing a field it needs (hand-edited) is left out.
+        # One missing a field it needs, or with one that isn't what it should be (hand-edited), is left out.
         foreach ($saved in @(Get-FieldValue -Object $savedSilences -Name 'silences')) {
-            $field = @{}
-            foreach ($name in 'array', 'kind', 'subject', 'reason', 'until', 'untilDate', 'set') { $field[$name] = Get-FieldValue -Object $saved -Name $name }
-            if ($null -eq $saved -or -not $field.array -or $field.kind -ne 'protection' -or -not $field.subject -or -not $field.reason -or $null -eq $field.until) { continue }
-            $kept = [pscustomobject]@{
-                array = [string]$field.array; kind = 'protection'; subject = [string]$field.subject
-                reason = [string]$field.reason; until = [long]$field.until; set = [long]$field.set
-                untilDate = if ($field.untilDate) { [string]$field.untilDate } else { [DateTimeOffset]::FromUnixTimeSeconds([long]$field.until).LocalDateTime.ToString('yyyy-MM-dd') }
+            try {
+                $field = @{}
+                foreach ($name in 'array', 'kind', 'subject', 'reason', 'until', 'untilDate', 'set') { $field[$name] = Get-FieldValue -Object $saved -Name $name }
+                if ($null -eq $saved -or -not $field.array -or $field.kind -ne 'protection' -or -not $field.subject -or -not $field.reason -or $null -eq $field.until) { continue }
+                $kept = [pscustomobject]@{
+                    array = [string]$field.array; kind = 'protection'; subject = [string]$field.subject
+                    reason = [string]$field.reason; until = [long]$field.until; set = [long]$field.set
+                    untilDate = if ($field.untilDate) { [string]$field.untilDate } else { [DateTimeOffset]::FromUnixTimeSeconds([long]$field.until).LocalDateTime.ToString('yyyy-MM-dd') }
+                }
+                $silences[(Get-SilenceKey -Array $kept.array -Kind $kept.kind -Subject $kept.subject)] = $kept
             }
-            $silences[(Get-SilenceKey -Array $kept.array -Kind $kept.kind -Subject $kept.subject)] = $kept
+            catch { Write-DashboardLog -Level Warning -Message "Ignoring an unreadable silence in $SilenceFile : $($_.Exception.Message)" }
         }
         Write-DashboardLog -Message "Loaded $($silences.Count) silences from $SilenceFile."
     }

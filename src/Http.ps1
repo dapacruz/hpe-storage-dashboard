@@ -263,7 +263,7 @@ function Invoke-DashboardRequest {
                     if (-not ($inventory.Name -contains $name)) { throw [System.ArgumentException]::new("Unknown array: $name") }
                     $collection = [string]$body['collection']
                     if (-not $collection) { throw [System.ArgumentException]::new('Expected a volume collection.') }
-                    $result = if ($body['remove']) {
+                    $result = if ($body['remove'] -eq $true) {
                         if ($null -eq (Get-Silence -Array $name -Kind 'protection' -Subject $collection)) { throw [System.ArgumentException]::new("No silence on $collection on $name.") }
                         [ordered]@{ removed = Remove-Silence -Array $name -Subject $collection }
                     }
@@ -276,7 +276,7 @@ function Invoke-DashboardRequest {
                     Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message
                     break
                 }
-                Write-DashboardLog -Message ('Protection alerts for {0} on {1} {2}.' -f $collection, $name, $(if ($body['remove']) { 'unsilenced' } else { 'silenced' }))
+                Write-DashboardLog -Message ('Protection alerts for {0} on {1} {2}.' -f $collection, $name, $(if ($body['remove'] -eq $true) { 'unsilenced' } else { 'silenced' }))
                 Send-HttpResponse -Context $Context -ContentType $json -Body ($result | ConvertTo-Json -Depth 3 -Compress)
             }
             '/api/events' {

@@ -1367,6 +1367,27 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $silenceScen
         Assert-That -Condition ($r.StatusCode -eq 200 -and $null -ne (Get-CollectionSilence)) -Message "Silencing volcoll-2 again answered $($r.StatusCode): $($r.Content)"
         $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; remove = $true }
         Assert-That -Condition ($r.StatusCode -eq 200 -and $null -eq (Get-CollectionSilence)) -Message "Unsilencing volcoll-2 answered $($r.StatusCode) and left it $(if ($null -eq (Get-CollectionSilence)) { 'unsilenced' } else { 'silenced' }): $($r.Content)"
+        $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
+        Stop-FixtureDashboard -Dashboard $dashboard
+
+        # -NotifyLevel Critical: a silenced collection's recovery from a warning (which that level never emails) sends
+        # nothing; its recovery from a critical held back by the silence sends Cleared.
+        $criticalWork = Join-Path -Path $silenceWork -ChildPath 'critical'
+        $null = New-Item -Path $criticalWork -ItemType Directory
+        $silenceScenario.Faults = @()
+        Start-FixtureDashboard -Work $criticalWork -Scenarios @($silenceScenario) -Arguments "$mailArguments -NotifyLevel Critical"
+        Wait-FirstCollection
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move' }
+        Assert-That -Condition ($r.StatusCode -eq 200) -Message "Silencing volcoll-2 at -NotifyLevel Critical answered $($r.StatusCode): $($r.Content)"
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced at -NotifyLevel Critical' -Steps @(
+            @{ Faults = @('replbehind'); Change = $null }
+            @{ Faults = @(); Change = $null }
+        )
+        $r = Send-Silence -Body @{ array = $array; collection = 'volcoll-2'; reason = 'Partner move' }
+        Test-ProtectionAlertStep -Relay $relay -Scenario $silenceScenario -Label 'Silenced at -NotifyLevel Critical, through critical' -Steps @(
+            @{ Faults = @('replcritical'); Change = $null }
+            @{ Faults = @(); Change = 'Cleared'; Text = 'volcoll-2: Critical -> On time'; Lag = '\d+[mh]' }
+        )
 
         $errors += @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match '\sERROR\s' })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The silence runs' dashboards logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"

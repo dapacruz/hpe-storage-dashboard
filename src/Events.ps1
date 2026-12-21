@@ -104,14 +104,18 @@ function Add-NotificationEvent {
         $n = $script:notify
         if ($null -eq $n -or $Entry.kind -notin $n.Kinds) { return }
         $now = Get-Date
-        # A silenced volume collection's problems aren't emailed (its recovery is, Test-RecoveryNews).
-        if ($Entry.kind -eq 'protection' -and $Entry.level -in 'crit', 'warn' -and
-            $null -ne (Get-Silence -Array $Entry.array -Kind 'protection' -Subject $Entry.subject)) { return }
         switch ($Entry.level) {
             'crit' { }
             'warn' { if ($n.Critical) { return } }
             'ok' { if (-not (Test-RecoveryNews -Entry $Entry -Now $now)) { return } }
             default { return }
+        }
+        # A silenced volume collection's problems aren't emailed, but count as emailed (Register-EmailedEvent), so its
+        # recovery is: one the level would have emailed but for the silence.
+        if ($Entry.kind -eq 'protection' -and $Entry.level -ne 'ok' -and
+            $null -ne (Get-Silence -Array $Entry.array -Kind 'protection' -Subject $Entry.subject)) {
+            Register-EmailedEvent -Entry $Entry -Now $now
+            return
         }
         $key = '{0}|{1}' -f $Entry.array, $Entry.text
         if ($NotifyRepeatMinutes -gt 0 -and $n.Recent.ContainsKey($key) -and ($now - $n.Recent[$key]).TotalMinutes -lt $NotifyRepeatMinutes) { return }
@@ -132,13 +136,12 @@ function Add-NotificationEvent {
 }
 
 # Whether a Cleared event is news: someone was emailed about the problem. A volume collection's recovery is news
-# whenever its problem was emailed (docs/adr/0001), or it is silenced (its problem wasn't emailed because of that);
-# an array's other recoveries only within 24 hours.
+# whenever its problem was emailed, or would have been but for a silence (docs/adr/0001); an array's other recoveries
+# only within 24 hours.
 function Test-RecoveryNews {
     param($Entry, [datetime]$Now)
     if ($Entry.kind -eq 'protection') {
-        return $script:protectionAlerts.emailed.ContainsKey((Get-CollectionKey -Array $Entry.array -Name $Entry.subject)) -or
-            $null -ne (Get-Silence -Array $Entry.array -Kind 'protection' -Subject $Entry.subject)
+        return $script:protectionAlerts.emailed.ContainsKey((Get-CollectionKey -Array $Entry.array -Name $Entry.subject))
     }
     $notified = $script:notify.Notified
     $notified.ContainsKey($Entry.array) -and ($Now - $notified[$Entry.array]).TotalHours -le 24
@@ -583,11 +586,13 @@ function Update-ProtectionEvent {
         $new = Get-ProtectionAlertLevel -Level $c.level
         if (-not $levels.ContainsKey($key) -or $levels[$key] -ne $new) { $levels[$key] = $new; $script:eventsDirty = $true }
         $changed = $null -ne $old -and $old -ne $new
+        $expired = $false
         $silence = Get-Silence -Array $c.array -Kind 'protection' -Subject $c.name
         if ($null -ne $silence -and $new -ne 'ok' -and $silence.until -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) {
             # Expired while still a problem: ended before the event, so the event is emailed.
             $null = Remove-Silence -Array $c.array -Subject $c.name -Why expired -NoRecord
             $silence = $null
+            $expired = $true
             if (-not $changed) {
                 Add-DashboardEvent -Array $c.array -Kind protection -Level (ConvertTo-EventLevel -Severity $new) `
                     -Text ('{0}: silence expired, still {1}{2}' -f $c.name, $levelName[$new], (& $reasonText $c $new)) `
@@ -596,7 +601,7 @@ function Update-ProtectionEvent {
         }
         if ($changed) {
             Add-DashboardEvent -Array $c.array -Kind protection -Level $(if ($new -eq 'ok') { 'ok' } else { ConvertTo-EventLevel -Severity $new }) `
-                -Text ('{0}: {1} -> {2}{3}' -f $c.name, $levelName[$old], $levelName[$new], (& $reasonText $c $new)) `
+                -Text ('{0}: {1} -> {2}{3}{4}' -f $c.name, $levelName[$old], $levelName[$new], (& $reasonText $c $new), $(if ($expired) { ' (silence expired)' } else { '' })) `
                 -Subject $c.name -Detail (& $detailText $c) -NoNotify:($baselineArrays.Contains([string]$c.array))
         }
         # Back on time: the silence ends (after its Cleared, which it made news), as does one that ran out while on time.
