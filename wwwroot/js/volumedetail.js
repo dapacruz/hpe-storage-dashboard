@@ -6,7 +6,7 @@ import { durationText, el, iopsText, latText, onOff, qdOf, qdText, rate, size, s
 import { state } from './state.js';
 import { COLUMNS, volEncryption, volFree, volFreePct, volFreeSev, volProtection, volReplication, volStale, volUsed } from './columns.js';
 import { closeDetails, renderRows, rowAnim, showArray, untilLoaded } from './table.js';
-import { dcard, kv, perfSeriesCard } from './detail.js';
+import { bigChart, dcard, kv, perfSeriesCard } from './detail.js';
 
 // The server's key for a volume (Get-VolumeKey in Volumes.ps1).
 export const volumeKey = v => `${v.Array}|${v.Name}`;
@@ -126,6 +126,15 @@ export function volumeDetailRow(v) {
     fill.style.width = Math.min(100, Math.max(0, 100 - fp)) + '%';
     bar.append(fill);
     cap.append(bar);
+  }
+  // Used space over time, like an array's: the table's sparkline, larger. Its points are offsets from the start
+  // of the kept history, so they're anchored to end at the latest reading for the date labels.
+  const ut = v.UsedTrend;
+  if (ut) {
+    const last = ut.Points[ut.Points.length - 1][0];
+    const end = v.At ? v.At / 1000 : Date.now() / 1000;
+    const chart = bigChart(ut.Points.map(([t, b]) => [t - last + end, b]));
+    if (chart) cap.append(el('div', 'sub', 'Volume usage over time'), chart);
   }
   const free = volFree(v);
   const used = volUsed(v);
