@@ -656,12 +656,69 @@ function Get-SummaryEstate {
     [ordered]@{ provisioning = $provisioning; snapshots = $snapshots; idle = $idle; drives = $drives; firmware = $firmware }
 }
 
+# The sections an executive summary can leave out (-SummaryHide; the Sections list on the summary page and in
+# Executive Summaries). Hiding one removes it from the page, the Word document, the PDF and the email, and from
+# whatever else is derived from it (key findings, the fleet's needs attention list, status grid, tiles and month over
+# month). The dashboard's own views are not affected.
+$SummarySections = @(
+    [ordered]@{ key = 'Capacity'; label = 'Capacity'; detail = 'Used and free space, growth and runway (summary and fleet charts), and the findings on thin provisioning, snapshot overhead and idle volumes' }
+    [ordered]@{ key = 'Performance'; label = 'Performance'; detail = 'IOPS, throughput, latency, queue depth, spikes and controller CPU' }
+    [ordered]@{ key = 'SpaceSavings'; label = 'Space savings'; detail = 'Data reduction: section 3, its tiles and charts' }
+    [ordered]@{ key = 'Protection'; label = 'Data protection'; detail = 'Snapshots and replication: section 4, its charts, its findings, and the fleet grid column, attention items and unprotected-data trend' }
+    [ordered]@{ key = 'SupportCases'; label = 'Support cases'; detail = 'Section 2, the tile, and the fleet count' }
+    [ordered]@{ key = 'Recommendation'; label = 'Recommendation'; detail = 'The recommendation tile, the fleet Action column, and the InfoSight recommendation text' }
+    [ordered]@{ key = 'KeyFindings'; label = 'Key findings'; detail = 'The list of findings under the tiles' }
+    [ordered]@{ key = 'Appendix'; label = 'Appendix charts'; detail = 'The chart pages after each array summary' }
+    [ordered]@{ key = 'MonthOverMonth'; label = 'Month over month'; detail = 'The fleet overview''s comparison with a month earlier' }
+    [ordered]@{ key = 'NeedsAttention'; label = 'Needs attention'; detail = 'The fleet overview''s list of what to act on, and its tile' }
+    [ordered]@{ key = 'NimbleOS'; label = 'NimbleOS versions'; detail = 'Versions in use, updates offered, and the findings about them' }
+    [ordered]@{ key = 'Health'; label = 'Array health'; detail = 'Alarms, hardware and drive problems (findings, and the fleet grid column and attention items)' }
+)
+
+# A list of section keys (an array, or one comma-separated string) as the known keys in their canonical spelling,
+# without repeats. -Strict throws on one it doesn't know (a parameter); otherwise it's ignored (a link).
+function ConvertTo-SummaryHide {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([AllowNull()] [string[]]$Value, [switch]$Strict)
+    $known = @($SummarySections | ForEach-Object -Process { $_.key })
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($word in @($Value | ForEach-Object -Process { $_ -split '[,;\s]+' } | Where-Object -FilterScript { $_ })) {
+        $key = $known | Where-Object -FilterScript { $_ -eq $word } | Select-Object -First 1
+        if ($null -eq $key) {
+            if ($Strict) { throw "-SummaryHide: unknown section '$word'. Use $($known -join ', ')." }
+            continue
+        }
+        if (-not $out.Contains($key)) { $out.Add($key) }
+    }
+    , $out.ToArray()
+}
+
+$SummaryHideDefault = ConvertTo-SummaryHide -Value $SummaryHide -Strict
+if ($SummaryHideDefault.Count) { Write-DashboardLog -Message "Executive summaries leave out: $($SummaryHideDefault -join ', ')." }
+
+# The sections to hide for a request: the one it names (hide=Protection,Health; an empty hide= shows everything), else
+# the -SummaryHide default.
+function Resolve-SummaryHide {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    # Untyped: a [string] parameter would turn a missing hide into an empty one (everything shown).
+    param([AllowNull()] $Query)
+    if ($null -eq $Query) { return , $script:SummaryHideDefault }
+    ConvertTo-SummaryHide -Value ([string]$Query)
+}
+
 # Everything an array's executive summary shows, as one ordered dictionary (the /api/summary JSON, and the input to
 # the Word document and the email). $null when the array isn't in the inventory.
 function Get-ExecutiveSummary {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Name)
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Name,
+        # Sections to leave out (ConvertTo-SummaryHide); the -SummaryHide default when not given.
+        [string[]]$Hide
+    )
+    $Hide = if ($PSBoundParameters.ContainsKey('Hide')) { ConvertTo-SummaryHide -Value $Hide } else { $script:SummaryHideDefault }
 
     $item = $inventory | Where-Object -FilterScript { $_.Name -eq $Name } | Select-Object -First 1
     if ($null -eq $item) { return $null }
@@ -818,6 +875,7 @@ function Get-ExecutiveSummary {
         stale          = $null -ne $row -and $row.Status -ne 'Up'
         generatedAt    = (Get-Date).ToString('o')
         collectedAt    = & $field 'LastSuccessAt'
+        hide           = $Hide
         capacity       = $capacity
         savings        = $savings
         performance    = $perf
@@ -831,7 +889,7 @@ function Get-ExecutiveSummary {
         concerns       = [ordered]@{ capacity = $capacityConcern; performance = $perfConcern }
     }
     $summary['findings']        = @(Get-SummaryFinding -Summary $summary)
-    $summary['protectionNotes'] = @(Get-SummaryProtectionNote -Summary $summary)
+    $summary['protectionNotes'] = @(if ('Protection' -notin $Hide) { Get-SummaryProtectionNote -Summary $summary })
     $summary
 }
 
@@ -887,9 +945,12 @@ function Get-SummaryFinding {
 
     $s = $Summary; $sv = $s.savings; $cap = $s.capacity; $perf = $s.performance; $prot = $s.protection
     $notes = $s.notes
+    # What the summary leaves out (-SummaryHide) has no finding either.
+    $hide = @($s.hide)
+    $show = { param([string]$Section) $Section -notin $hide }
 
     # Efficiency
-    if ($sv.available -and $null -ne $sv.ratio) {
+    if ((& $show 'SpaceSavings') -and $sv.available -and $null -ne $sv.ratio) {
         $grade = if ($sv.ratio -ge 1.5) { 'good' } elseif ($sv.ratio -ge 1.2) { 'moderate' } else { 'low' }
         $text = 'Compression and deduplication reduce {0} of data to {1} on disk, a {2}x reduction.' -f
             (Format-SummarySize -Bytes $sv.preBytes -Short), (Format-SummarySize -Bytes $sv.postBytes -Short), (Format-SummaryNumber -Value $sv.ratio -Decimals 2)
@@ -906,14 +967,19 @@ function Get-SummaryFinding {
         [ordered]@{ lead = "Storage efficiency is $grade."; text = $text }
     }
 
-    # Capacity and performance
-    if ($null -ne $cap.usedPct) {
-        $lead = switch ('{0}{1}' -f [int]$s.concerns.capacity, [int]$s.concerns.performance) {
-            '10' { 'Capacity is the constraint, not performance.' }
-            '11' { 'Capacity and performance both need attention.' }
-            '01' { 'Performance needs attention; capacity is fine.' }
-            default { 'Capacity and performance are healthy.' }
+    # Capacity and performance (one finding; with one of them left out, about the other)
+    $showCap = & $show 'Capacity'; $showPerf = & $show 'Performance'
+    if ($null -ne $cap.usedPct -and ($showCap -or $showPerf)) {
+        $lead = if ($showCap -and $showPerf) {
+            switch ('{0}{1}' -f [int]$s.concerns.capacity, [int]$s.concerns.performance) {
+                '10' { 'Capacity is the constraint, not performance.' }
+                '11' { 'Capacity and performance both need attention.' }
+                '01' { 'Performance needs attention; capacity is fine.' }
+                default { 'Capacity and performance are healthy.' }
+            }
         }
+        elseif ($showCap) { if ($s.concerns.capacity) { 'Capacity needs attention.' } else { 'Capacity is healthy.' } }
+        else { if ($s.concerns.performance) { 'Performance needs attention.' } else { 'Performance is healthy.' } }
         $trend = switch ($cap.state) {
             'growing' {
                 if ($null -ne $cap.daysToFull -and $cap.daysToFull -le 0) { 'and already full' }
@@ -926,31 +992,35 @@ function Get-SummaryFinding {
             'flat' { 'and not growing over the last {0} days' -f $cap.windowDays }
             default { 'with too little history yet for a growth trend' }
         }
-        $text = '{0} is about {1}% full {2}' -f $s.group, [math]::Round($cap.usedPct), $trend
         $perfBits = @()
-        if ($null -ne $perf.avgLatencyUs) {
+        if ($showPerf -and $null -ne $perf.avgLatencyUs) {
             $perfBits += 'average latency on {0} over the {1} is {2} at {3} IOPS' -f $perf.window, (Format-SummaryPeriod $perf.days),
                 (Format-SummaryLatency $perf.avgLatencyUs), (Format-SummaryNumber -Value $perf.avgIops)
         }
-        if ($null -ne $notes.cpuPercent) { $perfBits += 'controller CPU sits at about {0}%' -f [math]::Round($notes.cpuPercent) }
-        if ($perfBits.Count) { $text += ', while ' + (Join-SummaryList $perfBits) }
-        $text += '.'
-        if ($perf.spikes -gt 0) {
+        if ($showPerf -and $null -ne $notes.cpuPercent) { $perfBits += 'controller CPU sits at about {0}%' -f [math]::Round($notes.cpuPercent) }
+        if ($showCap) {
+            $text = '{0} is about {1}% full {2}' -f $s.group, [math]::Round($cap.usedPct), $trend
+            if ($perfBits.Count) { $text += ', while ' + (Join-SummaryList $perfBits) }
+            $text += '.'
+        }
+        elseif ($perfBits.Count) { $t = Join-SummaryList $perfBits; $text = $t.Substring(0, 1).ToUpper() + $t.Substring(1) + '.' }
+        else { $text = '' }
+        if ($showPerf -and $perf.spikes -gt 0) {
             $text += ' {0} performance spike{1} recorded in the {2}.' -f $perf.spikes, $(if ($perf.spikes -ne 1) { 's were' } else { ' was' }), (Format-SummaryPeriod $perf.spikeDays)
         }
-        if (-not $s.recommendation.derived) {
+        if ((& $show 'Recommendation') -and -not $s.recommendation.derived) {
             $advice = $s.recommendation.headline
             if ($s.recommendation.detail) { $advice += " ($($s.recommendation.detail))" }
             $text += " InfoSight recommends: $advice."
         }
-        [ordered]@{ lead = $lead; text = $text }
+        [ordered]@{ lead = $lead; text = $text.TrimStart() }
     }
 
     $est = $s.estate
 
     # Thin provisioning
     $tp = $est.provisioning
-    if ($tp.available) {
+    if ((& $show 'Capacity') -and $tp.available) {
         $x = { param($v) '{0}x' -f (Format-SummaryNumber -Value $v -Decimals 1) }
         $text = 'Volumes are provisioned at {0} on {1} of capacity' -f (Format-SummarySize -Bytes $tp.provisionedBytes -Short), (Format-SummarySize -Bytes $tp.capacityBytes -Short)
         if ($tp.overcommit -le 1) {
@@ -974,7 +1044,7 @@ function Get-SummaryFinding {
 
     # Snapshot overhead
     $sn = $est.snapshots
-    if ($sn.available) {
+    if ((& $show 'Capacity') -and $sn.available) {
         $lead = if ($sn.pct -ge 40) { 'Snapshots use a large share of capacity.' } elseif ($sn.pct -ge 15) { 'Snapshots use a moderate share of capacity.' } else { 'Snapshot overhead is low.' }
         # Both are after compression but before deduplication, so together they can exceed the used capacity.
         $text = 'Snapshots are {0}% of the data the array stores: {1} of snapshot data against {2} of volume data (after compression, before deduplication).' -f
@@ -987,7 +1057,7 @@ function Get-SummaryFinding {
     }
 
     # Protection
-    if ($prot.available) {
+    if ((& $show 'Protection') -and $prot.available) {
         $all = $prot.all
         $fi = Get-SummaryTopColumn -Shares $all.freq; $ri = Get-SummaryTopColumn -Shares $all.retain
         if ($fi -ge 0 -and $ri -ge 0) {
@@ -1036,14 +1106,14 @@ function Get-SummaryFinding {
             }
         }
     }
-    elseif ($prot.reason) {
+    elseif ((& $show 'Protection') -and $prot.reason) {
         $lead = if ($null -ne (Get-FieldValue -Object $prot -Name 'excluded')) { 'No data of its own to protect.' } else { 'Data protection not available.' }
         [ordered]@{ lead = $lead; text = $prot.reason }
     }
 
     # Volumes no host is connected to
     $idle = $est.idle
-    if ($idle.available -and ($idle.count -gt 0 -or $idle.offline -gt 0)) {
+    if ((& $show 'Capacity') -and $idle.available -and ($idle.count -gt 0 -or $idle.offline -gt 0)) {
         if ($idle.count -gt 0) {
             $names = @($idle.top | ForEach-Object -Process { '{0} ({1})' -f $_.name, (Format-SummarySize -Bytes $_.usedBytes -Short) })
             if ($idle.count -eq 1) {
@@ -1066,7 +1136,7 @@ function Get-SummaryFinding {
 
     # Drives
     $dr = $est.drives
-    if ($dr.available) {
+    if ((& $show 'Health') -and $dr.available) {
         $wear = if ($null -ne $dr.minSsdLife) { 'the most-worn SSD reports a wear level of {0} (100 = new)' -f $dr.minSsdLife } else { '' }
         if ($dr.rebuilding -gt 0 -or $dr.problems.Count -gt 0) {
             $bits = @()
@@ -1082,7 +1152,7 @@ function Get-SummaryFinding {
 
     # NimbleOS version
     $fw = $est.firmware
-    if ($fw.available -and ($fw.source -eq 'array' -or $fw.fleet -gt 1 -or $fw.mixedMembers.Count)) {
+    if ((& $show 'NimbleOS') -and $fw.available -and ($fw.source -eq 'array' -or $fw.fleet -gt 1 -or $fw.mixedMembers.Count)) {
         $mine = (ConvertTo-SummaryVersion $fw.version).ToString()
         if ($fw.mixedMembers.Count) {
             [ordered]@{ lead = 'Group members run different NimbleOS versions.'; text = '{0}. Finish the upgrade so every member runs the same release.' -f (Join-SummaryList $fw.mixedMembers) }
@@ -1114,7 +1184,7 @@ function Get-SummaryFinding {
     # Array health
     # (drive problems are in the drive finding when there is one)
     $hardware = @(if ($dr.available) { $s.hardware | Where-Object -FilterScript { $_ -notlike 'Disk *' } } else { $s.hardware })
-    if ($s.alarms.count -gt 0 -or $hardware.Count -gt 0) {
+    if ((& $show 'Health') -and ($s.alarms.count -gt 0 -or $hardware.Count -gt 0)) {
         $bits = @()
         if ($s.alarms.count) { $bits += '{0} unacknowledged alarm{1}{2}' -f $s.alarms.count, $(if ($s.alarms.count -ne 1) { 's' } else { '' }), $(if ($s.alarms.critical) { " ($($s.alarms.critical) critical)" } else { '' }) }
         if ($hardware.Count) { $bits += '{0} hardware problem{1} ({2})' -f $hardware.Count, $(if ($hardware.Count -ne 1) { 's' } else { '' }), (($hardware | Select-Object -First 3) -join '; ') }
@@ -1123,7 +1193,7 @@ function Get-SummaryFinding {
 
     # Support cases (typed in); none is left to section 2 rather than repeated here.
     $support = $s.support
-    if ($support.cases -gt 0) {
+    if ((& $show 'SupportCases') -and $support.cases -gt 0) {
         [ordered]@{ lead = $support.defaultText; text = if ($support.custom -and $support.text -ne $support.defaultText) { $support.text -replace '\s*\n\s*', ' ' } else { $null } }
     }
 
@@ -1246,22 +1316,27 @@ function Get-SummaryMailStatus {
         sending    = $null -ne $script:summaryMail.Pending
         last       = $script:summaryMail.Last
         schedule   = Get-SummaryScheduleStatus
+        # The sections that can be left out, and the server's default (-SummaryHide).
+        sections   = $SummarySections
+        hide       = $script:SummaryHideDefault
     }
 }
 
 # The address the browser loads summary pages from: this server, on the name it listens on. -Fleet: the fleet
 # summary with every array's summary after it (one document).
 function Get-SummaryPageUrl {
-    param([string]$Name, [switch]$Fleet)
+    param([string]$Name, [switch]$Fleet, [string[]]$Hide)
     $hostName = if ($ListenAddress -in '+', '*', '0.0.0.0', '') { 'localhost' } else { $ListenAddress }
-    if ($Fleet) { return 'http://{0}:{1}/summary.html?fleet=1&all=1' -f $hostName, $Port }
-    'http://{0}:{1}/summary.html?array={2}' -f $hostName, $Port, [uri]::EscapeDataString($Name)
+    # hide= always says which sections to leave out (empty: none), so the page never falls back to a browser's choice.
+    $hideQuery = '&hide=' + (@($Hide) -join ',')
+    if ($Fleet) { return 'http://{0}:{1}/summary.html?fleet=1&all=1{2}' -f $hostName, $Port, $hideQuery }
+    'http://{0}:{1}/summary.html?array={2}{3}' -f $hostName, $Port, [uri]::EscapeDataString($Name), $hideQuery
 }
 
 # Starts a headless browser printing one summary page (an array's, or with -Fleet the fleet's) to a PDF file;
 # returns the process.
 function Invoke-SummaryPdf {
-    param([string]$Name, [string]$Path, [string]$ProfileDir, [switch]$Fleet)
+    param([string]$Name, [string]$Path, [string]$ProfileDir, [switch]$Fleet, [string[]]$Hide)
     $info = [System.Diagnostics.ProcessStartInfo]::new($script:summaryBrowser)
     foreach ($arg in @(
             '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
@@ -1271,7 +1346,7 @@ function Invoke-SummaryPdf {
             # Wait for the page's data to load and draw before printing; no browser header or footer.
             '--virtual-time-budget=20000', '--run-all-compositor-stages-before-draw',
             '--no-pdf-header-footer', '--print-to-pdf-no-header', "--print-to-pdf=$Path",
-            (Get-SummaryPageUrl -Name $Name -Fleet:$Fleet))) { $info.ArgumentList.Add($arg) }
+            (Get-SummaryPageUrl -Name $Name -Fleet:$Fleet -Hide $Hide))) { $info.ArgumentList.Add($arg) }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -1292,8 +1367,11 @@ function Send-SummaryEmail {
         [string]$To,
         [ValidateSet('docx', 'pdf')] [string]$Format = 'docx',
         [string]$Scheduled,    # the month ("2026-12") when this is the monthly email
-        [switch]$Fleet
+        [switch]$Fleet,
+        # Sections to leave out (ConvertTo-SummaryHide); the -SummaryHide default when not given.
+        [string[]]$Hide
     )
+    $Hide = if ($PSBoundParameters.ContainsKey('Hide')) { ConvertTo-SummaryHide -Value $Hide } else { $script:SummaryHideDefault }
 
     $n = $script:notify
     if ($null -eq $n) { throw (Get-SummaryMailStatus).why }
@@ -1304,7 +1382,7 @@ function Send-SummaryEmail {
     foreach ($address in $recipients) {
         try { [void][System.Net.Mail.MailAddress]::new($address) } catch { throw "'$address' is not a valid email address." }
     }
-    $summaries = @(foreach ($name in $Names) { $s = Get-ExecutiveSummary -Name $name; if ($null -ne $s) { $s } })
+    $summaries = @(foreach ($name in $Names) { $s = Get-ExecutiveSummary -Name $name -Hide $Hide; if ($null -ne $s) { $s } })
     if ($summaries.Count -eq 0) { throw 'None of those arrays are in the dashboard.' }
     if ($Fleet) { $summaries = @($summaries | Sort-Object -Property { $_.group }) }
     if (-not $PSCmdlet.ShouldProcess(($recipients -join ', '), $(if ($Fleet) { 'Email the fleet executive summary' } else { "Email $($summaries.Count) executive summaries" }))) { return }
@@ -1312,7 +1390,7 @@ function Send-SummaryEmail {
     $pending = [pscustomobject]@{
         Format = $Format; Summaries = $summaries; Arrays = @($summaries.group); To = $recipients; Started = Get-Date
         Files = $null; Folder = $null; Task = $null; Client = $null; Message = $null; Scheduled = $Scheduled
-        Fleet = $(if ($Fleet) { Get-FleetExecutiveSummary -Summaries $summaries } else { $null })
+        Fleet = $(if ($Fleet) { Get-FleetExecutiveSummary -Summaries $summaries -Hide $Hide } else { $null })
     }
     if ($Format -eq 'pdf') {
         $pending.Folder = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('hpe-summary-' + [guid]::NewGuid().ToString('N'))
@@ -1321,14 +1399,14 @@ function Send-SummaryEmail {
             $i = 0
             $pending.Files = if ($Fleet) {
                 $path = Join-Path -Path $pending.Folder -ChildPath 'fleet.pdf'
-                @([pscustomobject]@{ Summary = $null; Path = $path; Process = Invoke-SummaryPdf -Fleet -Path $path -ProfileDir (Join-Path -Path $pending.Folder -ChildPath 'profile') })
+                @([pscustomobject]@{ Summary = $null; Path = $path; Process = Invoke-SummaryPdf -Fleet -Hide $Hide -Path $path -ProfileDir (Join-Path -Path $pending.Folder -ChildPath 'profile') })
             }
             else { @(foreach ($s in $summaries) {
                     $i++
                     $path = Join-Path -Path $pending.Folder -ChildPath "summary$i.pdf"
                     [pscustomobject]@{
                         Summary = $s; Path = $path
-                        Process = Invoke-SummaryPdf -Name $s.array -Path $path -ProfileDir (Join-Path -Path $pending.Folder -ChildPath "profile$i")
+                        Process = Invoke-SummaryPdf -Name $s.array -Hide $Hide -Path $path -ProfileDir (Join-Path -Path $pending.Folder -ChildPath "profile$i")
                     }
                 }) }
         }
@@ -1358,16 +1436,20 @@ function Invoke-SummaryMailSend {
     $html = [System.Text.StringBuilder]::new()
     $text = [System.Text.StringBuilder]::new()
     $fleet = $Pending.Fleet
+    # What the summaries leave out (-SummaryHide) is left out of the email body too.
+    $hide = @($summaries[0].hide)
     [void]$html.Append('<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933">')
     if ($fleet) {
         $intro = 'The fleet executive summary for {0} array{1} is attached as one {2} document: the fleet overview, then each array''s summary.' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what
         [void]$html.Append(('<p style="margin:0 0 12px">{0}</p>' -f (& $enc $intro)))
         [void]$text.AppendLine($intro).AppendLine()
         # What needs attention, as on the summary's first page.
-        $items = @($fleet.attention.items)
-        $head = if ($items.Count) { 'Needs attention: {0} to act on now, {1} to plan' -f $fleet.attention.now, $fleet.attention.plan } else { 'Nothing needs attention.' }
-        [void]$html.Append(('<p style="margin:0 0 6px"><b>{0}</b></p>' -f (& $enc $head)))
-        [void]$text.AppendLine($head)
+        $items = if ('NeedsAttention' -in $hide) { @() } else { @($fleet.attention.items) }
+        $head = if ('NeedsAttention' -in $hide) { $null } elseif ($items.Count) { 'Needs attention: {0} to act on now, {1} to plan' -f $fleet.attention.now, $fleet.attention.plan } else { 'Nothing needs attention.' }
+        if ($head) {
+            [void]$html.Append(('<p style="margin:0 0 6px"><b>{0}</b></p>' -f (& $enc $head)))
+            [void]$text.AppendLine($head)
+        }
         if ($items.Count) {
             [void]$html.Append('<ul style="margin:0;padding-left:20px">')
             foreach ($a in $items) {
@@ -1386,8 +1468,15 @@ function Invoke-SummaryMailSend {
         [void]$html.Append(('<p style="margin:0 0 12px">Executive summaries for {0} array{1} are attached as {2} documents.</p>' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what))
         [void]$text.AppendLine("Executive summaries for $($summaries.Count) array(s) are attached as $what documents.").AppendLine()
     }
+    # The table's columns: the array, then what isn't left out.
+    $columns = @(
+        if ('Capacity' -notin $hide) { 'Used' }
+        if ('SpaceSavings' -notin $hide) { 'Data reduction' }
+        if ('Recommendation' -notin $hide) { 'Recommendation' }
+        if ('Protection' -notin $hide) { 'Protection' }
+    )
     [void]$html.Append('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px">')
-    [void]$html.Append('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th><th>Used</th><th>Data reduction</th><th>Recommendation</th><th>Protection</th></tr>')
+    [void]$html.Append(('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th>{0}</tr>' -f (($columns | ForEach-Object -Process { "<th>$_</th>" }) -join '')))
     $message = [System.Net.Mail.MailMessage]::new()
     try {
         if ($fleet) {
@@ -1407,10 +1496,11 @@ function Invoke-SummaryMailSend {
             $dr   = if ($s.savings.available -and $s.savings.ratio) { '{0}x' -f (Format-SummaryNumber -Value $s.savings.ratio -Decimals 2) } else { '—' }
             $rec  = $s.recommendation.headline + $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' })
             # Protection as the fleet grid gives it: the worse of unprotected data and the worst volume collection.
-            $prot = (Get-FleetProtectionStatus -Summary $s).text
-            [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
-                (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $prot)))
-            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, protection {4}' -f $s.group, $used, $dr, $rec, $prot))
+            $prot = if ('Protection' -notin $hide) { (Get-FleetProtectionStatus -Summary $s).text }
+            $values = [ordered]@{ 'Used' = $used; 'Data reduction' = $dr; 'Recommendation' = $rec; 'Protection' = $prot }
+            [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td>{1}</tr>' -f
+                (& $enc $s.group), (($columns | ForEach-Object -Process { '<td>{0}</td>' -f (& $enc $values[$_]) }) -join '')))
+            [void]$text.AppendLine(($s.group + $(if ($columns.Count) { ': ' + (($columns | ForEach-Object -Process { '{0} {1}' -f $_.ToLowerInvariant(), $values[$_] }) -join ', ') } else { '' })))
             if ($fleet) { continue }
             if ($Pending.Format -eq 'pdf') {
                 $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[$i].Path)

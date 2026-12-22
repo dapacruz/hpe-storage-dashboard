@@ -30,10 +30,19 @@
   <span class="grow"></span>
   <button type="button" id="editBtn" class="ghost" aria-expanded="false" aria-controls="notes"
           title="Type in what the arrays can't report: support cases, InfoSight's recommendation, controller CPU, extra findings">Edit notes</button>
+  <button type="button" id="sectionsBtn" class="ghost" aria-expanded="false" aria-controls="sectionsPanel"
+          title="Choose which sections the summary shows (also in the Word document, PDF and email)">Sections</button>
   <button type="button" id="schemeBtn" class="ghost">Dark</button>
   <button type="button" id="printBtn" class="ghost" title="Print, or save as PDF from the print dialog">Print / PDF</button>
   <a id="docxLink" class="btn ghost" href="#" title="Download this summary as a Word document">Word (.docx)</a>
   <button type="button" id="mailBtn" aria-expanded="false" aria-controls="mailForm" title="Email this summary as a PDF or Word document">Email…</button>
+</div>
+
+<div class="panel sections" id="sectionsPanel" hidden>
+  <p class="hint">Untick what to leave out of this summary, its Word document, PDF and email, and from the findings, needs attention list, grid, tiles and month over month that draw on it.
+    The dashboard itself still shows everything. Kept in this browser. <span id="sectionsDefault"></span></p>
+  <div class="secboxes" id="sectionBoxes"></div>
+  <button type="button" id="sectionsReset" class="ghost" hidden title="Forget this browser's choice and follow the server's -SummaryHide">Use the server's default</button>
 </div>
 
 <form class="panel" id="mailForm" hidden>

@@ -756,6 +756,24 @@ try {
     $withArrays = Get-Api -Path '/api/summary/fleet?arrays=1'
     Assert-That -Condition (@($withArrays.summaries).Count -eq $arrayCount) -Message "/api/summary/fleet?arrays=1 has $(@($withArrays.summaries).Count) array summaries, expected $arrayCount"
 
+    # Sections left out (hide=): what is derived from them goes too (attention items and their counts, tiles, grid
+    # figures, month over month rows, the legend, key findings); nothing is left out by default or with an empty hide=.
+    Assert-That -Condition (@($fleet.hide).Count -eq 0) -Message "The fleet summary leaves out $(@($fleet.hide) -join ', ') without -SummaryHide"
+    $hidden = Get-Api -Path '/api/summary/fleet?hide=Protection,SupportCases,nonsense'
+    Assert-That -Condition ((@($hidden.hide) -join ',') -eq 'Protection,SupportCases') -Message "hide=Protection,SupportCases,nonsense gave '$(@($hidden.hide) -join ',')'"
+    Assert-That -Condition (-not @($hidden.attention.items | Where-Object -FilterScript { $_.area -eq 'protection' })) -Message 'A hidden Protection still has attention items in the fleet summary'
+    $shownItems = @($fleet.attention.items | Where-Object -FilterScript { $_.area -ne 'protection' })
+    Assert-That -Condition (@($hidden.attention.items).Count -eq $shownItems.Count -and $hidden.attention.now -eq @($shownItems | Where-Object -FilterScript { $_.level -eq 'crit' }).Count) -Message "Hiding Protection leaves $(@($hidden.attention.items).Count) attention items ($($hidden.attention.now) now), expected $($shownItems.Count)"
+    Assert-That -Condition (@($hidden.tiles).Count -eq 3 -and -not @($hidden.tiles | Where-Object -FilterScript { $_.label -eq 'Open support cases' })) -Message 'Hiding SupportCases leaves its tile in the fleet summary'
+    Assert-That -Condition (-not @($hidden.changeRows | Where-Object -FilterScript { $_.label -in 'Unprotected data', 'Open support cases', 'Items to act on now', 'Items to plan' }) -and @($hidden.changeRows).Count -ge 5) -Message "Month over month after hiding Protection and SupportCases: $(@($hidden.changeRows.label) -join ', ')"
+    Assert-That -Condition ($hidden.legend -notmatch 'Protection:' -and $fleet.legend -match 'Protection:') -Message 'The fleet legend doesn''t follow the sections shown'
+    $none = Get-Api -Path '/api/summary/fleet?hide='
+    Assert-That -Condition (@($none.hide).Count -eq 0 -and @($none.tiles).Count -eq 4) -Message 'An empty hide= leaves something out of the fleet summary'
+    $hiddenArray = Get-Api -Path "/api/summary?array=$([uri]::EscapeDataString($noteTarget))&hide=Protection,Capacity"
+    Assert-That -Condition (@($hiddenArray.protectionNotes).Count -eq 0 -and -not @($hiddenArray.findings | Where-Object -FilterScript { $_.lead -match 'snapshotted|coverage|replicated|capacity|Capacity' })) -Message "An array summary with Protection and Capacity hidden still has their findings: $(@($hiddenArray.findings.lead) -join ' | ')"
+    $docxHidden = Get-Page -Path "/api/summary/docx?array=$([uri]::EscapeDataString($noteTarget))&hide=Protection"
+    Assert-That -Condition ($docxHidden.StatusCode -eq 200) -Message "The array .docx with hide=Protection answered $($docxHidden.StatusCode)"
+
     # The Word document: the overview, then every array's summary, linked by bookmarks.
     $fleetDocx = Get-Page -Path '/api/summary/fleet/docx'
     Assert-That -Condition ($fleetDocx.StatusCode -eq 200 -and [string]$fleetDocx.Headers['Content-Disposition'] -like 'attachment; filename=*Fleet*.docx*') -Message "The fleet .docx answered $($fleetDocx.StatusCode)"
@@ -873,6 +891,14 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         $summaryMail = @(Get-RelayMessage -Relay $relay)[-1]
         # Its protection is the fleet grid's: no share without schedules, so at most its (stale) collections' level.
         Assert-That -Condition ($summaryMail.Body -match 'protection (Not read|Collections on time \(stale\))' -and $summaryMail.Body -notmatch 'All protected') -Message "The summary email's text doesn't show protection as not known: $($summaryMail.Body)"
+
+        # With sections left out, the email's table leaves out their columns too.
+        $before = @(Get-RelayMessage -Relay $relay).Count
+        $asked  = Invoke-WebRequest -Uri "$($dashboard.Base)/api/summary/email" -Method POST -ContentType 'application/json' -Body (@{ arrays = @($alertScenario.Target); hide = @('Protection', 'Recommendation') } | ConvertTo-Json) -SkipHttpErrorCheck -TimeoutSec 30
+        Assert-That -Condition ($asked.StatusCode -eq 200) -Message "The summary email with hide was refused ($($asked.StatusCode)): $($asked.Content)"
+        Wait-Until -What 'the summary email with sections left out' -Condition { @(Get-RelayMessage -Relay $relay).Count -gt $before }
+        $hiddenMail = @(Get-RelayMessage -Relay $relay)[-1]
+        Assert-That -Condition ($hiddenMail.Body -match 'used ' -and $hiddenMail.Body -notmatch 'protection |recommendation ') -Message "The summary email with Protection and Recommendation hidden still has them: $($hiddenMail.Body)"
 
         $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The alert email run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"

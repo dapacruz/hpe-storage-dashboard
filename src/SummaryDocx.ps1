@@ -522,6 +522,11 @@ function New-SummaryDocxBody {
     $charts = $Charts
     $muted  = { param($t) New-DocxParagraph -Runs (New-DocxRun -Text $t -Color $c.Muted -Size 9.5) }
     $when   = [datetime]::Parse($s.generatedAt, $script:invariant)
+    # Sections left out (-SummaryHide) are not written, and the numbered ones renumber.
+    $hide    = @($s.hide)
+    $shown   = { param([string]$Section) $Section -notin $hide }
+    $counter = @{ Section = 0; Chart = 0 }
+    $numbered = { param([string]$Text) $counter.Section++; New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text ('{0}. {1}' -f $counter.Section, $Text)) }
 
     # Title and source line
     $titleRuns = @(New-DocxRun -Text $s.title)
@@ -544,28 +549,42 @@ function New-SummaryDocxBody {
     # Tiles
     $tile = {
         param($Value, $Label, $Sub)
-        New-DocxCell -Width 2412 -Fill $c.TileFill -Paragraphs @(
+        New-DocxCell -Width $width -Fill $c.TileFill -Paragraphs @(
             (New-DocxParagraph -Before 6 -After 2 -Runs (New-DocxRun -Text $Value -Bold -Color $c.Accent -Size 17)),
             (New-DocxParagraph -After 1 -Runs (New-DocxRun -Text $Label -Bold -Size 9)),
             (New-DocxParagraph -After 6 -Runs (New-DocxRun -Text $Sub -Color $c.Muted -Size 8))
         )
     }
     $sv = $s.savings
-    $tiles  = & $tile $(if ($sv.available -and $sv.ratio) { '{0}x' -f (Format-SummaryNumber -Value $sv.ratio -Decimals 2) } else { '—' }) 'Data reduction' 'Compression + deduplication'
-    $tiles += & $tile $(if ($sv.available) { Format-SummarySize -Bytes $sv.totalBytes -Short } else { '—' }) 'Capacity saved' $(if ($sv.available) { '{0}% of pre-savings data' -f [math]::Round($sv.totalPct) } else { 'Not collected yet' })
-    $tiles += & $tile ([string]$s.support.cases) 'Open support cases' 'Tracked with HPE support'
-    $tiles += & $tile $s.recommendation.headline $s.recommendation.label $(if ($s.recommendation.detail) { $s.recommendation.detail } else { ' ' })
-    [void]$body.Append((New-DocxTable -Widths @(2412, 2412, 2412, 2412) -Rows @($tiles) -Borders Tiles))
+    $tiles = @(
+        if (& $shown 'SpaceSavings') {
+            @{ Value = $(if ($sv.available -and $sv.ratio) { '{0}x' -f (Format-SummaryNumber -Value $sv.ratio -Decimals 2) } else { '—' }); Label = 'Data reduction'; Sub = 'Compression + deduplication' }
+            @{ Value = $(if ($sv.available) { Format-SummarySize -Bytes $sv.totalBytes -Short } else { '—' }); Label = 'Capacity saved'; Sub = $(if ($sv.available) { '{0}% of pre-savings data' -f [math]::Round($sv.totalPct) } else { 'Not collected yet' }) }
+        }
+        if (& $shown 'SupportCases') { @{ Value = [string]$s.support.cases; Label = 'Open support cases'; Sub = 'Tracked with HPE support' } }
+        if (& $shown 'Recommendation') { @{ Value = $s.recommendation.headline; Label = $s.recommendation.label; Sub = $(if ($s.recommendation.detail) { $s.recommendation.detail } else { ' ' }) } }
+    )
+    if ($tiles.Count) {
+        $width = [int](9648 / $tiles.Count)
+        $cells = ''
+        foreach ($t in $tiles) { $cells += & $tile $t.Value $t.Label $t.Sub }
+        [void]$body.Append((New-DocxTable -Widths @($tiles | ForEach-Object -Process { $width }) -Rows @($cells) -Borders Tiles))
+    }
 
     # Key findings
-    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text 'Key findings')))
-    foreach ($f in $s.findings) { [void]$body.Append((New-DocxBullet -Item $f)) }
+    if ('KeyFindings' -notin $hide) {
+        [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text 'Key findings')))
+        foreach ($f in $s.findings) { [void]$body.Append((New-DocxBullet -Item $f)) }
+    }
 
     # 1. Capacity and performance
     $cap = $s.capacity; $perf = $s.performance
-    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '1. Capacity and performance')))
+    $showCap = & $shown 'Capacity'; $showPerf = & $shown 'Performance'
     $line = { param($label, $value) New-DocxParagraph -After 2 -Runs @((New-DocxRun -Text "$label`: " -Bold), (New-DocxRun -Text $value)) }
-    if ($null -ne $cap.usedPct) {
+    if ($showCap -or $showPerf) {
+        [void]$body.Append((& $numbered $(if ($showCap -and $showPerf) { 'Capacity and performance' } elseif ($showCap) { 'Capacity' } else { 'Performance' })))
+    }
+    if ($showCap -and $null -ne $cap.usedPct) {
         [void]$body.Append((& $line 'Capacity' ('{0} used of {1} ({2}% full, {3}% free)' -f (Format-SummarySize $cap.usedBytes), (Format-SummarySize $cap.capacityBytes), [math]::Round($cap.usedPct), (Format-SummaryNumber -Value $cap.freePct -Decimals 1))))
         $growth = switch ($cap.state) {
             'growing' {
@@ -579,9 +598,10 @@ function New-SummaryDocxBody {
         }
         [void]$body.Append((& $line 'Growth' $growth))
     }
-    else {
+    elseif ($showCap) {
         [void]$body.Append((& $muted 'Capacity not read yet.'))
     }
+    if ($showPerf) {
     [void]$body.Append((New-DocxParagraph -Before 6 -After 2 -Runs (New-DocxRun -Text ('Performance, {0}, {1}' -f (Format-SummaryPeriod $perf.days), $perf.window) -Bold -Color $c.Accent)))
     if ($perf.samples) {
         [void]$body.Append((& $line 'IOPS' ('{0} average, {1} peak' -f (Format-SummaryNumber $perf.avgIops), (Format-SummaryNumber $perf.peakIops))))
@@ -594,16 +614,20 @@ function New-SummaryDocxBody {
         [void]$body.Append((& $muted "No performance samples on $($perf.window) yet."))
     }
     if ($null -ne $s.notes.cpuPercent) { [void]$body.Append((& $line 'Controller CPU' ('About {0}% (from InfoSight)' -f [math]::Round($s.notes.cpuPercent)))) }
-    if (-not $s.recommendation.derived) {
+    }
+    if (($showCap -or $showPerf) -and (& $shown 'Recommendation') -and -not $s.recommendation.derived) {
         [void]$body.Append((& $line 'InfoSight recommendation' ('{0}{1}' -f $s.recommendation.headline, $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' }))))
     }
 
     # 2. Open support cases (typed in; "No open support cases." by default)
-    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '2. Open support cases')))
+    if (& $shown 'SupportCases') {
+    [void]$body.Append((& $numbered 'Open support cases'))
     foreach ($o in ($s.support.text -split "`n")) { if ($o.Trim()) { [void]$body.Append((New-DocxParagraph -Runs (New-DocxRun -Text $o.Trim()))) } }
+    }
 
     # 3. Space savings
-    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '3. Space savings')))
+    if (& $shown 'SpaceSavings') {
+    [void]$body.Append((& $numbered 'Space savings'))
     if ($sv.available) {
         [void]$body.Append((& $muted 'How much data the array holds before and after data reduction.'))
         $row = {
@@ -639,10 +663,12 @@ function New-SummaryDocxBody {
     else {
         [void]$body.Append((& $muted 'Not available yet: the array''s savings figures are read with the detail data (every few minutes after startup).'))
     }
+    }
 
     # 4. Data protection by application
     $prot = $s.protection
-    [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text '4. Data protection by application')))
+    if (& $shown 'Protection') {
+    [void]$body.Append((& $numbered 'Data protection by application'))
     if ($prot.available) {
         [void]$body.Append((& $muted 'Volumes are grouped into applications by their performance policy''s application category. Each value is the share of that application''s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'))
         [void]$body.Append((New-DocxProtectionTable -Protection $prot))
@@ -658,23 +684,28 @@ function New-SummaryDocxBody {
     }
     $replication = Get-FieldValue -Object $prot -Name 'replication'
     if ($null -ne $replication) { [void]$body.Append((New-DocxReplicationStatus -Replication $replication)) }
+    }
 
     # Appendix: charts, on landscape pages
-    $hasCharts = $sv.available -or ($prot.available -and @($prot.apps).Count)
+    $chartSavings = (& $shown 'SpaceSavings') -and $sv.available -and $sv.preBytes -gt 0
+    $chartProtection = (& $shown 'Protection') -and $prot.available -and @($prot.apps).Count
+    $hasCharts = (& $shown 'Appendix') -and ($chartSavings -or $chartProtection)
     if ($hasCharts) {
         [void]$body.Append('<w:p><w:pPr><w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1152" w:right="1296" w:bottom="1152" w:left="1296" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:space="720"/></w:sectPr></w:pPr></w:p>')
         [void]$body.Append((New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text 'Appendix: charts')))
         [void]$body.Append((& $muted 'The figures above as charts, for reference.'))
-        if ($sv.available -and $sv.preBytes -gt 0) {
-            [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text 'A1. Space savings')))
+        if ($chartSavings) {
+            $counter.Chart++
+            [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text "A$($counter.Chart). Space savings")))
             $charts.Add((New-DocxWaterfallChart -Savings $sv))
             $first = New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.6 -Height 3.1
             $charts.Add((New-DocxDoughnutChart -Savings $sv))
             $second = New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 2.8 -Height 3.1
             [void]$body.Append((New-DocxParagraph -Runs @($first, $second)))
         }
-        if ($prot.available -and @($prot.apps).Count) {
-            [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text 'A2. Data protection')))
+        if ($chartProtection) {
+            $counter.Chart++
+            [void]$body.Append((New-DocxParagraph -Style 'Heading2' -Runs (New-DocxRun -Text "A$($counter.Chart). Data protection")))
             $apps = @($prot.apps | Select-Object -First $script:DocxSeriesColors.Count)
             $seriesOf = {
                 param([scriptblock]$ValuesOf)

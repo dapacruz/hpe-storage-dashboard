@@ -6,6 +6,7 @@
 // document (what the server prints to PDF), the links then jumping within the page.
 
 import { setFormats } from './summaryformat.js';
+import { savedHide, saveHide, withHide, renderSectionBoxes } from './summarysections.js';
 
 const $ = id => /** @type {any} */ (document.getElementById(id));
 
@@ -56,6 +57,10 @@ const params = new URLSearchParams(location.search);
 let arrayName = params.get('array') || '';
 const fleetMode = !arrayName;
 const allArrays = fleetMode && params.get('all') === '1';
+// The sections left out: the link's hide= (what the server's PDF printing and email links carry), else this browser's
+// last choice, else null: the server's -SummaryHide default.
+/** @type {string[] | null} */
+let hideChoice = params.has('hide') ? (params.get('hide') || '').split(',').filter(Boolean) : savedHide();
 /** @type {any} */
 let summary = null;
 /** @type {any} */
@@ -66,7 +71,7 @@ function showError(msg) { const e = $('error'); e.textContent = msg || ''; e.hid
 async function load() {
   if (fleetMode) { loadFleet(); return; }
   try {
-    const r = await fetch(`api/summary?array=${encodeURIComponent(arrayName)}`, { cache: 'no-store' });
+    const r = await fetch(withHide(`api/summary?array=${encodeURIComponent(arrayName)}`, hideChoice), { cache: 'no-store' });
     if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
     summary = await r.json();
     showError('');
@@ -110,18 +115,47 @@ function setMail(mail, what) {
   setFormats($('mailFormat'), mail);
 }
 
+// The Sections panel: a checkbox per section of the summary (ticked = shown). A choice is kept in this browser and
+// goes with the Word download, the email and the link; without one, the server's -SummaryHide decides.
+function setSections(mail, hide) {
+  if (!mail.sections) return;
+  const boxes = $('sectionBoxes');
+  const ticked = [...boxes.querySelectorAll('input')].filter(b => !b.checked).map(b => b.dataset.key);
+  const same = boxes.children.length === mail.sections.length && ticked.length === hide.length && ticked.every(k => hide.includes(k));
+  if (!same) {
+    renderSectionBoxes(boxes, mail.sections, hide, list => { hideChoice = list; saveHide(list); showChoice(); reload(); });
+  }
+  $('sectionsBtn').textContent = hide.length ? `Sections (${hide.length} left out)` : 'Sections';
+  const names = key => mail.sections.find(x => x.key === key)?.label ?? key;
+  $('sectionsDefault').textContent = `The server leaves out: ${(mail.hide || []).length ? mail.hide.map(names).join(', ') : 'nothing'}.`;
+  $('sectionsReset').hidden = hideChoice === null;
+}
+
+// The address, and the page's links, carry the choice.
+function showChoice() {
+  const url = new URL(location.href);
+  if (hideChoice === null) url.searchParams.delete('hide'); else url.searchParams.set('hide', hideChoice.join(','));
+  history.replaceState(null, '', url);
+}
+
+function reload() { if (fleetMode) loadFleet(); else load(); }
+
 function render() {
   const s = summary;
   document.title = `${s.group} · Executive summary`;
-  $('docxLink').href = `api/summary/docx?array=${encodeURIComponent(s.array)}`;
+  $('docxLink').href = withHide(`api/summary/docx?array=${encodeURIComponent(s.array)}`, hideChoice);
   fillNotes(s.notes);
   setMail(s.mail || {}, 'this summary');
+  setSections(s.mail || {}, s.hide || []);
   $('doc').replaceChildren(...renderArray(s, { edit: true }));
 }
 
 // One array's summary: its page, and the appendix page of charts when there's anything to chart. edit: the
 // support cases can be changed in place; id: the title's anchor, with a link back to the fleet overview.
 function renderArray(s, { edit = false, id = '' } = {}) {
+  // Sections left out (-SummaryHide) are not drawn, and the numbered ones renumber.
+  const shown = key => !(s.hide || []).includes(key);
+  let number = 0;
   const sections = [];
   const page = el('section', 'page' + (id ? ' arraydoc' : ''));
   sections.push(page);
@@ -149,30 +183,38 @@ function renderArray(s, { edit = false, id = '' } = {}) {
   const sv = s.savings, rec = s.recommendation;
   const tiles = el('div', 'tiles');
   const tile = (value, label, sub) => { const t = el('div', 'tile'); const v = el('div', 'v', value); t.append(v, el('div', 'l', label), el('div', 's', sub)); tiles.append(t); return v; };
-  tile(sv.available && sv.ratio ? `${num(sv.ratio, 2)}x` : '—', 'Data reduction', 'Compression + deduplication');
-  tile(sv.available ? size(sv.totalBytes, true) : '—', 'Capacity saved', sv.available ? `${Math.round(sv.totalPct)}% of pre-savings data` : 'Not collected yet');
-  const casesValue = tile(String(s.support.cases), 'Open support cases', 'Tracked with HPE support');
-  if (edit) {
+  if (shown('SpaceSavings')) {
+    tile(sv.available && sv.ratio ? `${num(sv.ratio, 2)}x` : '—', 'Data reduction', 'Compression + deduplication');
+    tile(sv.available ? size(sv.totalBytes, true) : '—', 'Capacity saved', sv.available ? `${Math.round(sv.totalPct)}% of pre-savings data` : 'Not collected yet');
+  }
+  const casesValue = shown('SupportCases') ? tile(String(s.support.cases), 'Open support cases', 'Tracked with HPE support') : null;
+  if (edit && casesValue) {
     editable(casesValue, { label: 'Open support cases (a number)', single: true }, text => {
       const n = Number(text);
       if (!/^\d+$/.test(text) || n < 0) throw new Error('Open support cases must be a whole number.');
       return { supportCases: n };
     });
   }
-  tile(rec.headline, rec.label, rec.detail || '');
-  page.append(tiles);
+  if (shown('Recommendation')) tile(rec.headline, rec.label, rec.detail || '');
+  if (tiles.children.length) {
+    tiles.style.setProperty('--n', String(tiles.children.length));
+    page.append(tiles);
+  }
 
-  page.append(el('h2', '', 'Key findings'));
-  const kf = el('ul', 'bullets');
-  for (const f of s.findings) kf.append(bullet(f));
-  page.append(kf);
+  if (shown('KeyFindings')) {
+    page.append(el('h2', '', 'Key findings'));
+    const kf = el('ul', 'bullets');
+    for (const f of s.findings) kf.append(bullet(f));
+    page.append(kf);
+  }
 
   // 1. Capacity and performance
   const cap = s.capacity, pf = s.performance;
-  page.append(el('h2', '', '1. Capacity and performance'));
+  const showCap = shown('Capacity'), showPerf = shown('Performance');
+  if (showCap || showPerf) page.append(el('h2', '', `${++number}. ${showCap && showPerf ? 'Capacity and performance' : showCap ? 'Capacity' : 'Performance'}`));
   const dl = el('div', 'facts');
   const fact = (k, v) => { const p = el('p'); p.append(el('b', '', `${k}: `), v); dl.append(p); };
-  if (cap.usedPct != null) {
+  if (showCap && cap.usedPct != null) {
     fact('Capacity', `${size(cap.usedBytes)} used of ${size(cap.capacityBytes)} (${Math.round(cap.usedPct)}% full, ${num(cap.freePct, 1)}% free)`);
     let growth = 'Not enough history yet';
     if (cap.state === 'flat') growth = `Not growing over the last ${cap.windowDays} days`;
@@ -182,89 +224,98 @@ function renderArray(s, { edit = false, id = '' } = {}) {
       if (cap.fullDate) growth += `; full in about ${Math.round(cap.daysToFull)} days (${longDate(cap.fullDate)})`;
     }
     fact('Growth', growth);
-  } else {
+  } else if (showCap) {
     dl.append(el('p', 'muted', 'Capacity not read yet.'));
   }
-  dl.append(el('h4', '', `Performance, ${period(pf.days)}, ${pf.window}`));
-  if (pf.samples) {
+  if (showPerf) dl.append(el('h4', '', `Performance, ${period(pf.days)}, ${pf.window}`));
+  if (showPerf && pf.samples) {
     fact('IOPS', `${num(pf.avgIops)} average, ${num(pf.peakIops)} peak`);
     fact('Throughput', `${rate(pf.avgThroughput)} average, ${rate(pf.peakThroughput)} peak`);
     fact('Latency', `${lat(pf.avgLatencyUs)} average, ${lat(pf.p95LatencyUs)} at the 95th percentile`);
     fact('Queue depth', `${qd(pf.avgQueueDepth)} average, ${qd(pf.peakQueueDepth)} peak`);
     fact('Performance spikes', `${pf.spikes} in the ${period(pf.spikeDays)}`);
-  } else {
+  } else if (showPerf) {
     dl.append(el('p', 'muted', `No performance samples on ${pf.window} yet.`));
   }
-  if (s.notes.cpuPercent != null) fact('Controller CPU', `About ${Math.round(s.notes.cpuPercent)}% (from InfoSight)`);
-  if (!rec.derived) fact('InfoSight recommendation', `${rec.headline}${rec.detail ? ` (${rec.detail})` : ''}`);
-  page.append(dl);
+  if (showPerf && s.notes.cpuPercent != null) fact('Controller CPU', `About ${Math.round(s.notes.cpuPercent)}% (from InfoSight)`);
+  if (shown('Recommendation') && !rec.derived) fact('InfoSight recommendation', `${rec.headline}${rec.detail ? ` (${rec.detail})` : ''}`);
+  if (showCap || showPerf) page.append(dl);
 
   // 2. Open support cases: the text can be changed in place ("No open support cases." unless typed in).
-  page.append(el('h2', '', '2. Open support cases'));
-  const support = el('div', 'support', s.support.text);
-  if (edit) editable(support, { label: 'Open support cases text' }, text => ({ supportNotes: text === s.support.defaultText ? '' : text }));
-  page.append(support);
+  if (shown('SupportCases')) {
+    page.append(el('h2', '', `${++number}. Open support cases`));
+    const support = el('div', 'support', s.support.text);
+    if (edit) editable(support, { label: 'Open support cases text' }, text => ({ supportNotes: text === s.support.defaultText ? '' : text }));
+    page.append(support);
+  }
 
   // 3. Space savings
-  page.append(el('h2', '', '3. Space savings'));
-  if (sv.available) {
-    page.append(el('p', 'muted', 'How much data the array holds before and after data reduction.'));
-    const t = el('table', 'savings');
-    t.innerHTML = '<thead><tr><th>Measure</th><th class="num">Data (TiB)</th><th class="num">% of pre-savings</th></tr></thead>';
-    const tb = el('tbody');
-    const row = (label, bytes, pct, minus, total) => {
-      const tr = el('tr', total ? 'total' : '');
-      tr.append(el('td', '', label), el('td', 'num', (minus ? '−' : '') + num(bytes / TIB, 2)), el('td', 'num', `${num(pct, 1)}%`));
-      tb.append(tr);
-    };
-    row('Capacity used (pre-savings)', sv.preBytes, 100);
-    row('Compression savings', sv.compressionBytes, sv.compressionPct, true);
-    row('Deduplication savings', sv.dedupeBytes, sv.dedupePct, true);
-    row('Total savings', sv.totalBytes, sv.totalPct, true, true);
-    row('Capacity used (post-savings)', sv.postBytes, sv.postPct, false, true);
-    t.append(tb);
-    page.append(t);
-    if (sv.ratio) {
-      const p = el('p', 'ratio');
-      p.append(el('b', '', 'Data reduction ratio: '),
-        `${num(sv.preBytes / TIB, 2)} ÷ ${num(sv.postBytes / TIB, 2)} = ${num(sv.ratio, 2)}x. Every ${num(sv.ratio, 2)} TiB written takes about 1 TiB of physical space.`);
-      page.append(p);
+  if (shown('SpaceSavings')) {
+    page.append(el('h2', '', `${++number}. Space savings`));
+    if (sv.available) {
+      page.append(el('p', 'muted', 'How much data the array holds before and after data reduction.'));
+      const t = el('table', 'savings');
+      t.innerHTML = '<thead><tr><th>Measure</th><th class="num">Data (TiB)</th><th class="num">% of pre-savings</th></tr></thead>';
+      const tb = el('tbody');
+      const row = (label, bytes, pct, minus, total) => {
+        const tr = el('tr', total ? 'total' : '');
+        tr.append(el('td', '', label), el('td', 'num', (minus ? '−' : '') + num(bytes / TIB, 2)), el('td', 'num', `${num(pct, 1)}%`));
+        tb.append(tr);
+      };
+      row('Capacity used (pre-savings)', sv.preBytes, 100);
+      row('Compression savings', sv.compressionBytes, sv.compressionPct, true);
+      row('Deduplication savings', sv.dedupeBytes, sv.dedupePct, true);
+      row('Total savings', sv.totalBytes, sv.totalPct, true, true);
+      row('Capacity used (post-savings)', sv.postBytes, sv.postPct, false, true);
+      t.append(tb);
+      page.append(t);
+      if (sv.ratio) {
+        const p = el('p', 'ratio');
+        p.append(el('b', '', 'Data reduction ratio: '),
+          `${num(sv.preBytes / TIB, 2)} ÷ ${num(sv.postBytes / TIB, 2)} = ${num(sv.ratio, 2)}x. Every ${num(sv.ratio, 2)} TiB written takes about 1 TiB of physical space.`);
+        page.append(p);
+      }
+    } else {
+      page.append(el('p', 'muted', 'Not available yet: the array\'s savings figures are read with the detail data (every few minutes after startup).'));
     }
-  } else {
-    page.append(el('p', 'muted', 'Not available yet: the array\'s savings figures are read with the detail data (every few minutes after startup).'));
   }
 
   // 4. Data protection
   const prot = s.protection;
-  page.append(el('h2', '', '4. Data protection by application'));
-  if (prot.available) {
-    page.append(el('p', 'muted', 'Volumes are grouped into applications by their performance policy\'s application category. Each value is the share ' +
-      'of that application\'s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'));
-    page.append(protectionTable(prot));
-    page.append(el('p', 'legend', '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume\'s collection, ' +
-      'retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.'));
-    if (prot.excluded?.text) page.append(el('p', 'legend', prot.excluded.text));
-    page.append(el('h3', '', 'What the table shows'));
-    const ul = el('ul', 'bullets');
-    for (const n of s.protectionNotes) ul.append(bullet(n));
-    page.append(ul);
-  } else {
-    page.append(el('p', 'muted', prot.reason));
+  if (shown('Protection')) {
+    page.append(el('h2', '', `${++number}. Data protection by application`));
+    if (prot.available) {
+      page.append(el('p', 'muted', 'Volumes are grouped into applications by their performance policy\'s application category. Each value is the share ' +
+        'of that application\'s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'));
+      page.append(protectionTable(prot));
+      page.append(el('p', 'legend', '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume\'s collection, ' +
+        'retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.'));
+      if (prot.excluded?.text) page.append(el('p', 'legend', prot.excluded.text));
+      page.append(el('h3', '', 'What the table shows'));
+      const ul = el('ul', 'bullets');
+      for (const n of s.protectionNotes) ul.append(bullet(n));
+      page.append(ul);
+    } else {
+      page.append(el('p', 'muted', prot.reason));
+    }
+    if (prot.replication) page.append(...replicationStatus(prot.replication));
   }
-  if (prot.replication) page.append(...replicationStatus(prot.replication));
 
   // Appendix
-  if (sv.available || (prot.available && prot.apps.length)) {
+  const chartSavings = shown('SpaceSavings') && sv.available && sv.preBytes > 0;
+  const chartProtection = shown('Protection') && prot.available && prot.apps.length;
+  if (shown('Appendix') && (chartSavings || chartProtection)) {
     const ap = el('section', 'page appendix');
     ap.append(el('h2', '', 'Appendix: charts'), el('p', 'muted', 'The figures above as charts, for reference.'));
-    if (sv.available && sv.preBytes > 0) {
-      ap.append(el('h3', '', 'A1. Space savings'));
+    let chart = 0;
+    if (chartSavings) {
+      ap.append(el('h3', '', `A${++chart}. Space savings`));
       const row = el('div', 'chartrow');
       row.append(waterfall(sv), donut(sv));
       ap.append(row);
     }
-    if (prot.available && prot.apps.length) {
-      ap.append(el('h3', '', 'A2. Data protection'));
+    if (chartProtection) {
+      ap.append(el('h3', '', `A${++chart}. Data protection`));
       const apps = prot.apps.slice(0, SERIES.length);
       ap.append(grouped('RPO', 'Snapshot schedule intervals', prot.freqColumns.map(c => c.label), apps, a => a.freq));
       ap.append(grouped('Local retention configuration', 'Snapshot schedule retention period', prot.retainColumns.map(c => c.label), apps, a => a.retain));
@@ -460,7 +511,7 @@ function grouped(title, axisTitle, cats, apps, valuesOf) {
 
 async function loadFleet() {
   try {
-    const r = await fetch(`api/summary/fleet${allArrays ? '?arrays=1' : ''}`, { cache: 'no-store' });
+    const r = await fetch(withHide(`api/summary/fleet${allArrays ? '?arrays=1' : ''}`, hideChoice), { cache: 'no-store' });
     if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
     fleet = await r.json();
     showError('');
@@ -473,12 +524,13 @@ async function loadFleet() {
 function renderFleetDoc() {
   const f = fleet;
   document.title = 'Fleet · Executive summary';
-  $('docxLink').href = 'api/summary/fleet/docx';
+  $('docxLink').href = withHide('api/summary/fleet/docx', hideChoice);
   $('docxLink').title = 'Download the fleet summary, with every array\'s summary after it, as one Word document';
   setMail(f.mail || {}, 'the fleet summary, with every array\'s summary after it,');
+  setSections(f.mail || {}, f.hide || []);
   // With every array's summary on the page, names jump to them; otherwise they open them.
   const anchors = new Map((f.summaries || []).map((s, i) => [s.array, `a-${i + 1}`]));
-  const hrefOf = a => anchors.has(a.name) ? `#${anchors.get(a.name)}` : `summary.html?array=${encodeURIComponent(a.name)}`;
+  const hrefOf = a => anchors.has(a.name) ? `#${anchors.get(a.name)}` : withHide(`summary.html?array=${encodeURIComponent(a.name)}`, hideChoice);
   const sections = renderFleet(f, hrefOf, anchors.size > 0);
   (f.summaries || []).forEach((s, i) => sections.push(...renderArray(s, { id: `a-${i + 1}` })));
   $('doc').replaceChildren(...sections);
@@ -495,6 +547,8 @@ function arrayLink(a, hrefOf, cls = '') {
 }
 
 function renderFleet(f, hrefOf, combined) {
+  // Sections left out (-SummaryHide) are not drawn.
+  const shown = key => !(f.hide || []).includes(key);
   const page = el('section', 'page fleet');
   const title = el('h1', 'title', f.title);
   title.id = 'fleet';
@@ -511,46 +565,54 @@ function renderFleet(f, hrefOf, combined) {
     d.append(el('div', 'v', t.value), el('div', 'l', t.label), el('div', 's', t.sub));
     tiles.append(d);
   }
-  page.append(tiles);
+  if (tiles.children.length) {
+    tiles.style.setProperty('--n', String(tiles.children.length));
+    page.append(tiles);
+  }
 
   // Needs attention
-  page.append(el('h2', '', 'Needs attention'));
-  const items = f.attention.items || [];
-  if (!items.length) page.append(el('p', '', 'Nothing needs attention.'));
-  const ul = el('ul', 'attn');
-  for (const a of items) {
-    const li = el('li', a.level);
-    const dot = el('span', `dot ${a.level}`, '●');
-    dot.title = LEVEL_TEXT[a.level];
-    li.append(dot);
-    a.arrays.forEach((x, i) => { if (i) li.append(el('b', '', ', ')); li.append(arrayLink(x, hrefOf, 'name')); });
-    li.append(`: ${a.issue} `, el('b', 'act', `→ ${a.action}`));
-    if (a.note) li.append(' ', el('span', 'note', a.note));
-    ul.append(li);
+  if (shown('NeedsAttention')) {
+    page.append(el('h2', '', 'Needs attention'));
+    const items = f.attention.items || [];
+    if (!items.length) page.append(el('p', '', 'Nothing needs attention.'));
+    const ul = el('ul', 'attn');
+    for (const a of items) {
+      const li = el('li', a.level);
+      const dot = el('span', `dot ${a.level}`, '●');
+      dot.title = LEVEL_TEXT[a.level];
+      li.append(dot);
+      a.arrays.forEach((x, i) => { if (i) li.append(el('b', '', ', ')); li.append(arrayLink(x, hrefOf, 'name')); });
+      li.append(`: ${a.issue} `, el('b', 'act', `→ ${a.action}`));
+      if (a.note) li.append(' ', el('span', 'note', a.note));
+      ul.append(li);
+    }
+    if (items.length) page.append(ul);
+    const quiet = f.attention.quiet || [];
+    if (quiet.length) page.append(el('p', 'muted', `Nothing to do on ${quiet.length === 1 ? '1 array' : `${quiet.length} arrays`}: ${listText(quiet)}.`));
+    const key = el('p', 'legend');
+    key.append(el('span', 'dot crit', '●'), 'act now', el('span', 'dot warn', '●'), 'plan within 6 months');
+    page.append(key);
   }
-  if (items.length) page.append(ul);
-  const quiet = f.attention.quiet || [];
-  if (quiet.length) page.append(el('p', 'muted', `Nothing to do on ${quiet.length === 1 ? '1 array' : `${quiet.length} arrays`}: ${listText(quiet)}.`));
-  const key = el('p', 'legend');
-  key.append(el('span', 'dot crit', '●'), 'act now', el('span', 'dot warn', '●'), 'plan within 6 months');
-  page.append(key);
 
   // The status grid
   page.append(el('h2', '', 'Arrays'));
   const t = el('table', 'grid');
-  t.innerHTML = '<thead><tr><th>Array</th><th>Capacity</th><th>Performance</th><th>Protection</th><th>NimbleOS</th><th>Health</th><th class="num">Cases</th><th>Action</th></tr></thead>';
+  const levels = [['Capacity', 'Capacity', 'capacity'], ['Performance', 'Performance', 'performance'], ['Protection', 'Protection', 'protection'],
+    ['NimbleOS', 'NimbleOS', 'software'], ['Health', 'Health', 'health']].filter(([section]) => shown(section));
+  t.innerHTML = `<thead><tr><th>Array</th>${levels.map(([, label]) => `<th>${label}</th>`).join('')}${shown('SupportCases') ? '<th class="num">Cases</th>' : ''}${shown('Recommendation') ? '<th>Action</th>' : ''}</tr></thead>`;
   const tb = el('tbody');
   for (const r of f.rows) {
     const tr = el('tr');
     const name = el('td', 'name');
     name.append(arrayLink({ name: r.array, group: r.group }, hrefOf));
     tr.append(name);
-    for (const k of ['capacity', 'performance', 'protection', 'software', 'health']) {
+    for (const [, , k] of levels) {
       const td = el('td', `lvl ${r[k].level}`, r[k].text);
       td.title = r[k].title || LEVEL_TEXT[r[k].level];
       tr.append(td);
     }
-    tr.append(el('td', 'num', String(r.cases)), el('td', 'rec', r.recommendation));
+    if (shown('SupportCases')) tr.append(el('td', 'num', String(r.cases)));
+    if (shown('Recommendation')) tr.append(el('td', 'rec', r.recommendation));
     tb.append(tr);
   }
   t.append(tb);
@@ -558,112 +620,122 @@ function renderFleet(f, hrefOf, combined) {
 
   // Page 2: month over month, and the figures behind the grid
   const p2 = el('section', 'page fleet2');
-  p2.append(el('h2', '', 'Month over month'));
-  if (f.changeRows && f.changeRows.length) {
-    const ct = el('table', 'savings change');
-    const since = new Date(`${f.change.since}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-    ct.innerHTML = `<thead><tr><th>Measure</th><th class="num">${since}</th><th class="num">Now</th><th class="num">Change</th></tr></thead>`;
-    const cb = el('tbody');
-    for (const r of f.changeRows) {
-      const tr = el('tr');
-      tr.append(el('td', '', r.label), el('td', 'num', r.before), el('td', 'num', r.now), el('td', 'num delta', r.change));
-      cb.append(tr);
+  if (shown('MonthOverMonth')) {
+    p2.append(el('h2', '', 'Month over month'));
+    if (f.changeRows && f.changeRows.length) {
+      const ct = el('table', 'savings change');
+      const since = new Date(`${f.change.since}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      ct.innerHTML = `<thead><tr><th>Measure</th><th class="num">${since}</th><th class="num">Now</th><th class="num">Change</th></tr></thead>`;
+      const cb = el('tbody');
+      for (const r of f.changeRows) {
+        const tr = el('tr');
+        tr.append(el('td', '', r.label), el('td', 'num', r.before), el('td', 'num', r.now), el('td', 'num delta', r.change));
+        cb.append(tr);
+      }
+      ct.append(cb);
+      p2.append(ct);
+    } else {
+      p2.append(el('p', 'muted', f.changeNote));
     }
-    ct.append(cb);
-    p2.append(ct);
-  } else {
-    p2.append(el('p', 'muted', f.changeNote));
   }
 
   const th = f.thresholds, cap = f.capacity;
   const levelColor = { ok: '#3C9D5D', warn: '#D99A1E', crit: '#C8392F', na: '#B8C2CC' };
-  p2.append(el('h2', '', 'Capacity'));
-  const used = f.rows.filter(r => r.usedPct != null);
-  if (used.length) {
-    p2.append(hbars({
-      title: 'Capacity used', subtitle: '% of each array\'s capacity',
-      rows: used.map(r => ({ label: r.group, values: [r.usedPct], colors: [levelColor[r.capacity.level]] })),
-      series: [{ name: 'Used', color: '#2F6DB5' }], max: 100, fmt: v => `${Math.round(v)}%`,
-      refs: [{ v: 100 - cap.warningPct, label: `Warning ${100 - cap.warningPct}%` }, { v: 100 - cap.criticalPct, label: `Critical ${100 - cap.criticalPct}%` }]
-    }));
-  }
-  const runway = f.rows.filter(r => r.daysToFull != null).sort((a, b) => a.daysToFull - b.daysToFull);
-  if (runway.length) {
-    p2.append(hbars({
-      title: 'Capacity runway', subtitle: `Days until full at the last ${cap.windowDays} days' growth`,
-      rows: runway.map(r => ({ label: r.group, values: [Math.max(0, Math.min(365, r.daysToFull))], colors: [levelColor[r.capacity.level]], text: [r.daysToFull > 365 ? '> 1 year' : `${Math.round(Math.max(0, r.daysToFull))} days`] })),
-      series: [{ name: 'Days', color: '#2F6DB5' }], max: 365, fmt: v => String(Math.round(v)),
-      refs: [{ v: th.runwayCritDays, label: `${th.runwayCritDays} days` }, { v: th.runwayWarnDays, label: `${th.runwayWarnDays} days` }]
-    }));
-  }
-  const flat = f.rows.length - runway.length;
-  p2.append(el('p', 'muted', runway.length ? `${flat} of ${f.rows.length} arrays aren't growing (or have too little history) and are left out of the runway chart.` : 'No array is growing, so there\'s no runway to show.'));
-
-  p2.append(el('h2', '', 'Performance'));
-  const per = period(f.perfDays);
-  p2.append(el('p', 'muted', `${per[0].toUpperCase()}${per.slice(1)}, ${f.perfWindow}. Ranked by average IOPS.`));
-  const perf = f.rows.filter(r => r.avgIops != null).sort((a, b) => b.avgIops - a.avgIops);
-  if (perf.length) {
-    const pt = el('table', 'savings perf');
-    pt.innerHTML = '<thead><tr><th>Array</th><th class="num">Avg IOPS</th><th class="num">Peak IOPS</th><th class="num">Avg throughput</th><th class="num">Avg latency</th><th class="num">Avg queue depth</th><th class="num">Spikes</th></tr></thead>';
-    const pb = el('tbody');
-    for (const r of perf) {
-      const tr = el('tr');
-      const name = el('td');
-      name.append(arrayLink({ name: r.array, group: r.group }, hrefOf));
-      tr.append(name, el('td', 'num', num(r.avgIops)), el('td', 'num', num(r.peakIops)), el('td', 'num', rate(r.avgThroughput)),
-        el('td', 'num' + (r.avgLatencyUs >= th.latencyAvgUs ? ' hot' : ''), lat(r.avgLatencyUs)),
-        el('td', 'num', qd(r.avgQueueDepth)), el('td', 'num', String(r.spikes)));
-      pb.append(tr);
-    }
-    pt.append(pb);
-    p2.append(pt);
-    const latRows = perf.filter(r => r.avgLatencyUs != null).sort((a, b) => (b.p95LatencyUs || 0) - (a.p95LatencyUs || 0));
-    if (latRows.length) {
-      const top = Math.max(...latRows.map(r => Math.max(r.avgLatencyUs, r.p95LatencyUs || 0))) / 1000;
+  if (shown('Capacity')) {
+    p2.append(el('h2', '', 'Capacity'));
+    const used = f.rows.filter(r => r.usedPct != null);
+    if (used.length) {
       p2.append(hbars({
-        title: 'Latency', subtitle: `Milliseconds  ·  target: under ${th.latencyAvgUs / 1000} ms average and under ${th.latencyP95Us / 1000} ms at the 95th percentile`,
-        rows: latRows.map(r => ({ label: r.group, values: [r.avgLatencyUs / 1000, r.p95LatencyUs == null ? null : r.p95LatencyUs / 1000] })),
-        series: [{ name: 'Average', color: '#2E7DD7' }, { name: '95th percentile', color: '#F05A7E' }],
-        max: niceMax(Math.max(top, th.latencyAvgUs / 1000 * 1.1)), fmt: v => num(v, v < 10 ? 2 : 1),
-        refs: [{ v: th.latencyAvgUs / 1000, label: `${th.latencyAvgUs / 1000} ms average` }, { v: th.latencyP95Us / 1000, label: `${th.latencyP95Us / 1000} ms p95` }]
+        title: 'Capacity used', subtitle: '% of each array\'s capacity',
+        rows: used.map(r => ({ label: r.group, values: [r.usedPct], colors: [levelColor[r.capacity.level]] })),
+        series: [{ name: 'Used', color: '#2F6DB5' }], max: 100, fmt: v => `${Math.round(v)}%`,
+        refs: [{ v: 100 - cap.warningPct, label: `Warning ${100 - cap.warningPct}%` }, { v: 100 - cap.criticalPct, label: `Critical ${100 - cap.criticalPct}%` }]
       }));
     }
-  } else {
-    p2.append(el('p', 'muted', 'No performance samples yet.'));
-  }
-
-  p2.append(el('h2', '', 'Data reduction'));
-  const dr = f.rows.filter(r => r.ratio != null).sort((a, b) => b.ratio - a.ratio);
-  if (dr.length) {
-    const sv = f.savings;
-    p2.append(el('p', 'muted', `${size(sv.preBytes, true)} written takes ${size(sv.postBytes, true)} on disk across the fleet (${num(sv.ratio, 2)}x).`));
-    p2.append(hbars({
-      title: 'Data reduction by array', subtitle: 'Compression and deduplication: data written ÷ space it takes',
-      rows: dr.map(r => ({ label: r.group, values: [r.ratio] })),
-      series: [{ name: 'Ratio', color: '#01876A' }], max: niceMax(dr[0].ratio), fmt: v => `${num(v, v >= 10 ? 1 : 2)}x`
-    }));
-  } else {
-    p2.append(el('p', 'muted', 'Not collected yet.'));
-  }
-
-  p2.append(el('h2', '', 'NimbleOS'));
-  const versions = f.software.versions || [];
-  if (versions.length) {
-    const vt = el('table', 'savings versions');
-    vt.innerHTML = '<thead><tr><th>Version</th><th class="num">Arrays</th><th>Arrays running it</th></tr></thead>';
-    const vb = el('tbody');
-    for (const v of versions) {
-      const tr = el('tr');
-      tr.append(el('td', 'ver', v.version), el('td', 'num', String(v.arrays.length)), el('td', '', v.arrays.join(', ')));
-      vb.append(tr);
+    const runway = f.rows.filter(r => r.daysToFull != null).sort((a, b) => a.daysToFull - b.daysToFull);
+    if (runway.length) {
+      p2.append(hbars({
+        title: 'Capacity runway', subtitle: `Days until full at the last ${cap.windowDays} days' growth`,
+        rows: runway.map(r => ({ label: r.group, values: [Math.max(0, Math.min(365, r.daysToFull))], colors: [levelColor[r.capacity.level]], text: [r.daysToFull > 365 ? '> 1 year' : `${Math.round(Math.max(0, r.daysToFull))} days`] })),
+        series: [{ name: 'Days', color: '#2F6DB5' }], max: 365, fmt: v => String(Math.round(v)),
+        refs: [{ v: th.runwayCritDays, label: `${th.runwayCritDays} days` }, { v: th.runwayWarnDays, label: `${th.runwayWarnDays} days` }]
+      }));
     }
-    vt.append(vb);
-    p2.append(vt, el('p', 'muted', `${f.software.behind} of ${f.arrays} arrays have a newer release offered (or group members on different versions). Releases on HPE's denied list for an array are not counted.`));
-  } else {
-    p2.append(el('p', 'muted', 'Not read yet.'));
+    const flat = f.rows.length - runway.length;
+    p2.append(el('p', 'muted', runway.length ? `${flat} of ${f.rows.length} arrays aren't growing (or have too little history) and are left out of the runway chart.` : 'No array is growing, so there\'s no runway to show.'));
   }
-  return [page, p2];
+
+  if (shown('Performance')) {
+    p2.append(el('h2', '', 'Performance'));
+    const per = period(f.perfDays);
+    p2.append(el('p', 'muted', `${per[0].toUpperCase()}${per.slice(1)}, ${f.perfWindow}. Ranked by average IOPS.`));
+    const perf = f.rows.filter(r => r.avgIops != null).sort((a, b) => b.avgIops - a.avgIops);
+    if (perf.length) {
+      const pt = el('table', 'savings perf');
+      pt.innerHTML = '<thead><tr><th>Array</th><th class="num">Avg IOPS</th><th class="num">Peak IOPS</th><th class="num">Avg throughput</th><th class="num">Avg latency</th><th class="num">Avg queue depth</th><th class="num">Spikes</th></tr></thead>';
+      const pb = el('tbody');
+      for (const r of perf) {
+        const tr = el('tr');
+        const name = el('td');
+        name.append(arrayLink({ name: r.array, group: r.group }, hrefOf));
+        tr.append(name, el('td', 'num', num(r.avgIops)), el('td', 'num', num(r.peakIops)), el('td', 'num', rate(r.avgThroughput)),
+          el('td', 'num' + (r.avgLatencyUs >= th.latencyAvgUs ? ' hot' : ''), lat(r.avgLatencyUs)),
+          el('td', 'num', qd(r.avgQueueDepth)), el('td', 'num', String(r.spikes)));
+        pb.append(tr);
+      }
+      pt.append(pb);
+      p2.append(pt);
+      const latRows = perf.filter(r => r.avgLatencyUs != null).sort((a, b) => (b.p95LatencyUs || 0) - (a.p95LatencyUs || 0));
+      if (latRows.length) {
+        const top = Math.max(...latRows.map(r => Math.max(r.avgLatencyUs, r.p95LatencyUs || 0))) / 1000;
+        p2.append(hbars({
+          title: 'Latency', subtitle: `Milliseconds  ·  target: under ${th.latencyAvgUs / 1000} ms average and under ${th.latencyP95Us / 1000} ms at the 95th percentile`,
+          rows: latRows.map(r => ({ label: r.group, values: [r.avgLatencyUs / 1000, r.p95LatencyUs == null ? null : r.p95LatencyUs / 1000] })),
+          series: [{ name: 'Average', color: '#2E7DD7' }, { name: '95th percentile', color: '#F05A7E' }],
+          max: niceMax(Math.max(top, th.latencyAvgUs / 1000 * 1.1)), fmt: v => num(v, v < 10 ? 2 : 1),
+          refs: [{ v: th.latencyAvgUs / 1000, label: `${th.latencyAvgUs / 1000} ms average` }, { v: th.latencyP95Us / 1000, label: `${th.latencyP95Us / 1000} ms p95` }]
+        }));
+      }
+    } else {
+      p2.append(el('p', 'muted', 'No performance samples yet.'));
+    }
+  }
+
+  if (shown('SpaceSavings')) {
+    p2.append(el('h2', '', 'Data reduction'));
+    const dr = f.rows.filter(r => r.ratio != null).sort((a, b) => b.ratio - a.ratio);
+    if (dr.length) {
+      const sv = f.savings;
+      p2.append(el('p', 'muted', `${size(sv.preBytes, true)} written takes ${size(sv.postBytes, true)} on disk across the fleet (${num(sv.ratio, 2)}x).`));
+      p2.append(hbars({
+        title: 'Data reduction by array', subtitle: 'Compression and deduplication: data written ÷ space it takes',
+        rows: dr.map(r => ({ label: r.group, values: [r.ratio] })),
+        series: [{ name: 'Ratio', color: '#01876A' }], max: niceMax(dr[0].ratio), fmt: v => `${num(v, v >= 10 ? 1 : 2)}x`
+      }));
+    } else {
+      p2.append(el('p', 'muted', 'Not collected yet.'));
+    }
+  }
+
+  if (shown('NimbleOS')) {
+    p2.append(el('h2', '', 'NimbleOS'));
+    const versions = f.software.versions || [];
+    if (versions.length) {
+      const vt = el('table', 'savings versions');
+      vt.innerHTML = '<thead><tr><th>Version</th><th class="num">Arrays</th><th>Arrays running it</th></tr></thead>';
+      const vb = el('tbody');
+      for (const v of versions) {
+        const tr = el('tr');
+        tr.append(el('td', 'ver', v.version), el('td', 'num', String(v.arrays.length)), el('td', '', v.arrays.join(', ')));
+        vb.append(tr);
+      }
+      vt.append(vb);
+      p2.append(vt, el('p', 'muted', `${f.software.behind} of ${f.arrays} arrays have a newer release offered (or group members on different versions). Releases on HPE's denied list for an array are not counted.`));
+    } else {
+      p2.append(el('p', 'muted', 'Not read yet.'));
+    }
+  }
+  return p2.children.length ? [page, p2] : [page];
 }
 
 const listText = items => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
@@ -832,15 +904,17 @@ showScheme();
 $('editBtn').hidden = fleetMode;
 $('allLabel').hidden = !fleetMode;
 $('allBox').checked = allArrays;
-$('allBox').addEventListener('change', e => { location.search = e.target.checked ? '?fleet=1&all=1' : '?fleet=1'; });
+$('allBox').addEventListener('change', e => { location.search = withHide(e.target.checked ? '?fleet=1&all=1' : '?fleet=1', hideChoice); });
+$('sectionsBtn').addEventListener('click', () => toggle($('sectionsBtn'), $('sectionsPanel')));
+$('sectionsReset').addEventListener('click', () => { hideChoice = null; saveHide(null); showChoice(); reload(); });
 $('editBtn').addEventListener('click', () => toggle($('editBtn'), $('notes')));
 $('mailBtn').addEventListener('click', () => toggle($('mailBtn'), $('mailForm')));
 $('printBtn').addEventListener('click', () => window.print());
 $('arrayPick').addEventListener('change', e => {
   const name = e.target.value;
-  if (!name || fleetMode) { location.search = name ? `?array=${encodeURIComponent(name)}` : '?fleet=1'; return; }
+  if (!name || fleetMode) { location.search = withHide(name ? `?array=${encodeURIComponent(name)}` : '?fleet=1', hideChoice); return; }
   arrayName = name;
-  history.replaceState(null, '', `?array=${encodeURIComponent(arrayName)}`);
+  history.replaceState(null, '', withHide(`?array=${encodeURIComponent(arrayName)}`, hideChoice));
   $('notes').reset();
   load();
 });
@@ -866,7 +940,7 @@ $('mailForm').addEventListener('submit', async e => {
   status.textContent = $('mailFormat').value === 'pdf' ? 'Printing the PDF and sending…' : 'Sending…'; status.className = 'status';
   try {
     const target = fleetMode ? { fleet: true } : { arrays: [arrayName] };
-    await post('api/summary/email', { ...target, to: $('mailTo').value, format: $('mailFormat').value });
+    await post('api/summary/email', { ...target, to: $('mailTo').value, format: $('mailFormat').value, ...(hideChoice === null ? {} : { hide: hideChoice }) });
     watchMail();
   } catch (err) {
     status.textContent = err.message; status.className = 'status bad';
