@@ -392,9 +392,12 @@ export function renderVolumeRows() {
     cells.lag = el('td', 'num dim', v.ReplicationLag != null ? durationText(v.ReplicationLag) : '—');
     if (v.ReplicationLag != null) cells.lag.title = 'Time since the newest replicated snapshot (or, where it doesn\'t replicate, the newest snapshot)';
     cells.size = el('td', 'num dim', sizeOrDash(v.SizeBytes));
-    const uc = el('td', 'num dim', sizeOrDash(volUsed(v)));
+    // Value, % of size and 24 h change in one right-aligned block, with the sparkline to its left (like the
+    // performance columns), so every row has them in the same place.
+    const uc = el('td', 'num dim');
+    const usedText = el('div', 'usedtext', sizeOrDash(volUsed(v)));
     const pct = volUsedPct(v);
-    if (pct) uc.append(el('div', 'cellsub', pct));
+    if (pct) usedText.append(el('div', 'cellsub', pct));
     uc.title = 'Volume usage: data written to the volume, as the array shows it' +
       (v.UsedBytes != null ? `\nTotal usage with snapshots: ${size(v.UsedBytes)}` : '');
     const ut = v.UsedTrend;
@@ -410,14 +413,20 @@ export function renderVolumeRows() {
       const over = hours >= 24 && hours <= 36 ? '24 h' : hours >= 48 ? Math.round(hours / 24) + ' d' : hours + ' h';
       const pct = v.SizeBytes > 0 ? delta / v.SizeBytes : 0;
       const cls = delta >= GIB && hours <= 36 ? (pct >= 0.03 ? 'soon' : pct >= 0.01 ? 'near' : '') : '';
-      const trend = el('div', 'trend');
-      trend.title = `Used space over the last ${spanH >= 48 ? Math.round(spanH / 24) + ' d' : spanH + ' h'}: ${size(Math.min(...ys))} to ${size(Math.max(...ys))}\n` +
+      const tip = `Used space over the last ${spanH >= 48 ? Math.round(spanH / 24) + ' d' : spanH + ' h'}: ${size(Math.min(...ys))} to ${size(Math.max(...ys))}\n` +
         `Last ${over}: ${signed(delta)}${v.SizeBytes > 0 ? ` (${(pct * 100).toFixed(1)}% of its size)` : ''}\n` +
         'Highlighted when the 24 h change is at least 1 GiB and 1% of the volume\'s size; red at 3%.';
-      trend.append(sparkline(pts));
-      if (delta) trend.append(el('span', 'change' + (cls ? ' ' + cls : ''), `${signed(delta)} / ${over}`));
-      uc.append(trend);
-    }
+      const spark = sparkline(pts);
+      spark.style.cursor = 'help';
+      const sparkTip = svgEl('title', {});
+      sparkTip.textContent = tip;
+      spark.append(sparkTip);
+      usedText.append(el('div', 'cellsub change' + (cls ? ' ' + cls : ''), `${signed(delta)} / ${over}`));
+      usedText.lastChild.title = tip;
+      const line = el('div', 'usedline');
+      line.append(spark, usedText);
+      uc.append(line);
+    } else uc.append(usedText);
     cells.used = uc;
     cells.free = el('td', 'num dim', sizeOrDash(volFree(v)));
     cells.free.title = v.WrittenBytes != null ? 'Size less the data written to the volume' : 'Size less Used, without snapshots';
@@ -623,7 +632,7 @@ export function updateFitNote() {
 
 export function equalizeValueWidths() {
   const body = $('rows');
-  for (const sel of ['td[data-col="lat"] .rsval', 'td[data-col="iops"] .rsval', 'td[data-col="tp"] .rsval', 'td[data-col="used"] .change']) {
+  for (const sel of ['td[data-col="lat"] .rsval', 'td[data-col="iops"] .rsval', 'td[data-col="tp"] .rsval', 'td[data-col="used"] .change', 'td[data-col="used"] .usedtext']) {
     const els = [...body.querySelectorAll(sel)];
     for (const e of els) e.style.width = '';
     const w = Math.max(0, ...els.map(e => e.getBoundingClientRect().width));
