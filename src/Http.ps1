@@ -325,7 +325,8 @@ function Invoke-DashboardRequest {
                 Send-HttpResponse -Context $Context -ContentType $json -Body $detail
             }
             '/api/summary' {
-                $summary = Get-ExecutiveSummary -Name ([string]$request.QueryString['array'])
+                # hide=Protection,Health leaves sections out; without hide, the -SummaryHide default applies.
+                $summary = Get-ExecutiveSummary -Name ([string]$request.QueryString['array']) -Hide (Resolve-SummaryHide -Query $request.QueryString['hide'])
                 if ($null -eq $summary) {
                     Send-HttpResponse -Context $Context -StatusCode 404 -Body "Unknown array: $($request.QueryString['array'])"
                     break
@@ -334,7 +335,7 @@ function Invoke-DashboardRequest {
                 Send-HttpResponse -Context $Context -ContentType $json -Body ($summary | ConvertTo-Json -Depth 8 -Compress)
             }
             '/api/summary/docx' {
-                $summary = Get-ExecutiveSummary -Name ([string]$request.QueryString['array'])
+                $summary = Get-ExecutiveSummary -Name ([string]$request.QueryString['array']) -Hide (Resolve-SummaryHide -Query $request.QueryString['hide'])
                 if ($null -eq $summary) {
                     Send-HttpResponse -Context $Context -StatusCode 404 -Body "Unknown array: $($request.QueryString['array'])"
                     break
@@ -344,12 +345,12 @@ function Invoke-DashboardRequest {
             }
             '/api/summary/fleet' {
                 # ?arrays=1 adds every array's summary, for the combined document.
-                $fleet = Get-FleetExecutiveSummary -IncludeArrays:($request.QueryString['arrays'] -eq '1')
+                $fleet = Get-FleetExecutiveSummary -IncludeArrays:($request.QueryString['arrays'] -eq '1') -Hide (Resolve-SummaryHide -Query $request.QueryString['hide'])
                 $fleet['mail'] = Get-SummaryMailStatus
                 Send-HttpResponse -Context $Context -ContentType $json -Body ($fleet | ConvertTo-Json -Depth 10 -Compress)
             }
             '/api/summary/fleet/docx' {
-                $fleet = Get-FleetExecutiveSummary -IncludeArrays
+                $fleet = Get-FleetExecutiveSummary -IncludeArrays -Hide (Resolve-SummaryHide -Query $request.QueryString['hide'])
                 Send-HttpResponse -Context $Context -ContentType 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' `
                     -Data (New-FleetSummaryDocx -Fleet $fleet -Summaries $fleet.summaries) -FileName (Get-FleetFileName)
             }
@@ -380,7 +381,9 @@ function Invoke-DashboardRequest {
                     $names = @(if ($body['all'] -or $fleet) { $inventory.Name } else { $body['arrays'] | Where-Object -FilterScript { $inventory.Name -contains $_ } })
                     if ($names.Count -eq 0) { throw [System.ArgumentException]::new('No arrays chosen.') }
                     $format = if ([string]$body['format'] -eq 'pdf') { 'pdf' } else { 'docx' }
-                    $status = Send-SummaryEmail -Names $names -To ([string]$body['to']) -Format $format -Fleet:$fleet
+                    # hide: the sections to leave out (a list; empty for none); without it, the -SummaryHide default.
+                    $hide = if ($body.ContainsKey('hide')) { ConvertTo-SummaryHide -Value @($body['hide']) } else { $script:SummaryHideDefault }
+                    $status = Send-SummaryEmail -Names $names -To ([string]$body['to']) -Format $format -Fleet:$fleet -Hide $hide
                 }
                 catch {
                     Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message

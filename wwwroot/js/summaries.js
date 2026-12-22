@@ -3,8 +3,12 @@
 import { $, el } from './format.js';
 import { state } from './state.js';
 import { setFormats } from './summaryformat.js';
+import { savedHide, saveHide, withHide, renderSectionBoxes } from './summarysections.js';
 
 const selected = new Set();
+// The sections left out in this browser, or null: the server's -SummaryHide default (shared with the summary page).
+/** @type {string[] | null} */
+let hideChoice = savedHide();
 /** @type {any} */
 let mail = null;
 
@@ -25,7 +29,7 @@ function renderList() {
   const fleetLabel = el('label');
   fleetLabel.append(el('span', 'sumbox'), el('span', 'sumname', 'Fleet overview'), el('span', 'sumstate', `${rows.length} array${rows.length === 1 ? '' : 's'}`));
   const fleetOpen = /** @type {HTMLAnchorElement} */ (el('a', 'sumopen', 'Open ↗'));
-  fleetOpen.href = 'summary.html?fleet=1';
+  fleetOpen.href = withHide('summary.html?fleet=1', hideChoice);
   fleetOpen.target = '_blank';
   fleetOpen.rel = 'noopener';
   fleetOpen.title = 'View or print the fleet summary: what needs attention across the arrays, with links to each array\'s summary';
@@ -42,7 +46,7 @@ function renderList() {
     if (r.GroupName && r.GroupName !== r.Name) name.title = r.Name;
     label.append(box, name, el('span', 'sumstate ' + (r.Status === 'Up' ? '' : 'off'), statusText[r.Status] || r.Status));
     const open = /** @type {HTMLAnchorElement} */ (el('a', 'sumopen', 'Open ↗'));
-    open.href = `summary.html?array=${encodeURIComponent(r.Name)}`;
+    open.href = withHide(`summary.html?array=${encodeURIComponent(r.Name)}`, hideChoice);
     open.target = '_blank';
     open.rel = 'noopener';
     open.title = `View, print or edit the notes of ${r.GroupName || r.Name}'s summary`;
@@ -68,6 +72,7 @@ async function loadMail() {
   }
   if (mail && !$('sumTo').value) $('sumTo').value = mail.recipients || '';
   renderSchedule(mail && mail.schedule);
+  renderSections();
   if (mail && !mail.sending) setFormats($('sumFormat'), mail);
   if (!mail) setStatus('Could not reach the server.', 'bad');
   else if (!mail.enabled) setStatus(mail.why, 'bad');
@@ -76,6 +81,18 @@ async function loadMail() {
   else setStatus('');
   renderCount();
   return mail;
+}
+
+// The sections that can be left out: ticked = shown. The server's -SummaryHide decides until this browser chooses.
+function renderSections() {
+  hideChoice = savedHide();
+  if (!mail || !mail.sections) return;
+  const hide = hideChoice ?? mail.hide ?? [];
+  renderSectionBoxes($('sumSections'), mail.sections, hide, list => { hideChoice = list; saveHide(list); renderSections(); renderList(); });
+  $('sumSectionsTitle').textContent = hide.length ? `Sections shown (${hide.length} left out)` : 'Sections shown';
+  const label = key => mail.sections.find(x => x.key === key)?.label ?? key;
+  $('sumSectionsDefault').textContent = `The server leaves out: ${(mail.hide || []).length ? mail.hide.map(label).join(', ') : 'nothing'}.`;
+  $('sumSectionsReset').hidden = hideChoice === null;
 }
 
 // The monthly email (-SummaryEmailDay), when it's set up.
@@ -92,7 +109,9 @@ function renderSchedule(s) {
 async function send(which) {
   const format = $('sumFormat').value;
   const to = $('sumTo').value;
+  /** @type {any} */
   const body = which === 'fleet' ? { fleet: true, to, format } : which === 'all' ? { all: true, to, format } : { arrays: [...selected], to, format };
+  if (hideChoice !== null) body.hide = hideChoice;
   const count = which === 'selected' ? selected.size : state.rows.length;
   setStatus(which === 'fleet' ? `${format === 'pdf' ? 'Printing' : 'Generating'} the fleet summary and sending…`
     : `${format === 'pdf' ? 'Printing' : 'Generating'} ${count} summar${count === 1 ? 'y' : 'ies'} and sending…`);
@@ -121,6 +140,7 @@ export function initSummaries() {
     loadMail();
   });
   $('sumClose').addEventListener('click', () => dlg.close());
+  $('sumSectionsReset').addEventListener('click', () => { hideChoice = null; saveHide(null); renderSections(); renderList(); });
   // A click on the backdrop (outside the dialog box) closes it.
   dlg.addEventListener('click', e => {
     const box = dlg.getBoundingClientRect();

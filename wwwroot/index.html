@@ -250,6 +250,14 @@
     <span class="sumdlg-count" id="sumCount"></span>
   </div>
   <ul class="sumlist" id="sumList"></ul>
+  <details class="sumsections" id="sumSectionsBox">
+    <summary id="sumSectionsTitle">Sections shown</summary>
+    <p class="sumdlg-hint">Untick what to leave out of the summaries you open, download or email here, and of what is derived from it
+      (findings, the needs attention list, the grid, tiles and month over month). The dashboard still shows everything.
+      Kept in this browser. <span id="sumSectionsDefault"></span></p>
+    <div class="secboxes" id="sumSections"></div>
+    <button type="button" class="ghost" id="sumSectionsReset" hidden title="Forget this browser's choice and follow the server's -SummaryHide">Use the server's default</button>
+  </details>
   <div class="sumto">
     <label>To <input type="text" id="sumTo" spellcheck="false" autocomplete="off" placeholder="name@example.com, …"></label>
     <label>As <select id="sumFormat"><option value="pdf">PDF</option><option value="docx">Word (.docx)</option></select></label>

@@ -251,6 +251,14 @@ Pdf (the default) or Word. PDF needs Edge or Chrome on this server (-PdfBrowserP
 .PARAMETER SummaryMailTo
 Recipients of the monthly email, separated by commas or semicolons. Defaults to -MailTo.
 
+.PARAMETER SummaryHide
+Sections to leave out of executive summaries (the page, Word, PDF and email; the dashboard's own views are
+unaffected). Nothing is left out by default. This is the default for the monthly email and for the summary page
+until someone ticks other sections there (the Sections list on the summary page and in Executive Summaries).
+Capacity, Performance, SpaceSavings, Protection, SupportCases, Recommendation, KeyFindings, Appendix,
+MonthOverMonth, NeedsAttention, NimbleOS, Health. Hiding one also removes it from the fleet overview's needs
+attention list, status grid, tiles and month over month, and from the key findings. Example: -SummaryHide Protection.
+
 .PARAMETER PdfBrowserPath
 The Microsoft Edge or Google Chrome that prints executive summaries as PDFs for email (headless, from this
 server's own summary page). Defaults to Edge or Chrome where they are usually installed; without either, summaries
@@ -443,6 +451,8 @@ param(
     [string]$SilenceFile = (Join-Path -Path $PSScriptRoot -ChildPath 'silences.json'),
 
     [string]$PdfBrowserPath,
+
+    [string[]]$SummaryHide,
 
     [ValidateRange(1, 90)]
     [int]$SummaryDays = 30,

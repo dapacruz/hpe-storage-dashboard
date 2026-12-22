@@ -24,6 +24,9 @@ replcritical, partnerpaused, partnerdown, vollag, replica) need -Replication: lo
 .PARAMETER Replication
 Serves array2 and array4, which replicate to each other, in place of the healthy and faulted arrays.
 
+.PARAMETER SummaryHide
+Passed to -SummaryHide: the sections left out of executive summaries (e.g. Protection,SupportCases).
+
 .EXAMPLE
 ./tools/Start-HPEStorageDemo.ps1
 
@@ -41,7 +44,9 @@ param(
 
     [string[]]$Faults,
 
-    [switch]$Replication
+    [switch]$Replication,
+
+    [string[]]$SummaryHide
 )
 
 Set-StrictMode -Version Latest
@@ -102,4 +107,5 @@ Write-Host "Demo data in $work. Open http://localhost:$Port/ (Ctrl+C to stop)."
     -CacheFile (& $data 'cache.json') -HistoryFile (& $data 'history.json') -LogCacheFile (& $data 'logs.json') `
     -PerfHistoryFile (& $data 'perf.json') -VolumePerfFile (& $data 'volperf.json') -VolumeUsedFile (& $data 'volused.json') `
     -VolumeHistoryFile (& $data 'volhist.bin') -EventFile (& $data 'events.json') `
-    -SummaryNotesFile (& $data 'summary-notes.json') -SilenceFile (& $data 'silences.json') -LogPath (& $data 'log')
+    -SummaryNotesFile (& $data 'summary-notes.json') -SilenceFile (& $data 'silences.json') -LogPath (& $data 'log') `
+    -SummaryHide $SummaryHide

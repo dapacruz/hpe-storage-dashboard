@@ -247,6 +247,17 @@ saved, open support cases, recommendation), key findings, then numbered sections
   late (after that the month is skipped); a failed send is retried every 30 minutes in that time. The month sent is
   kept in `summary-notes.json`, so a restart doesn't send it twice. The Executive Summaries dialog shows the schedule
   and the next date. `Register-HPEStorageDashboardTask.ps1` passes the same parameters.
+* **Sections**: to ease readers in, any section can be left out (everything is shown by default). `-SummaryHide`
+  takes a list (`-SummaryHide Protection,SupportCases`) of `Capacity`, `Performance`, `SpaceSavings`, `Protection`,
+  `SupportCases`, `Recommendation`, `KeyFindings`, `Appendix`, `MonthOverMonth`, `NeedsAttention`, `NimbleOS`,
+  `Health`. It is the default for the monthly email and for anyone who hasn't chosen. **Sections** on the summary page
+  and **Sections shown** in Executive Summaries are checkboxes for the same list (ticked = shown); a choice is kept
+  in the browser and applies to the page, **Word (.docx)**, the PDF and the email (**Use the server's default** forgets
+  it). A link can say it too: `summary.html?fleet=1&hide=Protection` (an empty `hide=` shows everything). Leaving a
+  section out also leaves out what is derived from it: its key findings, its fleet attention items (and the counts and
+  tiles that follow), grid column, month over month rows and legend; later sections renumber. The fleet's figures kept
+  for month over month stay complete, and the dashboard's own views are not affected. Typed-in text (notes, extra
+  findings, a recommendation's wording) is shown as typed.
 * **Notes**: what the arrays can't report comes from InfoSight or the support portal, so it is typed in with **Edit
   notes** on the summary page, or click the support-case tile or section 2 text to edit in place: open support cases
   (default 0) and the section 2 text (blank = *No open support cases.*), InfoSight's recommendation and its detail
@@ -447,6 +458,7 @@ of its `until` in any time zone, an unknown array or collection, or a removal wi
 | `wwwroot\js\detail.js` | An array's expanded details. |
 | `wwwroot\js\volumedetail.js` | A volume's expanded details (Volumes view). |
 | `wwwroot\js\summaries.js` | The Executive Summaries dialog: open, select and email. |
+| `wwwroot\js\summarysections.js` | The sections list (ticked = shown) shared by the summary page and that dialog. |
 | `wwwroot\js\summaryformat.js` | The PDF / Word choice for emailing summaries. |
 | `wwwroot\summary.html`, `js\summary.js`, `css\summary.css` | The printable fleet and array summary pages, and an array's notes. |
 | `wwwroot\img\` | HPE logo layers. |

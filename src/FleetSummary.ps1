@@ -30,7 +30,7 @@ function Format-FleetVersion {
 
 # One array's row in the status grid, and the attention items it raises.
 function Get-FleetArrayStatus {
-    param($Summary)
+    param($Summary, [string[]]$Hide)
 
     $s = $Summary; $cap = $s.capacity; $perf = $s.performance; $prot = $s.protection; $fw = $s.estate.firmware
     $rec = $s.recommendation; $cpu = $s.notes.cpuPercent
@@ -39,7 +39,7 @@ function Get-FleetArrayStatus {
         param([string]$Level, [string]$Area, [string]$Issue, [string]$Action)
         $items.Add([ordered]@{ level = $Level; area = $Area; arrays = @([ordered]@{ name = $s.array; group = $s.group }); issue = $Issue; action = $Action })
     }
-    $typed = -not $rec.derived -and $rec.kind -ne 'none'
+    $typed = -not $rec.derived -and $rec.kind -ne 'none' -and 'Recommendation' -notin $Hide
     $typedAction = if ($typed) { $rec.headline + $(if ($rec.detail) { " ($($rec.detail))" } else { '' }) } else { $null }
     $usedTyped = $false
 
@@ -242,18 +242,24 @@ function Get-FleetProtectionStatus {
     [ordered]@{ level = $level; text = $text; title = $title + '.'; items = $items.ToArray() }
 }
 
+# What -SummaryHide sections take out of the attention list: the area each attention item belongs to.
+$FleetHideAreas = @{ Capacity = 'capacity'; Performance = 'performance'; Protection = 'protection'; NimbleOS = 'software'; Health = 'health'; Recommendation = 'recommendation' }
+
 # The fleet summary. -Summaries: the arrays' summaries when they're already built. -IncludeArrays adds them to the
-# result (summaries), for the combined document.
+# result (summaries), for the combined document. -Hide: sections to leave out (ConvertTo-SummaryHide; the
+# -SummaryHide default when not given): the attention list, tiles, month over month and legend leave them out. The
+# fleet's figures kept for month over month are always the complete ones.
 function Get-FleetExecutiveSummary {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    param([object[]]$Summaries, [switch]$IncludeArrays)
+    param([object[]]$Summaries, [switch]$IncludeArrays, [string[]]$Hide)
+    $Hide = if ($PSBoundParameters.ContainsKey('Hide')) { ConvertTo-SummaryHide -Value $Hide } else { $script:SummaryHideDefault }
 
     if ($null -eq $Summaries) {
-        $Summaries = @(foreach ($item in $inventory) { $s = Get-ExecutiveSummary -Name $item.Name; if ($null -ne $s) { $s } })
+        $Summaries = @(foreach ($item in $inventory) { $s = Get-ExecutiveSummary -Name $item.Name -Hide $Hide; if ($null -ne $s) { $s } })
     }
     $Summaries = @($Summaries | Sort-Object -Property { $_.group })
-    $statuses  = @(foreach ($s in $Summaries) { Get-FleetArrayStatus -Summary $s })
+    $statuses  = @(foreach ($s in $Summaries) { Get-FleetArrayStatus -Summary $s -Hide $Hide })
     $rows      = @($statuses | ForEach-Object -Process { $_.row })
 
     # Attention: per-array items, then NimbleOS updates grouped by the version offered. Act now first.
@@ -303,6 +309,7 @@ function Get-FleetExecutiveSummary {
     $fleet = [ordered]@{
         title       = 'HPE Storage Fleet Executive Summary'
         generatedAt = (Get-Date).ToString('o')
+        hide        = $Hide
         arrays      = $Summaries.Count
         reachable   = @($Summaries | Where-Object -FilterScript { -not $_.stale }).Count
         perfWindow  = $SummaryPerfLabel
@@ -379,11 +386,24 @@ function Get-FleetExecutiveSummary {
     $figures = Get-FleetHeadline -Fleet $fleet
     Update-FleetHistory -Figures $figures
     $fleet['change'] = Get-FleetChange -Figures $figures
+
+    # What's left out takes its attention items with it, and the counts, the arrays with nothing to do and the tiles follow.
+    $hiddenAreas = @($Hide | ForEach-Object -Process { $FleetHideAreas[$_] } | Where-Object -FilterScript { $_ })
+    if ($hiddenAreas.Count) {
+        $attention = @($attention | Where-Object -FilterScript { $_.area -notin $hiddenAreas })
+        $flagged   = @($attention | ForEach-Object -Process { $_.arrays } | ForEach-Object -Process { $_.name } | Sort-Object -Unique)
+        $fleet['attention'] = [ordered]@{
+            now   = @($attention | Where-Object -FilterScript { $_.level -eq 'crit' }).Count
+            plan  = @($attention | Where-Object -FilterScript { $_.level -eq 'warn' }).Count
+            items = $attention
+            quiet = @($rows | Where-Object -FilterScript { $flagged -notcontains $_.array } | ForEach-Object -Process { $_.group })
+        }
+    }
     # Wording shared by the page and the document.
-    $fleet['changeRows'] = @(Get-FleetChangeRow -Change $fleet.change)
+    $fleet['changeRows'] = @(Get-FleetChangeRow -Change $fleet.change -Hide $Hide)
     $fleet['changeNote'] = Get-FleetChangeNote -Change $fleet.change
-    $fleet['tiles']      = @(Get-FleetTile -Fleet $fleet)
-    $fleet['legend']     = Get-FleetLegend -Fleet $fleet
+    $fleet['tiles']      = @(Get-FleetTile -Fleet $fleet -Hide $Hide)
+    $fleet['legend']     = Get-FleetLegend -Fleet $fleet -Hide $Hide
     if ($IncludeArrays) { $fleet['summaries'] = $Summaries }
     $fleet
 }
@@ -469,14 +489,18 @@ function Get-FleetFileName {
 # Month over month as rows (measure, then, now, change) and the tiles' notes, formatted for the page and the
 # document alike.
 function Get-FleetChangeRow {
-    param($Change)
+    param($Change, [string[]]$Hide)
     $b = $Change.before; $n = $Change.now
     if ($null -eq $b) { return @() }
+    # Items to act on count what every section raises, so they're left out when any of those is.
+    $attentionHidden = 'NeedsAttention' -in $Hide -or @($Hide | Where-Object -FilterScript { $FleetHideAreas.ContainsKey($_) }).Count -gt 0
     $num  = { param($v) if ($null -eq $v) { $null } else { [double]$v } }
     $sign = { param([double]$d, [string]$Text) if ([math]::Abs($d) -lt 1e-9) { 'no change' } elseif ($d -gt 0) { "+$Text" } else { "$([char]0x2212)$Text" } }
     $rows = [System.Collections.Generic.List[object]]::new()
     $add = {
-        param([string]$Label, $Before, $Now, [scriptblock]$Fmt, [string]$Kind)
+        param([string]$Label, $Before, $Now, [scriptblock]$Fmt, [string]$Kind, [string]$Section)
+        if ($Section -eq 'Attention') { if ($attentionHidden) { return } }
+        elseif ($Section -and $Section -in $Hide) { return }
         $bv = & $num $Before; $nv = & $num $Now
         $delta = if ($null -eq $bv -or $null -eq $nv) { '—' } else {
             $d = $nv - $bv
@@ -498,18 +522,18 @@ function Get-FleetChangeRow {
     $size = { param($v) Format-SummarySize -Bytes $v -Short }
     $count = { param($v) '{0}' -f [math]::Round($v) }
     & $add 'Arrays' $b['arrays'] $n.arrays $count 'count'
-    & $add 'Capacity' $b['capacityBytes'] $n.capacityBytes $size 'size'
-    & $add 'Used' $b['usedBytes'] $n.usedBytes $size 'size'
-    & $add 'Used (% of capacity)' $(if ($b['capacityBytes']) { [double]$b['usedBytes'] / [double]$b['capacityBytes'] * 100 }) $(if ($n.capacityBytes) { [double]$n.usedBytes / [double]$n.capacityBytes * 100 }) { param($v) '{0}%' -f (Format-SummaryNumber -Value $v -Decimals 1) } 'pct'
-    & $add 'Saved by data reduction' $b['savedBytes'] $n.savedBytes $size 'size'
-    & $add 'Data reduction' $b['ratio'] $n.ratio { param($v) '{0}x' -f (Format-SummaryNumber -Value $v -Decimals 2) } 'ratio'
-    & $add 'IOPS (business hours, all arrays)' $b['iops'] $n.iops { param($v) Format-SummaryNumber -Value $v } 'rel'
-    & $add 'Throughput (business hours, all arrays)' $b['throughput'] $n.throughput { param($v) Format-SummaryRate $v } 'rel'
-    & $add 'Unprotected data' $(if ($b['protectionBasis'] -eq $n.protectionBasis) { $b['unprotectedPct'] }) $n.unprotectedPct { param($v) '{0}%' -f (Format-SummaryNumber -Value $v -Decimals 1) } 'pct'
-    & $add 'Items to act on now' $b['attentionNow'] $n.attentionNow $count 'count'
-    & $add 'Items to plan' $b['attentionPlan'] $n.attentionPlan $count 'count'
-    & $add 'Arrays behind on NimbleOS' $b['behind'] $n.behind $count 'count'
-    & $add 'Open support cases' $b['supportCases'] $n.supportCases $count 'count'
+    & $add 'Capacity' $b['capacityBytes'] $n.capacityBytes $size 'size' 'Capacity'
+    & $add 'Used' $b['usedBytes'] $n.usedBytes $size 'size' 'Capacity'
+    & $add 'Used (% of capacity)' $(if ($b['capacityBytes']) { [double]$b['usedBytes'] / [double]$b['capacityBytes'] * 100 }) $(if ($n.capacityBytes) { [double]$n.usedBytes / [double]$n.capacityBytes * 100 }) { param($v) '{0}%' -f (Format-SummaryNumber -Value $v -Decimals 1) } 'pct' 'Capacity'
+    & $add 'Saved by data reduction' $b['savedBytes'] $n.savedBytes $size 'size' 'SpaceSavings'
+    & $add 'Data reduction' $b['ratio'] $n.ratio { param($v) '{0}x' -f (Format-SummaryNumber -Value $v -Decimals 2) } 'ratio' 'SpaceSavings'
+    & $add 'IOPS (business hours, all arrays)' $b['iops'] $n.iops { param($v) Format-SummaryNumber -Value $v } 'rel' 'Performance'
+    & $add 'Throughput (business hours, all arrays)' $b['throughput'] $n.throughput { param($v) Format-SummaryRate $v } 'rel' 'Performance'
+    & $add 'Unprotected data' $(if ($b['protectionBasis'] -eq $n.protectionBasis) { $b['unprotectedPct'] }) $n.unprotectedPct { param($v) '{0}%' -f (Format-SummaryNumber -Value $v -Decimals 1) } 'pct' 'Protection'
+    & $add 'Items to act on now' $b['attentionNow'] $n.attentionNow $count 'count' 'Attention'
+    & $add 'Items to plan' $b['attentionPlan'] $n.attentionPlan $count 'count' 'Attention'
+    & $add 'Arrays behind on NimbleOS' $b['behind'] $n.behind $count 'count' 'NimbleOS'
+    & $add 'Open support cases' $b['supportCases'] $n.supportCases $count 'count' 'SupportCases'
     $rows.ToArray()
 }
 
@@ -567,6 +591,9 @@ function New-FleetSummaryDocx {
     $muted  = { param($t) New-DocxParagraph -Runs (New-DocxRun -Text $t -Color $c.Muted -Size 9.5) }
     $h1     = { param($t) New-DocxParagraph -Style 'Heading1' -Runs (New-DocxRun -Text $t) }
     $when   = [datetime]::Parse($f.generatedAt, $script:invariant)
+    # Sections left out (-SummaryHide) are not written.
+    $hide   = @($f.hide)
+    $shown  = { param([string]$Section) $Section -notin $hide }
     $anchorOf = @{}; $n = 0
     foreach ($s in @($Summaries)) { $n++; $anchorOf[$s.array] = "array_$n" }
     $nameRun = {
@@ -589,153 +616,183 @@ function New-FleetSummaryDocx {
     [void]$body.Append((New-DocxParagraph -After 4 -Runs ''))
     $tile = {
         param($Value, $Label, $Sub)
-        New-DocxCell -Width 2412 -Fill $c.TileFill -Paragraphs @(
+        New-DocxCell -Width $tileWidth -Fill $c.TileFill -Paragraphs @(
             (New-DocxParagraph -Before 6 -After 2 -Runs (New-DocxRun -Text $Value -Bold -Color $c.Accent -Size 17)),
             (New-DocxParagraph -After 1 -Runs (New-DocxRun -Text $Label -Bold -Size 9)),
             (New-DocxParagraph -After 6 -Runs (New-DocxRun -Text $Sub -Color $c.Muted -Size 8))
         )
     }
-    $tiles = ''
-    foreach ($x in $f.tiles) { $tiles += & $tile $x.value $x.label $x.sub }
-    [void]$body.Append((New-DocxTable -Widths @(2412, 2412, 2412, 2412) -Rows @($tiles) -Borders Tiles))
+    if (@($f.tiles).Count) {
+        $tileWidth = [int](9648 / @($f.tiles).Count)
+        $tiles = ''
+        foreach ($x in $f.tiles) { $tiles += & $tile $x.value $x.label $x.sub }
+        [void]$body.Append((New-DocxTable -Widths @($f.tiles | ForEach-Object -Process { $tileWidth }) -Rows @($tiles) -Borders Tiles))
+    }
 
     # Needs attention
-    [void]$body.Append((& $h1 'Needs attention'))
-    $items = @($f.attention.items)
-    if ($items.Count -eq 0) { [void]$body.Append((New-DocxParagraph -Runs (New-DocxRun -Text 'Nothing needs attention.'))) }
-    foreach ($a in $items) {
-        $runs = @(New-DocxRun -Text "$([char]0x25CF) " -Color $script:FleetLevelColor[$a.level] -Size 11)
-        $first = $true
-        foreach ($arr in $a.arrays) {
-            if (-not $first) { $runs += New-DocxRun -Text ', ' -Bold }
-            $runs += & $nameRun $arr -Bold
-            $first = $false
+    if (& $shown 'NeedsAttention') {
+        [void]$body.Append((& $h1 'Needs attention'))
+        $items = @($f.attention.items)
+        if ($items.Count -eq 0) { [void]$body.Append((New-DocxParagraph -Runs (New-DocxRun -Text 'Nothing needs attention.'))) }
+        foreach ($a in $items) {
+            $runs = @(New-DocxRun -Text "$([char]0x25CF) " -Color $script:FleetLevelColor[$a.level] -Size 11)
+            $first = $true
+            foreach ($arr in $a.arrays) {
+                if (-not $first) { $runs += New-DocxRun -Text ', ' -Bold }
+                $runs += & $nameRun $arr -Bold
+                $first = $false
+            }
+            $runs += New-DocxRun -Text ": $($a.issue) "
+            $runs += New-DocxRun -Text "$([char]0x2192) $($a.action)" -Bold -Color $c.Accent
+            if ($a['note']) { $runs += New-DocxRun -Text " $($a['note'])" -Color $c.Muted -Size 9 }
+            [void]$body.Append((New-DocxParagraph -After 3 -Runs $runs))
         }
-        $runs += New-DocxRun -Text ": $($a.issue) "
-        $runs += New-DocxRun -Text "$([char]0x2192) $($a.action)" -Bold -Color $c.Accent
-        if ($a['note']) { $runs += New-DocxRun -Text " $($a['note'])" -Color $c.Muted -Size 9 }
-        [void]$body.Append((New-DocxParagraph -After 3 -Runs $runs))
+        if (@($f.attention.quiet).Count) {
+            [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text ('Nothing to do on {0}: {1}.' -f $(if (@($f.attention.quiet).Count -eq 1) { '1 array' } else { "$(@($f.attention.quiet).Count) arrays" }), (Join-SummaryList @($f.attention.quiet))) -Color $c.Muted -Size 9.5)))
+        }
+        [void]$body.Append((New-DocxParagraph -Runs (New-DocxRun -Text ("$([char]0x25CF) red: act now   $([char]0x25CF) amber: plan within 6 months") -Color $c.Muted -Size 8)))
     }
-    if (@($f.attention.quiet).Count) {
-        [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text ('Nothing to do on {0}: {1}.' -f $(if (@($f.attention.quiet).Count -eq 1) { '1 array' } else { "$(@($f.attention.quiet).Count) arrays" }), (Join-SummaryList @($f.attention.quiet))) -Color $c.Muted -Size 9.5)))
-    }
-    [void]$body.Append((New-DocxParagraph -Runs (New-DocxRun -Text ("$([char]0x25CF) red: act now   $([char]0x25CF) amber: plan within 6 months") -Color $c.Muted -Size 8)))
 
     # The status grid
     [void]$body.Append((& $h1 'Arrays'))
-    $widths = @(1500, 1200, 1300, 1200, 1350, 1000, 700, 1398)
     $head = { param($t, $w, $align = 'left') New-DocxCell -Width $w -Fill $c.Head -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $t -Bold -Color 'FFFFFF' -Size 8) -Align $align -Before 2 -After 2 -Tight) }
     $cell = {
         param($Status, [int]$Width)
         New-DocxCell -Width $Width -Fill $script:FleetLevelFill[$Status.level] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $Status.text -Size 8 -NoProof) -Before 2 -After 2 -Tight)
     }
+    # The columns shown: heading, relative width, and the row's status (Key) or a cell of its own.
+    $columns = @(
+        @{ Head = 'Array'; Width = 1500; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (& $nameRun ([ordered]@{ name = $r.array; group = $r.group }) -Bold -Size 8.5) -Before 2 -After 2 -Tight) } }
+        if (& $shown 'Capacity') { @{ Head = 'Capacity'; Width = 1200; Key = 'capacity' } }
+        if (& $shown 'Performance') { @{ Head = 'Performance'; Width = 1300; Key = 'performance' } }
+        if (& $shown 'Protection') { @{ Head = 'Protection'; Width = 1200; Key = 'protection' } }
+        if (& $shown 'NimbleOS') { @{ Head = 'NimbleOS'; Width = 1350; Key = 'software' } }
+        if (& $shown 'Health') { @{ Head = 'Health'; Width = 1000; Key = 'health' } }
+        if (& $shown 'SupportCases') { @{ Head = 'Cases'; Width = 700; Align = 'right'; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text ([string]$r.cases) -Size 8) -Align right -Before 2 -After 2 -Tight) } } }
+        if (& $shown 'Recommendation') { @{ Head = 'Action'; Width = 1398; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $r.recommendation -Size 8) -Before 2 -After 2 -Tight) } } }
+    )
+    $total = ($columns | ForEach-Object -Process { $_['Width'] } | Measure-Object -Sum).Sum
+    $widths = @($columns | ForEach-Object -Process { [int]($_['Width'] * 9648 / $total) })
     $rows = [System.Collections.Generic.List[object]]::new()
-    $rows.Add(((& $head 'Array' $widths[0]) + (& $head 'Capacity' $widths[1]) + (& $head 'Performance' $widths[2]) + (& $head 'Protection' $widths[3]) +
-            (& $head 'NimbleOS' $widths[4]) + (& $head 'Health' $widths[5]) + (& $head 'Cases' $widths[6] 'right') + (& $head 'Action' $widths[7])))
+    $line = ''
+    for ($k = 0; $k -lt $columns.Count; $k++) { $line += & $head $columns[$k]['Head'] $widths[$k] $(if ($columns[$k]['Align']) { $columns[$k]['Align'] } else { 'left' }) }
+    $rows.Add($line)
     foreach ($r in @($f.rows)) {
-        $rows.Add(((New-DocxCell -Width $widths[0] -Paragraphs (New-DocxParagraph -Runs (& $nameRun ([ordered]@{ name = $r.array; group = $r.group }) -Bold -Size 8.5) -Before 2 -After 2 -Tight)) +
-                (& $cell $r.capacity $widths[1]) + (& $cell $r.performance $widths[2]) + (& $cell $r.protection $widths[3]) +
-                (& $cell $r.software $widths[4]) + (& $cell $r.health $widths[5]) +
-                (New-DocxCell -Width $widths[6] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text ([string]$r.cases) -Size 8) -Align right -Before 2 -After 2 -Tight)) +
-                (New-DocxCell -Width $widths[7] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $r.recommendation -Size 8) -Before 2 -After 2 -Tight))))
+        $line = ''
+        for ($k = 0; $k -lt $columns.Count; $k++) {
+            $line += if ($columns[$k]['Key']) { & $cell $r.($columns[$k]['Key']) $widths[$k] } else { & $columns[$k]['Cell'] $r $widths[$k] }
+        }
+        $rows.Add($line)
     }
     [void]$body.Append((New-DocxTable -Widths $widths -Rows $rows.ToArray() -HeaderRows 1 -Borders Spaced))
     [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text $f.legend -Color $c.Muted -Size 8)))
 
     # Page 2: month over month and the figures behind the grid
-    [void]$body.Append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
-    [void]$body.Append((& $h1 'Month over month'))
-    $change = $f.change
-    $changeRows = @($f.changeRows)
-    if ($changeRows.Count) {
-        $since = ([datetime]::ParseExact($change.since, 'yyyy-MM-dd', $script:invariant)).ToString('d MMM yyyy', $script:invariant)
-        $w = @(4248, 1800, 1800, 1800)
-        $mk = { param($t, $align, [switch]$Bold) New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 9 -Bold:$Bold) -Align $align -After 0 -Tight }
-        $trows = @((& $head 'Measure' $w[0]) + (& $head $since $w[1] 'right') + (& $head 'Now' $w[2] 'right') + (& $head 'Change' $w[3] 'right'))
-        foreach ($r in $changeRows) {
-            $trows += (New-DocxCell -Width $w[0] -Paragraphs (& $mk $r.label 'left')) + (New-DocxCell -Width $w[1] -Paragraphs (& $mk $r.before 'right')) +
-                      (New-DocxCell -Width $w[2] -Paragraphs (& $mk $r.now 'right')) + (New-DocxCell -Width $w[3] -Paragraphs (& $mk $r.change 'right' -Bold))
-        }
-        [void]$body.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))
+    if (@('MonthOverMonth', 'Capacity', 'Performance', 'SpaceSavings', 'NimbleOS' | Where-Object -FilterScript { & $shown $_ }).Count) {
+        [void]$body.Append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
     }
-    else { [void]$body.Append((& $muted $f.changeNote)) }
+    if (& $shown 'MonthOverMonth') {
+        [void]$body.Append((& $h1 'Month over month'))
+        $change = $f.change
+        $changeRows = @($f.changeRows)
+        if ($changeRows.Count) {
+            $since = ([datetime]::ParseExact($change.since, 'yyyy-MM-dd', $script:invariant)).ToString('d MMM yyyy', $script:invariant)
+            $w = @(4248, 1800, 1800, 1800)
+            $mk = { param($t, $align, [switch]$Bold) New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 9 -Bold:$Bold) -Align $align -After 0 -Tight }
+            $trows = @((& $head 'Measure' $w[0]) + (& $head $since $w[1] 'right') + (& $head 'Now' $w[2] 'right') + (& $head 'Change' $w[3] 'right'))
+            foreach ($r in $changeRows) {
+                $trows += (New-DocxCell -Width $w[0] -Paragraphs (& $mk $r.label 'left')) + (New-DocxCell -Width $w[1] -Paragraphs (& $mk $r.before 'right')) +
+                          (New-DocxCell -Width $w[2] -Paragraphs (& $mk $r.now 'right')) + (New-DocxCell -Width $w[3] -Paragraphs (& $mk $r.change 'right' -Bold))
+            }
+            [void]$body.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))
+        }
+        else { [void]$body.Append((& $muted $f.changeNote)) }
+    }
 
     $rowsOf = { param([scriptblock]$Where) @(@($f.rows) | Where-Object -FilterScript $Where) }
-    [void]$body.Append((& $h1 'Capacity'))
-    $cap = & $rowsOf { $null -ne $_.usedPct }
-    if ($cap.Count) {
-        $charts.Add((New-DocxHBarChart -Title 'Capacity used' -Subtitle ('% of each array''s capacity  ·  warning at {0}% used, critical at {1}%' -f (100 - $f.capacity.warningPct), (100 - $f.capacity.criticalPct)) `
-                    -Categories @($cap | ForEach-Object -Process { $_.group }) -Format '0' -LabelFormat '0"%"' -Max 100 `
-                    -Series @(@{ name = 'Used'; color = $c.Blue; values = [double[]]@($cap | ForEach-Object -Process { $_.usedPct }); colors = @($cap | ForEach-Object -Process { $script:FleetLevelColor[$_.capacity.level] }) })))
-        [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height (& $chartHeight $cap.Count))))
-    }
-    $run = @(& $rowsOf { $null -ne $_.daysToFull } | Sort-Object -Property { $_.daysToFull })
-    if ($run.Count) {
-        $charts.Add((New-DocxHBarChart -Title 'Capacity runway' -Subtitle ('Days until full at the last {0} days'' growth (365 = a year or more)  ·  act now within {1} days, plan within {2}' -f $f.capacity.windowDays, $f.thresholds.runwayCritDays, $f.thresholds.runwayWarnDays) `
-                    -Categories @($run | ForEach-Object -Process { $_.group }) -Format '0' -Max 365 `
-                    -Series @(@{ name = 'Days'; color = $c.Blue; values = [double[]]@($run | ForEach-Object -Process { [math]::Max(0, [math]::Min(365, [double]$_.daysToFull)) }); colors = @($run | ForEach-Object -Process { $script:FleetLevelColor[$_.capacity.level] }) })))
-        [void]$body.Append((New-DocxParagraph -After 2 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height (& $chartHeight $run.Count))))
-    }
-    $flat = @($f.rows).Count - $run.Count
-    [void]$body.Append((& $muted $(if ($run.Count) { "$flat of $(@($f.rows).Count) arrays aren't growing (or have too little history) and are left out of the runway chart." } else { 'No array is growing, so there''s no runway to show.' })))
-
-    [void]$body.Append((& $h1 'Performance'))
-    $period = Format-SummaryPeriod $f.perfDays
-    [void]$body.Append((& $muted ('{0}{1}, {2}. Ranked by average IOPS.' -f $period.Substring(0, 1).ToUpper(), $period.Substring(1), $f.perfWindow)))
-    $perf = @(& $rowsOf { $null -ne $_.avgIops } | Sort-Object -Property { [double]$_.avgIops } -Descending)
-    if ($perf.Count) {
-        $w = @(1900, 1150, 1150, 1450, 1200, 1500, 1298)
-        $mk = { param($t, $align) New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 8.5 -NoProof) -Align $align -After 0 -Tight }
-        $trows = @((& $head 'Array' $w[0]) + (& $head 'Avg IOPS' $w[1] 'right') + (& $head 'Peak IOPS' $w[2] 'right') + (& $head 'Avg throughput' $w[3] 'right') +
-                   (& $head 'Avg latency' $w[4] 'right') + (& $head 'Avg queue depth' $w[5] 'right') + (& $head 'Spikes' $w[6] 'right'))
-        foreach ($r in $perf) {
-            $trows += (New-DocxCell -Width $w[0] -Paragraphs (New-DocxParagraph -Runs (& $nameRun ([ordered]@{ name = $r.array; group = $r.group }) -Size 8.5) -After 0 -Tight)) +
-                      (New-DocxCell -Width $w[1] -Paragraphs (& $mk (Format-SummaryNumber $r.avgIops) 'right')) +
-                      (New-DocxCell -Width $w[2] -Paragraphs (& $mk (Format-SummaryNumber $r.peakIops) 'right')) +
-                      (New-DocxCell -Width $w[3] -Paragraphs (& $mk (Format-SummaryRate $r.avgThroughput) 'right')) +
-                      (New-DocxCell -Width $w[4] -Fill $(if ($null -ne $r.avgLatencyUs -and $r.avgLatencyUs -ge $f.thresholds.latencyAvgUs) { $script:FleetLevelFill.warn }) -Paragraphs (& $mk (Format-SummaryLatency $r.avgLatencyUs) 'right')) +
-                      (New-DocxCell -Width $w[5] -Paragraphs (& $mk (Format-SummaryQueueDepth $r.avgQueueDepth) 'right')) +
-                      (New-DocxCell -Width $w[6] -Paragraphs (& $mk ([string]$r.spikes) 'right'))
+    if (& $shown 'Capacity') {
+        [void]$body.Append((& $h1 'Capacity'))
+        $cap = & $rowsOf { $null -ne $_.usedPct }
+        if ($cap.Count) {
+            $charts.Add((New-DocxHBarChart -Title 'Capacity used' -Subtitle ('% of each array''s capacity  ·  warning at {0}% used, critical at {1}%' -f (100 - $f.capacity.warningPct), (100 - $f.capacity.criticalPct)) `
+                        -Categories @($cap | ForEach-Object -Process { $_.group }) -Format '0' -LabelFormat '0"%"' -Max 100 `
+                        -Series @(@{ name = 'Used'; color = $c.Blue; values = [double[]]@($cap | ForEach-Object -Process { $_.usedPct }); colors = @($cap | ForEach-Object -Process { $script:FleetLevelColor[$_.capacity.level] }) })))
+            [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height (& $chartHeight $cap.Count))))
         }
-        [void]$body.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))
-        $lat = @($perf | Where-Object -FilterScript { $null -ne $_.avgLatencyUs } | Sort-Object -Property { [double]$_.p95LatencyUs } -Descending)
-        if ($lat.Count) {
-            [void]$body.Append((New-DocxParagraph -After 0 -Runs ''))
-            $charts.Add((New-DocxHBarChart -Title 'Latency' -Subtitle ('Milliseconds  ·  target: under {0} ms average and under {1} ms at the 95th percentile' -f ($f.thresholds.latencyAvgUs / 1000), ($f.thresholds.latencyP95Us / 1000)) `
-                        -Categories @($lat | ForEach-Object -Process { $_.group }) -Format '0.0' -LabelFormat '0.00' `
-                        -Series @(
-                            @{ name = 'Average'; color = '2E7DD7'; values = [double[]]@($lat | ForEach-Object -Process { [double]$_.avgLatencyUs / 1000 }) },
-                            @{ name = '95th percentile'; color = 'F05A7E'; values = [double[]]@($lat | ForEach-Object -Process { if ($null -ne $_.p95LatencyUs) { [double]$_.p95LatencyUs / 1000 } else { 0 } }) })))
-            [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height ([math]::Min(8.4, 0.95 + 0.36 * $lat.Count)))))
+        $run = @(& $rowsOf { $null -ne $_.daysToFull } | Sort-Object -Property { $_.daysToFull })
+        if ($run.Count) {
+            $charts.Add((New-DocxHBarChart -Title 'Capacity runway' -Subtitle ('Days until full at the last {0} days'' growth (365 = a year or more)  ·  act now within {1} days, plan within {2}' -f $f.capacity.windowDays, $f.thresholds.runwayCritDays, $f.thresholds.runwayWarnDays) `
+                        -Categories @($run | ForEach-Object -Process { $_.group }) -Format '0' -Max 365 `
+                        -Series @(@{ name = 'Days'; color = $c.Blue; values = [double[]]@($run | ForEach-Object -Process { [math]::Max(0, [math]::Min(365, [double]$_.daysToFull)) }); colors = @($run | ForEach-Object -Process { $script:FleetLevelColor[$_.capacity.level] }) })))
+            [void]$body.Append((New-DocxParagraph -After 2 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height (& $chartHeight $run.Count))))
         }
+        $flat = @($f.rows).Count - $run.Count
+        [void]$body.Append((& $muted $(if ($run.Count) { "$flat of $(@($f.rows).Count) arrays aren't growing (or have too little history) and are left out of the runway chart." } else { 'No array is growing, so there''s no runway to show.' })))
     }
-    else { [void]$body.Append((& $muted 'No performance samples yet.')) }
 
-    $dr = @(& $rowsOf { $null -ne $_.ratio } | Sort-Object -Property { [double]$_.ratio } -Descending)
-    [void]$body.Append((& $h1 'Data reduction'))
-    if ($dr.Count) {
-        [void]$body.Append((& $muted ('{0} written takes {1} on disk across the fleet ({2}x).' -f (Format-SummarySize -Bytes $f.savings.preBytes -Short), (Format-SummarySize -Bytes $f.savings.postBytes -Short), (Format-SummaryNumber -Value $f.savings.ratio -Decimals 2))))
-        $charts.Add((New-DocxHBarChart -Title 'Data reduction by array' -Subtitle 'Compression and deduplication: data written ÷ space it takes' `
-                    -Categories @($dr | ForEach-Object -Process { $_.group }) -Format '0.0' -LabelFormat '0.00"x"' `
-                    -Series @(@{ name = 'Ratio'; color = $c.Accent; values = [double[]]@($dr | ForEach-Object -Process { $_.ratio }) })))
-        [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height (& $chartHeight $dr.Count))))
-    }
-    else { [void]$body.Append((& $muted 'Not collected yet.')) }
-
-    [void]$body.Append((& $h1 'NimbleOS'))
-    $versions = @($f.software.versions)
-    if ($versions.Count) {
-        $w = @(2000, 900, 6748)
-        $trows = @((& $head 'Version' $w[0]) + (& $head 'Arrays' $w[1] 'right') + (& $head 'Arrays running it' $w[2]))
-        foreach ($v in $versions) {
-            $trows += (New-DocxCell -Width $w[0] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $v.version -Bold -Size 9) -After 0 -Tight)) +
-                      (New-DocxCell -Width $w[1] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text ([string]@($v.arrays).Count) -Size 9) -Align right -After 0 -Tight)) +
-                      (New-DocxCell -Width $w[2] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text (@($v.arrays) -join ', ') -Size 9) -After 0 -Tight))
+    if (& $shown 'Performance') {
+        [void]$body.Append((& $h1 'Performance'))
+        $period = Format-SummaryPeriod $f.perfDays
+        [void]$body.Append((& $muted ('{0}{1}, {2}. Ranked by average IOPS.' -f $period.Substring(0, 1).ToUpper(), $period.Substring(1), $f.perfWindow)))
+        $perf = @(& $rowsOf { $null -ne $_.avgIops } | Sort-Object -Property { [double]$_.avgIops } -Descending)
+        if ($perf.Count) {
+            $w = @(1900, 1150, 1150, 1450, 1200, 1500, 1298)
+            $mk = { param($t, $align) New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 8.5 -NoProof) -Align $align -After 0 -Tight }
+            $trows = @((& $head 'Array' $w[0]) + (& $head 'Avg IOPS' $w[1] 'right') + (& $head 'Peak IOPS' $w[2] 'right') + (& $head 'Avg throughput' $w[3] 'right') +
+                       (& $head 'Avg latency' $w[4] 'right') + (& $head 'Avg queue depth' $w[5] 'right') + (& $head 'Spikes' $w[6] 'right'))
+            foreach ($r in $perf) {
+                $trows += (New-DocxCell -Width $w[0] -Paragraphs (New-DocxParagraph -Runs (& $nameRun ([ordered]@{ name = $r.array; group = $r.group }) -Size 8.5) -After 0 -Tight)) +
+                          (New-DocxCell -Width $w[1] -Paragraphs (& $mk (Format-SummaryNumber $r.avgIops) 'right')) +
+                          (New-DocxCell -Width $w[2] -Paragraphs (& $mk (Format-SummaryNumber $r.peakIops) 'right')) +
+                          (New-DocxCell -Width $w[3] -Paragraphs (& $mk (Format-SummaryRate $r.avgThroughput) 'right')) +
+                          (New-DocxCell -Width $w[4] -Fill $(if ($null -ne $r.avgLatencyUs -and $r.avgLatencyUs -ge $f.thresholds.latencyAvgUs) { $script:FleetLevelFill.warn }) -Paragraphs (& $mk (Format-SummaryLatency $r.avgLatencyUs) 'right')) +
+                          (New-DocxCell -Width $w[5] -Paragraphs (& $mk (Format-SummaryQueueDepth $r.avgQueueDepth) 'right')) +
+                          (New-DocxCell -Width $w[6] -Paragraphs (& $mk ([string]$r.spikes) 'right'))
+            }
+            [void]$body.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))
+            $lat = @($perf | Where-Object -FilterScript { $null -ne $_.avgLatencyUs } | Sort-Object -Property { [double]$_.p95LatencyUs } -Descending)
+            if ($lat.Count) {
+                [void]$body.Append((New-DocxParagraph -After 0 -Runs ''))
+                $charts.Add((New-DocxHBarChart -Title 'Latency' -Subtitle ('Milliseconds  ·  target: under {0} ms average and under {1} ms at the 95th percentile' -f ($f.thresholds.latencyAvgUs / 1000), ($f.thresholds.latencyP95Us / 1000)) `
+                            -Categories @($lat | ForEach-Object -Process { $_.group }) -Format '0.0' -LabelFormat '0.00' `
+                            -Series @(
+                                @{ name = 'Average'; color = '2E7DD7'; values = [double[]]@($lat | ForEach-Object -Process { [double]$_.avgLatencyUs / 1000 }) },
+                                @{ name = '95th percentile'; color = 'F05A7E'; values = [double[]]@($lat | ForEach-Object -Process { if ($null -ne $_.p95LatencyUs) { [double]$_.p95LatencyUs / 1000 } else { 0 } }) })))
+                [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height ([math]::Min(8.4, 0.95 + 0.36 * $lat.Count)))))
+            }
         }
-        [void]$body.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))
-        [void]$body.Append((& $muted ('{0} of {1} arrays have a newer release offered (or group members on different versions). Releases on HPE''s denied list for an array are not counted.' -f $f.software.behind, $f.arrays)))
+        else { [void]$body.Append((& $muted 'No performance samples yet.')) }
     }
-    else { [void]$body.Append((& $muted 'Not read yet.')) }
+
+    if (& $shown 'SpaceSavings') {
+        $dr = @(& $rowsOf { $null -ne $_.ratio } | Sort-Object -Property { [double]$_.ratio } -Descending)
+        [void]$body.Append((& $h1 'Data reduction'))
+        if ($dr.Count) {
+            [void]$body.Append((& $muted ('{0} written takes {1} on disk across the fleet ({2}x).' -f (Format-SummarySize -Bytes $f.savings.preBytes -Short), (Format-SummarySize -Bytes $f.savings.postBytes -Short), (Format-SummaryNumber -Value $f.savings.ratio -Decimals 2))))
+            $charts.Add((New-DocxHBarChart -Title 'Data reduction by array' -Subtitle 'Compression and deduplication: data written ÷ space it takes' `
+                        -Categories @($dr | ForEach-Object -Process { $_.group }) -Format '0.0' -LabelFormat '0.00"x"' `
+                        -Series @(@{ name = 'Ratio'; color = $c.Accent; values = [double[]]@($dr | ForEach-Object -Process { $_.ratio }) })))
+            [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 6.7 -Height (& $chartHeight $dr.Count))))
+        }
+        else { [void]$body.Append((& $muted 'Not collected yet.')) }
+    }
+
+    if (& $shown 'NimbleOS') {
+        [void]$body.Append((& $h1 'NimbleOS'))
+        $versions = @($f.software.versions)
+        if ($versions.Count) {
+            $w = @(2000, 900, 6748)
+            $trows = @((& $head 'Version' $w[0]) + (& $head 'Arrays' $w[1] 'right') + (& $head 'Arrays running it' $w[2]))
+            foreach ($v in $versions) {
+                $trows += (New-DocxCell -Width $w[0] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $v.version -Bold -Size 9) -After 0 -Tight)) +
+                          (New-DocxCell -Width $w[1] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text ([string]@($v.arrays).Count) -Size 9) -Align right -After 0 -Tight)) +
+                          (New-DocxCell -Width $w[2] -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text (@($v.arrays) -join ', ') -Size 9) -After 0 -Tight))
+            }
+            [void]$body.Append((New-DocxTable -Widths $w -Rows $trows -HeaderRows 1))
+            [void]$body.Append((& $muted ('{0} of {1} arrays have a newer release offered (or group members on different versions). Releases on HPE''s denied list for an array are not counted.' -f $f.software.behind, $f.arrays)))
+        }
+        else { [void]$body.Append((& $muted 'Not read yet.')) }
+    }
 
     # Each array's summary, each starting on a new page.
     $final = $script:DocxPortraitSection
@@ -752,7 +809,7 @@ function New-FleetSummaryDocx {
 
 # The four tiles, for the page and the document: capacity, data reduction, needs attention, support cases.
 function Get-FleetTile {
-    param($Fleet)
+    param($Fleet, [string[]]$Hide)
     $f = $Fleet; $ch = $f.change
     $since = if ($ch.since) { ([datetime]::ParseExact($ch.since, 'yyyy-MM-dd', $script:invariant)).ToString('d MMM', $script:invariant) } else { $null }
     $delta = {
@@ -766,38 +823,53 @@ function Get-FleetTile {
         if ([math]::Abs($d) -lt 1e-9) { "; no change since $since" } else { '; {0}{1} since {2}' -f $(if ($d -gt 0) { '+' } else { [char]0x2212 }), $text, $since }
     }
     $cap = $f.capacity; $sv = $f.savings; $at = $f.attention
-    @(
+    $tiles = @(
         [ordered]@{
+            section = 'Capacity'
             value = if ($null -ne $cap.usedPct) { '{0}%' -f [math]::Round($cap.usedPct) } else { '—' }
             label = 'Capacity used'
             sub   = if ($null -ne $cap.usedPct) { '{0} of {1}{2}' -f (Format-SummarySize -Bytes $cap.usedBytes -Short), (Format-SummarySize -Bytes $cap.capacityBytes -Short), (& $delta 'usedBytes' 'size') } else { 'Not read yet' }
         },
         [ordered]@{
+            section = 'SpaceSavings'
             value = if ($sv.ratio) { '{0}x' -f (Format-SummaryNumber -Value $sv.ratio -Decimals 2) } else { '—' }
             label = 'Data reduction'
             sub   = if ($sv.ratio) { '{0} saved' -f (Format-SummarySize -Bytes $sv.savedBytes -Short) } else { 'Not collected yet' }
         },
         [ordered]@{
+            section = 'NeedsAttention'
             value = if ($at.now) { '{0} now' -f $at.now } elseif ($at.plan) { '{0} to plan' -f $at.plan } else { 'None' }
             label = if ($at.now) { 'To act on now' } else { 'Needs attention' }
             sub   = '{0}{1} of {2} arrays need nothing' -f $(if ($at.now -and $at.plan) { "$($at.plan) more to plan; " } else { '' }), @($at.quiet).Count, $f.arrays
         },
         [ordered]@{
+            section = 'SupportCases'
             value = [string]$f.support.cases
             label = 'Open support cases'
             sub   = if ($f.support.cases) { 'On {0} array{1}{2}' -f $f.support.arrays, $(if ($f.support.arrays -ne 1) { 's' } else { '' }), (& $delta 'supportCases' 'count') } else { 'Tracked with HPE support' }
         }
     )
+    foreach ($t in $tiles) { if ($t.section -notin $Hide) { $t.Remove('section'); $t } }
 }
 
-# What the grid's colors mean.
+# What the grid's colors mean (only for the columns shown).
 function Get-FleetLegend {
-    param($Fleet)
+    param($Fleet, [string[]]$Hide)
     $t = $Fleet.thresholds
-    ('Red: act now. Amber: plan. Capacity: red when full within {0} days or at the critical free space, amber within {1} days or at the warning level. ' +
-     'Performance: average latency (business hours); amber from {2} ms average, {3} ms p95 or 80% CPU. Protection: the worse of the share of data with no snapshot ' +
-     'schedule (counting online volumes that aren''t replicas; amber from {4}%, red from {5}%) and the worst volume collection (critical or warning: behind on replication or missed snapshots). NimbleOS: amber when a newer release is offered. Health: red when the array couldn''t be read, ' +
-     'has a critical alarm or a hardware problem.') -f $t.runwayCritDays, $t.runwayWarnDays, ($t.latencyAvgUs / 1000), ($t.latencyP95Us / 1000), $t.unprotectedWarn, $t.unprotectedCrit
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add('Red: act now. Amber: plan.')
+    if ('Capacity' -notin $Hide) {
+        $parts.Add(('Capacity: red when full within {0} days or at the critical free space, amber within {1} days or at the warning level.' -f $t.runwayCritDays, $t.runwayWarnDays))
+    }
+    if ('Performance' -notin $Hide) {
+        $parts.Add(('Performance: average latency (business hours); amber from {0} ms average, {1} ms p95 or 80% CPU.' -f ($t.latencyAvgUs / 1000), ($t.latencyP95Us / 1000)))
+    }
+    if ('Protection' -notin $Hide) {
+        $parts.Add(('Protection: the worse of the share of data with no snapshot schedule (counting online volumes that aren''t replicas; amber from {0}%, red from {1}%) and the worst volume collection (critical or warning: behind on replication or missed snapshots).' -f $t.unprotectedWarn, $t.unprotectedCrit))
+    }
+    if ('NimbleOS' -notin $Hide) { $parts.Add('NimbleOS: amber when a newer release is offered.') }
+    if ('Health' -notin $Hide) { $parts.Add('Health: red when the array couldn''t be read, has a critical alarm or a hardware problem.') }
+    $parts -join ' '
 }
 
 # When there's no month-over-month comparison yet, why.

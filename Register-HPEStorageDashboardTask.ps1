@@ -68,6 +68,9 @@ Passed to -DashboardUrl, the address the emails link to.
 .PARAMETER PdfBrowserPath
 Passed to -PdfBrowserPath: the Edge or Chrome that prints executive summaries as PDFs.
 
+.PARAMETER SummaryHide
+Passed to -SummaryHide: the sections left out of executive summaries (e.g. Protection,SupportCases).
+
 .PARAMETER SummaryEmailDay
 Passed to -SummaryEmailDay: the day of the month (1-28) the fleet executive summary is emailed. Needs
 -SmtpServer and -MailTo.
@@ -154,6 +157,8 @@ param(
 
     [string]$PdfBrowserPath,
 
+    [string[]]$SummaryHide,
+
     [ValidateRange(0, 28)]
     [int]$SummaryEmailDay = 0,
 
@@ -220,6 +225,7 @@ if ($SmtpServer -or $MailTo) {
     if ($DashboardUrl) { $argumentLine += ' -DashboardUrl "{0}"' -f $DashboardUrl }
 }
 if ($PdfBrowserPath) { $argumentLine += ' -PdfBrowserPath "{0}"' -f $PdfBrowserPath }
+if ($SummaryHide) { $argumentLine += ' -SummaryHide "{0}"' -f ($SummaryHide -join ',') }
 
 # The monthly executive summary email.
 if ($SummaryEmailDay) {
