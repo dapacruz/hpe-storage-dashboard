@@ -340,6 +340,8 @@ tr.data-stale .bar { opacity: .55; }
 .cap-critical .bar > span { background: var(--crit-bar); }
 .pct { width: 52px; text-align: right; font-weight: 600; }
 .cap-warning .pct { color: var(--warn); } .cap-critical .pct { color: var(--crit); }
+.usedline { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.usedtext { white-space: nowrap; text-align: right; }
 .trend { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 4px; cursor: help; }
 .spark { display: block; overflow: visible; }
 .spark .line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
