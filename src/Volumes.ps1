@@ -304,7 +304,7 @@ function Get-VolumesJson {
         $sb = [System.Text.StringBuilder]::new()
         [void]$sb.Append('{"version":').Append($script:volumeVersion).Append(',"slot":').Append($slot)
         [void]$sb.Append(',"slotSeconds":').Append($VolumeSlotSeconds)
-        [void]$sb.Append(',"usedSlotSeconds":').Append($VolumeUsedSlotSeconds).Append(',"usedUnit":1048576,"volumes":[')
+        [void]$sb.Append(',"usedSlot":').Append($usedSlot).Append(',"usedSlotSeconds":').Append($VolumeUsedSlotSeconds).Append(',"usedUnit":1048576,"volumes":[')
         $first = $true
         foreach ($array in $script:volumeLatest.Keys) {
             $entry = $script:volumeLatest[$array]

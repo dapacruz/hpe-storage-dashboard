@@ -487,7 +487,10 @@ export async function loadVolumes(force) {
       const tp = x.rt == null ? null : x.rt + (x.wt || 0);
       const lat = iops > 0 ? ((x.rl || 0) * x.ri + (x.wl || 0) * (x.wi || 0)) / iops : null;
       const sr = x.s || [[], [], []];
-      const used = (x.u || []).map((b, i) => b == null ? null : [i, b]).filter(Boolean);
+      // Each point's real time: the window's last slot is the server's current one, so a null at the end (no reading
+      // in the latest slots) doesn't shift the rest.
+      const un = (x.u || []).length;
+      const used = (x.u || []).map((b, i) => b == null ? null : [d.usedSlot - (un - 1) + i, b]).filter(Boolean);
       return { isVolume: true, Name: x.n, Array: x.a, Pool: x.pool, Folder: x.folder, Policy: x.pp, Online: x.on,
                SizeBytes: x.size, UsedBytes: x.used, WrittenBytes: x.wr, SnapBytes: x.snap, Snaps: x.snaps, Connections: x.conns, At: x.at * 1000,
                Encryption: x.enc, Serial: x.sn, Collection: x.vc, ReplicationRole: x.rr, ReplicationPartner: x.rp,
