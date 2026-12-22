@@ -127,15 +127,9 @@ export function volumeDetailRow(v) {
     bar.append(fill);
     cap.append(bar);
   }
-  // Used space over time, like an array's: the table's sparkline, larger. Its points are offsets from the start
-  // of the kept history, so they're anchored to end at the latest reading for the date labels.
-  const ut = v.UsedTrend;
-  if (ut) {
-    const last = ut.Points[ut.Points.length - 1][0];
-    const end = v.At ? v.At / 1000 : Date.now() / 1000;
-    const chart = bigChart(ut.Points.map(([t, b]) => [t - last + end, b]));
-    if (chart) cap.append(el('div', 'sub', 'Volume usage over time'), chart);
-  }
+  // Used space over time, like an array's: the table's sparkline, larger.
+  const chart = v.UsedTrend && bigChart(v.UsedTrend.Points);
+  if (chart) cap.append(el('div', 'sub', 'Volume usage over time'), chart);
   const free = volFree(v);
   const used = volUsed(v);
   cap.append(kv([
