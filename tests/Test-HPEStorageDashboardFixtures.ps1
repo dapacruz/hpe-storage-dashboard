@@ -892,6 +892,14 @@ if (Test-Path -LiteralPath (Join-Path -Path $FixturePath -ChildPath $alertScenar
         # Its protection is the fleet grid's: no share without schedules, so at most its (stale) collections' level.
         Assert-That -Condition ($summaryMail.Body -match 'protection (Not read|Collections on time \(stale\))' -and $summaryMail.Body -notmatch 'All protected') -Message "The summary email's text doesn't show protection as not known: $($summaryMail.Body)"
 
+        # With sections left out, the email's table leaves out their columns too.
+        $before = @(Get-RelayMessage -Relay $relay).Count
+        $asked  = Invoke-WebRequest -Uri "$($dashboard.Base)/api/summary/email" -Method POST -ContentType 'application/json' -Body (@{ arrays = @($alertScenario.Target); hide = @('Protection', 'Recommendation') } | ConvertTo-Json) -SkipHttpErrorCheck -TimeoutSec 30
+        Assert-That -Condition ($asked.StatusCode -eq 200) -Message "The summary email with hide was refused ($($asked.StatusCode)): $($asked.Content)"
+        Wait-Until -What 'the summary email with sections left out' -Condition { @(Get-RelayMessage -Relay $relay).Count -gt $before }
+        $hiddenMail = @(Get-RelayMessage -Relay $relay)[-1]
+        Assert-That -Condition ($hiddenMail.Body -match 'used ' -and $hiddenMail.Body -notmatch 'protection |recommendation ') -Message "The summary email with Protection and Recommendation hidden still has them: $($hiddenMail.Body)"
+
         $errors = @(Get-Content -LiteralPath $dashboard.Log | Where-Object -FilterScript { $_ -match $logFailure })
         Assert-That -Condition ($errors.Count -eq 0) -Message "The alert email run's dashboard logged $($errors.Count) error(s), first: $($errors | Select-Object -First 1)"
     }

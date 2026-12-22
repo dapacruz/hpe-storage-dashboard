@@ -1436,16 +1436,20 @@ function Invoke-SummaryMailSend {
     $html = [System.Text.StringBuilder]::new()
     $text = [System.Text.StringBuilder]::new()
     $fleet = $Pending.Fleet
+    # What the summaries leave out (-SummaryHide) is left out of the email body too.
+    $hide = @($summaries[0].hide)
     [void]$html.Append('<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933">')
     if ($fleet) {
         $intro = 'The fleet executive summary for {0} array{1} is attached as one {2} document: the fleet overview, then each array''s summary.' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what
         [void]$html.Append(('<p style="margin:0 0 12px">{0}</p>' -f (& $enc $intro)))
         [void]$text.AppendLine($intro).AppendLine()
         # What needs attention, as on the summary's first page.
-        $items = @($fleet.attention.items)
-        $head = if ($items.Count) { 'Needs attention: {0} to act on now, {1} to plan' -f $fleet.attention.now, $fleet.attention.plan } else { 'Nothing needs attention.' }
-        [void]$html.Append(('<p style="margin:0 0 6px"><b>{0}</b></p>' -f (& $enc $head)))
-        [void]$text.AppendLine($head)
+        $items = if ('NeedsAttention' -in $hide) { @() } else { @($fleet.attention.items) }
+        $head = if ('NeedsAttention' -in $hide) { $null } elseif ($items.Count) { 'Needs attention: {0} to act on now, {1} to plan' -f $fleet.attention.now, $fleet.attention.plan } else { 'Nothing needs attention.' }
+        if ($head) {
+            [void]$html.Append(('<p style="margin:0 0 6px"><b>{0}</b></p>' -f (& $enc $head)))
+            [void]$text.AppendLine($head)
+        }
         if ($items.Count) {
             [void]$html.Append('<ul style="margin:0;padding-left:20px">')
             foreach ($a in $items) {
@@ -1464,8 +1468,15 @@ function Invoke-SummaryMailSend {
         [void]$html.Append(('<p style="margin:0 0 12px">Executive summaries for {0} array{1} are attached as {2} documents.</p>' -f $summaries.Count, $(if ($summaries.Count -ne 1) { 's' } else { '' }), $what))
         [void]$text.AppendLine("Executive summaries for $($summaries.Count) array(s) are attached as $what documents.").AppendLine()
     }
+    # The table's columns: the array, then what isn't left out.
+    $columns = @(
+        if ('Capacity' -notin $hide) { 'Used' }
+        if ('SpaceSavings' -notin $hide) { 'Data reduction' }
+        if ('Recommendation' -notin $hide) { 'Recommendation' }
+        if ('Protection' -notin $hide) { 'Protection' }
+    )
     [void]$html.Append('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px">')
-    [void]$html.Append('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th><th>Used</th><th>Data reduction</th><th>Recommendation</th><th>Protection</th></tr>')
+    [void]$html.Append(('<tr style="background:#1f2933;color:#fff;text-align:left"><th>Array</th>{0}</tr>' -f (($columns | ForEach-Object -Process { "<th>$_</th>" }) -join '')))
     $message = [System.Net.Mail.MailMessage]::new()
     try {
         if ($fleet) {
@@ -1485,10 +1496,11 @@ function Invoke-SummaryMailSend {
             $dr   = if ($s.savings.available -and $s.savings.ratio) { '{0}x' -f (Format-SummaryNumber -Value $s.savings.ratio -Decimals 2) } else { '—' }
             $rec  = $s.recommendation.headline + $(if ($s.recommendation.detail) { " ($($s.recommendation.detail))" } else { '' })
             # Protection as the fleet grid gives it: the worse of unprotected data and the worst volume collection.
-            $prot = (Get-FleetProtectionStatus -Summary $s).text
-            [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f
-                (& $enc $s.group), $used, $dr, (& $enc $rec), (& $enc $prot)))
-            [void]$text.AppendLine(('{0}: used {1}, data reduction {2}, recommendation {3}, protection {4}' -f $s.group, $used, $dr, $rec, $prot))
+            $prot = if ('Protection' -notin $hide) { (Get-FleetProtectionStatus -Summary $s).text }
+            $values = [ordered]@{ 'Used' = $used; 'Data reduction' = $dr; 'Recommendation' = $rec; 'Protection' = $prot }
+            [void]$html.Append(('<tr style="border-top:1px solid #d5dbe1"><td><b>{0}</b></td>{1}</tr>' -f
+                (& $enc $s.group), (($columns | ForEach-Object -Process { '<td>{0}</td>' -f (& $enc $values[$_]) }) -join '')))
+            [void]$text.AppendLine(($s.group + $(if ($columns.Count) { ': ' + (($columns | ForEach-Object -Process { '{0} {1}' -f $_.ToLowerInvariant(), $values[$_] }) -join ', ') } else { '' })))
             if ($fleet) { continue }
             if ($Pending.Format -eq 'pdf') {
                 $bytes = [System.IO.File]::ReadAllBytes($Pending.Files[$i].Path)

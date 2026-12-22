@@ -60,7 +60,7 @@ function Get-FleetArrayStatus {
             }
             elseif ($cap.severity -in 'warning', 'critical') { '{0}% free, at the {1} level.' -f (Format-SummaryNumber -Value $cap.freePct -Decimals 1), $cap.severity }
             else { '{0}% used.' -f [math]::Round($cap.usedPct) }
-        $action = if ($typed -and $rec.kind -in 'hardware', 'both') { $usedTyped = $true; $typedAction } else { 'Add capacity or free space' }
+        $action = if ($typed -and $rec.kind -in 'hardware', 'both') { $usedTyped = 'Capacity' -notin $Hide; $typedAction } else { 'Add capacity or free space' }
         & $item $capLevel 'capacity' $issue $action
     }
 
@@ -75,7 +75,7 @@ function Get-FleetArrayStatus {
         if ($null -ne $perf.avgLatencyUs) { $bits += 'latency {0} average, {1} p95' -f (Format-SummaryLatency $perf.avgLatencyUs), (Format-SummaryLatency $perf.p95LatencyUs) }
         if ($null -ne $cpu) { $bits += 'controller CPU about {0}%' -f [math]::Round($cpu) }
         $issue = if ($bits.Count) { $t = Join-SummaryList $bits; $t.Substring(0, 1).ToUpper() + $t.Substring(1) + '.' } else { 'InfoSight flags performance.' }
-        $action = if ($typed -and $rec.kind -in 'hardware', 'both' -and "$($rec.headline) $($rec.detail)" -match 'controller|cpu|performance|cache') { $usedTyped = $true; $typedAction } else { 'Review the workload and controller headroom' }
+        $action = if ($typed -and $rec.kind -in 'hardware', 'both' -and "$($rec.headline) $($rec.detail)" -match 'controller|cpu|performance|cache') { $usedTyped = 'Performance' -notin $Hide; $typedAction } else { 'Review the workload and controller headroom' }
         & $item $perfLevel 'performance' $issue $action
     }
 
@@ -106,7 +106,7 @@ function Get-FleetArrayStatus {
         & $item 'crit' 'health' ("Not read in the last collection ($healthText); figures are from $last.") 'Check the array''s network and login'
     }
     if ($hw.Count) {
-        & $item 'crit' 'health' ($hw[0].TrimEnd('.') + $(if ($hw.Count -gt 1) { ' (and {0} more)' -f ($hw.Count - 1) } else { '' }) + '.') $(if ($s.support.cases) { 'Follow up the open support case' } else { 'Open a support case' })
+        & $item 'crit' 'health' ($hw[0].TrimEnd('.') + $(if ($hw.Count -gt 1) { ' (and {0} more)' -f ($hw.Count - 1) } else { '' }) + '.') $(if ($s.support.cases -and 'SupportCases' -notin $Hide) { 'Follow up the open support case' } else { 'Open a support case' })
     }
     if ($s.alarms.count) {
         $what = if ($s.alarms.critical) { '{0} critical alarm{1}' -f $s.alarms.critical, $(if ($s.alarms.critical -ne 1) { 's' } else { '' }) } else { '{0} alarm{1}' -f $s.alarms.count, $(if ($s.alarms.count -ne 1) { 's' } else { '' }) }

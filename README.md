@@ -256,7 +256,7 @@ saved, open support cases, recommendation), key findings, then numbered sections
   it). A link can say it too: `summary.html?fleet=1&hide=Protection` (an empty `hide=` shows everything). Leaving a
   section out also leaves out what is derived from it: its key findings, its fleet attention items (and the counts and
   tiles that follow), grid column, month over month rows and legend; later sections renumber. The fleet's figures kept
-  for month over month stay complete, and the dashboard's own views are not affected. Typed-in text (notes, extra
+  for month over month stay complete, and the dashboard's own views are not affected. Hiding only keeps a section off the page, documents and email text: the figures are still in the `/api/summary` data, so it isn't an access control. Typed-in text (notes, extra
   findings, a recommendation's wording) is shown as typed.
 * **Notes**: what the arrays can't report comes from InfoSight or the support portal, so it is typed in with **Edit
   notes** on the summary page, or click the support-case tile or section 2 text to edit in place: open support cases

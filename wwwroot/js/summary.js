@@ -530,7 +530,7 @@ function renderFleetDoc() {
   setSections(f.mail || {}, f.hide || []);
   // With every array's summary on the page, names jump to them; otherwise they open them.
   const anchors = new Map((f.summaries || []).map((s, i) => [s.array, `a-${i + 1}`]));
-  const hrefOf = a => anchors.has(a.name) ? `#${anchors.get(a.name)}` : `summary.html?array=${encodeURIComponent(a.name)}`;
+  const hrefOf = a => anchors.has(a.name) ? `#${anchors.get(a.name)}` : withHide(`summary.html?array=${encodeURIComponent(a.name)}`, hideChoice);
   const sections = renderFleet(f, hrefOf, anchors.size > 0);
   (f.summaries || []).forEach((s, i) => sections.push(...renderArray(s, { id: `a-${i + 1}` })));
   $('doc').replaceChildren(...sections);
