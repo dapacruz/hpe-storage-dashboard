@@ -965,11 +965,14 @@ $('mailForm').addEventListener('submit', async e => {
   }
 });
 
-// Support cases start from the default each time a summary page is opened by hand (the server's own page loads for
-// PDFs and email carry hide= and keep what was entered).
+// An array's support cases start from the default each time its summary page is opened by hand. Not on a reload or
+// back/forward (what was just typed stays), not on the fleet page (it only shows them), and not on the server's own
+// loads for PDFs and email (keep=1), which must see what was entered.
 async function start() {
-  if (!params.has('hide')) {
-    try { await post('api/summary/reset-support', fleetMode ? { fleet: true } : { array: arrayName }); } catch { /* shown as saved */ }
+  const navigation = performance.getEntriesByType('navigation')[0];
+  const revisit = navigation && (navigation.type === 'reload' || navigation.type === 'back_forward');
+  if (!fleetMode && !params.has('keep') && !revisit) {
+    try { await post('api/summary/reset-support', { array: arrayName }); } catch { /* shown as saved */ }
   }
   loadArrays();
   reload();

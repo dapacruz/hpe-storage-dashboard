@@ -122,7 +122,7 @@ foreach ($case in @(
 }
 
 # Shares show their real value at both ends, so unprotected never reads 100% while some data is protected.
-foreach ($case in @(@(0, '–'), @(0.004, '<0.01%'), @(0.04, '0.04%'), @(0.4, '0.4%'), @(1.3, '1.3%'), @(52.4, '52%'), @(98.7, '98.7%'), @(99.6, '99.6%'), @(99.96, '99.96%'), @(99.995, '>99.99%'), @(100, '100%'))) {
+foreach ($case in @(@(0, '–'), @(0.004, '<0.01%'), @(0.04, '0.04%'), @(0.4, '0.4%'), @(1.3, '1.3%'), @(52.4, '52%'), @(98.7, '98.7%'), @(99.6, '99.6%'), @(99.96, '99.96%'), @(99.995, '>99.99%'), @(100, '100%'), @(52.5, '53%'), @(0.25, '0.3%'), @(97.5, '98%'))) {
     $got = Format-SummaryShare $case[0]
     $checks++
     if ($got -ne $case[1]) { $problems.Add("Format-SummaryShare $($case[0]) is '$got', expected '$($case[1])'") }
