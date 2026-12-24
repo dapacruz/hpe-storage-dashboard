@@ -238,7 +238,11 @@ function Get-ArrayProtection {
         if (-not $byCollection.ContainsKey($vc)) { $byCollection[$vc] = [System.Collections.Generic.List[object]]::new() }
         $byCollection[$vc].Add($v)
     }
-    $hasVolumes = if ($Protection -is [System.Collections.IDictionary]) { $Protection.Contains('Volumes') } else { $null -ne $Protection.PSObject.Properties['Volumes'] }
+    # Whether the volume list was read: present and not $null (a failed read leaves the key there, $null). An empty list
+    # is read, with no volumes. Read straight off the object: Get-FieldValue would turn an empty list into $null.
+    $hasVolumes = $false
+    if ($Protection -is [System.Collections.IDictionary]) { if ($Protection.Contains('Volumes')) { $hasVolumes = $null -ne $Protection['Volumes'] } }
+    elseif ($null -ne $Protection.PSObject.Properties['Volumes']) { $hasVolumes = $null -ne $Protection.PSObject.Properties['Volumes'].Value }
     $partners  = @{}
     foreach ($p in @(Get-FieldValue -Object $Protection -Name 'Partners')) {
         if ($null -ne $p) { $partners[[string](Get-FieldValue -Object $p -Name 'Name')] = $p }

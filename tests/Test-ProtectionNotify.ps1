@@ -178,6 +178,10 @@ $lateRead = {
         Schedules   = @(@{ Name = 's'; CollectionId = '1'; Period = 1; PeriodUnit = 'hours'; Retain = 5; Created = $nowUnix - 864000; LastSnapshot = $nowUnix - 259200 })
     }
 }
+# A volume list that wasn't read (null, as a failed read leaves it) never turns a late collection into a quiet one.
+$unread = & $lateRead @(); $unread.Volumes = $null
+$got = @(Get-ArrayProtection -Array 'a' -Protection $unread -WarnFactor 2 -CritFactor 4 -CritHours 24)[0]
+if ($got.level -ne 'critical') { $problems.Add("Late collection with an unread volume list is $($got.level), expected critical") }
 foreach ($case in @(
         @{ Label = 'empty'; Volumes = @(); Level = 'none'; Impacted = 0 }
         @{ Label = 'only an offline volume'; Volumes = @(@{ Name = 'v'; Collection = 'vc'; Online = $false }); Level = 'none'; Impacted = 0 }

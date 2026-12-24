@@ -740,8 +740,14 @@ $collector = {
                                 param([string]$SchedId)
                                 try {
                                     $any = [System.Collections.Generic.List[object]]::new()
-                                    & $readRestPages $toolkit 'snapshot_collections/detail' @{ sched_id = $SchedId; sortBy = '-creation_time'; pageSize = 1; fields = @('id', 'creation_time', 'repl_status') } { param($Rows) $any.AddRange([object[]]$Rows); $true }
-                                    if ($any.Count) { [ordered]@{ At = (& $readProp $any[0] 'creation_time') -as [long]; Status = [string](& $readProp $any[0] 'repl_status') } }
+                                    try { & $readRestPages $toolkit 'snapshot_collections/detail' @{ sched_id = $SchedId; sortBy = '-creation_time'; pageSize = 1; fields = @('id', 'creation_time', 'repl_status') } { param($Rows) $any.AddRange([object[]]$Rows); $true } }
+                                    catch {
+                                        # Arrays that refuse a sorted page (the sort is taken for a pagination cursor): every row, newest kept.
+                                        $any.Clear()
+                                        & $readRestPages $toolkit 'snapshot_collections/detail' @{ sched_id = $SchedId } { param($Rows) $any.AddRange([object[]]$Rows); $false }
+                                    }
+                                    $newestRow = @($any | Sort-Object -Property { (& $readProp $_ 'creation_time') -as [long] } -Descending | Select-Object -First 1)[0]
+                                    if ($null -ne $newestRow) { [ordered]@{ At = (& $readProp $newestRow 'creation_time') -as [long]; Status = [string](& $readProp $newestRow 'repl_status') } }
                                 }
                                 catch { $null }
                             }
