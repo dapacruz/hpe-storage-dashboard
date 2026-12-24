@@ -86,18 +86,17 @@ function Set-SummaryNote {
     Get-SummaryNote -Name $Name
 }
 
-# Back to the default for the support cases (count 0, text "No open support cases.") of the named arrays, keeping
-# every other note: they are opened afresh each time a summary page is opened. Saves only when something changed.
-function Reset-SummarySupportCase {
+# Every note of the named arrays back to blank (support cases 0 and its default text, no recommendation, CPU or extra
+# findings): opening a summary starts from nothing, and what is typed in is for that view. Saves only when something
+# was there.
+function Reset-SummaryNote {
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)] [string[]]$Name)
 
     $changed = $false
     foreach ($n in $Name) {
-        $saved = $null
-        if (-not $script:summaryNotes.TryGetValue($n, [ref]$saved) -or $saved -isnot [System.Collections.IDictionary]) { continue }
-        if (($saved.Contains('supportCases') -or $saved.Contains('supportNotes')) -and $PSCmdlet.ShouldProcess($n, 'Reset the support cases')) {
-            $saved.Remove('supportCases'); $saved.Remove('supportNotes'); $changed = $true
+        if ($script:summaryNotes.ContainsKey($n) -and $PSCmdlet.ShouldProcess($n, 'Clear the executive summary notes')) {
+            [void]$script:summaryNotes.Remove($n); $changed = $true
         }
     }
     if ($changed) { Save-SummaryNotesFile }

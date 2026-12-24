@@ -933,7 +933,7 @@ $('arrayPick').addEventListener('change', e => {
   arrayName = name;
   history.replaceState(null, '', withHide(`?array=${encodeURIComponent(arrayName)}`, hideChoice));
   $('notes').reset();
-  post('api/summary/reset-support', { array: arrayName }).catch(() => {}).then(load);
+  post('api/summary/reset-notes', { array: arrayName }).catch(() => {}).then(load);
 });
 $('notes').addEventListener('submit', async e => {
   e.preventDefault();
@@ -965,14 +965,14 @@ $('mailForm').addEventListener('submit', async e => {
   }
 });
 
-// An array's support cases start from the default each time its summary page is opened by hand. Not on a reload or
-// back/forward (what was just typed stays), not on the fleet page (it only shows them), and not on the server's own
-// loads for PDFs and email (keep=1), which must see what was entered.
+// Notes and support cases start blank each time a summary is opened by hand: the fleet summary clears every array's,
+// an array's summary its own. Not on a reload or back/forward (what was just typed stays), and not on the server's
+// own loads for PDFs and email (keep=1), which must see what was entered.
 async function start() {
   const navigation = performance.getEntriesByType('navigation')[0];
   const revisit = navigation && (navigation.type === 'reload' || navigation.type === 'back_forward');
-  if (!fleetMode && !params.has('keep') && !revisit) {
-    try { await post('api/summary/reset-support', { array: arrayName }); } catch { /* shown as saved */ }
+  if (!params.has('keep') && !revisit) {
+    try { await post('api/summary/reset-notes', fleetMode ? { fleet: true } : { array: arrayName }); } catch { /* shown as saved */ }
   }
   loadArrays();
   reload();

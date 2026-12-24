@@ -29,7 +29,7 @@ $source = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 's
 $FleetHideAreas = @{ Capacity = 'capacity'; Performance = 'performance'; Protection = 'protection'; NimbleOS = 'software'; Health = 'health'; Recommendation = 'recommendation' }
 
 $wanted = @{
-    'Summary.ps1'      = 'Format-SummaryNumber', 'Format-SummaryShare', 'Format-SummaryUnprotectedVolumes', 'Format-SummarySize', 'Format-SummaryDuration', 'Format-SummaryRate', 'Get-RetentionBucket',
+    'Summary.ps1'      = 'Format-SummaryNumber', 'Format-SummaryShare', 'Format-SummaryUnprotectedVolumes', 'Reset-SummaryNote', 'Format-SummarySize', 'Format-SummaryDuration', 'Format-SummaryRate', 'Get-RetentionBucket',
                          'Join-SummaryList', 'Get-SummaryAppName', 'Get-SummaryProtection', 'Get-SummaryNothingToProtect'
     'FleetSummary.ps1' = @('Get-FleetChangeRow')
 }
@@ -134,6 +134,19 @@ foreach ($case in @(@(21, 22, '21 of 22 volumes'), @(22, 22, '22 volumes'), @(1,
     $checks++
     if ($got -ne $case[2]) { $problems.Add("Format-SummaryUnprotectedVolumes $($case[0]) of $($case[1]) is '$got', expected '$($case[2])'") }
 }
+
+# Opening a summary clears every note of the arrays it names, and saves once; others are kept.
+$script:summaryNotes = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$script:summaryNotes['a'] = @{ supportCases = 3; supportNotes = 'x'; recommendation = 'Add capacity'; cpuPercent = 50; comments = 'y'; updatedAt = 't' }
+$script:summaryNotes['b'] = @{ supportCases = 1 }
+$script:saves = 0
+function Save-SummaryNotesFile { $script:saves++ }
+Reset-SummaryNote -Name 'a', 'missing' -Confirm:$false
+$checks++
+if ($script:summaryNotes.ContainsKey('a') -or -not $script:summaryNotes.ContainsKey('b') -or $script:saves -ne 1) { $problems.Add("Reset-SummaryNote left 'a' (present $($script:summaryNotes.ContainsKey('a'))), lost 'b' (present $($script:summaryNotes.ContainsKey('b'))) or saved $($script:saves) times, expected cleared, kept and 1") }
+Reset-SummaryNote -Name 'a' -Confirm:$false
+$checks++
+if ($script:saves -ne 1) { $problems.Add("Reset-SummaryNote on nothing saved again ($($script:saves) saves)") }
 
 if ($problems.Count) {
     $problems | ForEach-Object -Process { Write-Host "FAIL: $_" }
