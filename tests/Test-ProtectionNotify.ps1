@@ -167,6 +167,51 @@ $read = @{
 $sync = Get-ArrayProtection -Array 'a' -Protection $read -WarnFactor 2 -CritFactor 4 -CritHours 24
 if ($sync.level -ne 'unjudged') { $problems.Add("A synchronous collection with a schedule that can't be judged is $($sync.level), expected unjudged") }
 
+# A collection that is late but has no volume exposed (empty, or only offline volumes and replicas) is no problem; one
+# with an online volume is, and lists it as impacted.
+$nowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$lateRead = {
+    param([object[]]$Volumes)
+    @{
+        CollectedAt = [datetime]::UtcNow; TimeZone = 'UTC'; Partners = @(); Volumes = $Volumes
+        Collections = @(@{ Id = '1'; Name = 'vc'; Volumes = $Volumes.Count; Upstream = $Volumes.Count })
+        Schedules   = @(@{ Name = 's'; CollectionId = '1'; Period = 1; PeriodUnit = 'hours'; Retain = 5; Created = $nowUnix - 864000; LastSnapshot = $nowUnix - 259200 })
+    }
+}
+# A volume list that wasn't read (null, as a failed read leaves it) never turns a late collection into a quiet one.
+$unread = & $lateRead @(); $unread.Volumes = $null
+$got = @(Get-ArrayProtection -Array 'a' -Protection $unread -WarnFactor 2 -CritFactor 4 -CritHours 24)[0]
+if ($got.level -ne 'critical') { $problems.Add("Late collection with an unread volume list is $($got.level), expected critical") }
+foreach ($case in @(
+        @{ Label = 'empty'; Volumes = @(); Level = 'none'; Impacted = 0 }
+        @{ Label = 'only an offline volume'; Volumes = @(@{ Name = 'v'; Collection = 'vc'; Online = $false }); Level = 'none'; Impacted = 0 }
+        @{ Label = 'an online volume'; Volumes = @(@{ Name = 'v'; Collection = 'vc'; Online = $true }); Level = 'critical'; Impacted = 1 }
+    )) {
+    $got = @(Get-ArrayProtection -Array 'a' -Protection (& $lateRead $case.Volumes) -WarnFactor 2 -CritFactor 4 -CritHours 24)[0]
+    if ($got.level -ne $case.Level -or @($got.impacted).Count -ne $case.Impacted) {
+        $problems.Add("Late collection with $($case.Label) is $($got.level) with $(@($got.impacted).Count) impacted, expected $($case.Level) with $($case.Impacted)")
+    }
+}
+
+# A replicating schedule is judged on its own newest completed replicated snapshot collection, never on its volumes'
+# (another schedule's replicas would hide it). With none found it is behind, and says what the array does hold for it.
+$replRead = {
+    param($VolumeLastReplicated)
+    @{
+        CollectedAt = [datetime]::UtcNow; TimeZone = 'UTC'; Partners = @()
+        Volumes     = @(@{ Name = 'v'; Collection = 'vc'; Online = $true; LastReplicated = $VolumeLastReplicated })
+        Collections = @(@{ Id = '1'; Name = 'vc'; Partner = 'dr'; Volumes = 1; Upstream = 1 })
+        Schedules   = @(@{ Name = 's'; CollectionId = '1'; Partner = 'dr'; Period = 1; PeriodUnit = 'hours'; ReplicateEvery = 1; Retain = 5; Created = $nowUnix - 864000; LastSnapshot = $nowUnix - 600; LastReplicated = $null })
+    }
+}
+$got = @(Get-ArrayProtection -Array 'a' -Protection (& $replRead ($nowUnix - 900)) -WarnFactor 2 -CritFactor 4 -CritHours 24)[0]
+if ($got.level -ne 'critical') { $problems.Add("Replicating schedule with no replica of its own is $($got.level) though its volumes replicated recently, expected critical") }
+# And says what the array does hold for the schedule when it finds no completed replica.
+$noReplica = & $replRead $null
+$noReplica.Schedules[0].NewestAny = @{ At = $nowUnix - 7200; Status = 'pending' }
+$got = @(Get-ArrayProtection -Array 'a' -Protection $noReplica -WarnFactor 2 -CritFactor 4 -CritHours 24)[0]
+if ($got.detail -notlike '*No completed replica found for schedule s*newest snapshot collection is 2h old*"pending"*') { $problems.Add("A schedule with no replica says '$($got.detail)'") }
+
 # The warning taking back a critical is dropped from a full queue last, like a baseline: nothing would queue it again.
 $null = Update-Collection -Was critical -Level none -Schedules @() -Critical
 for ($i = 0; $i -lt 200; $i++) { $null = Send-Event -Kind alarm -Level crit -Text "Alarm $i" }

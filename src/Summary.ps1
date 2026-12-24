@@ -86,6 +86,23 @@ function Set-SummaryNote {
     Get-SummaryNote -Name $Name
 }
 
+# Back to the default for the support cases (count 0, text "No open support cases.") of the named arrays, keeping
+# every other note: they are opened afresh each time a summary page is opened. Saves only when something changed.
+function Reset-SummarySupportCase {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(Mandatory)] [string[]]$Name)
+
+    $changed = $false
+    foreach ($n in $Name) {
+        $saved = $null
+        if (-not $script:summaryNotes.TryGetValue($n, [ref]$saved) -or $saved -isnot [System.Collections.IDictionary]) { continue }
+        foreach ($field in 'supportCases', 'supportNotes') {
+            if ($saved.Contains($field) -and $PSCmdlet.ShouldProcess($n, "Reset $field")) { $saved.Remove($field); $changed = $true }
+        }
+    }
+    if ($changed) { Save-SummaryNotesFile }
+}
+
 # Writes -SummaryNotesFile: every array's notes, the month the monthly email last went out and the fleet's daily
 # figures.
 function Save-SummaryNotesFile {
@@ -120,14 +137,21 @@ function Format-SummarySize {
     '{0} {1}' -f (Format-SummaryNumber -Value $v -Decimals $decimals), $unit
 }
 
-# A share in the protection table: "–" for none, "<2%" for a sliver, otherwise a whole percent.
+# A share in the protection table: "–" for none, a whole percent from 2% to 98%, and the real value at either end
+# so the columns still add up: one decimal below 2% and above 98% ("0.4%", "98.7%"), two within 0.1% of none or
+# all ("0.04%", "99.96%"), "<0.01%" and ">99.99%" past that. 100% only when it is exactly 100.
 function Format-SummaryShare {
     param($Percent)
     if ($null -eq $Percent) { return 'n/a' }
     $p = [double]$Percent
     if ($p -le 0) { return '–' }
-    if ($p -lt 2) { return '<2%' }
-    '{0}%' -f [math]::Round($p)
+    if ($p -ge 100) { return '100%' }
+    $edge = [math]::Min($p, 100 - $p)
+    if ($edge -ge 2) { return '{0}%' -f [math]::Round($p) }
+    $inv = [cultureinfo]::InvariantCulture
+    if ($edge -ge 0.1) { return '{0}%' -f ([math]::Round($p, 1).ToString('0.0', $inv)) }
+    if ($edge -ge 0.01) { return '{0}%' -f ([math]::Round($p, 2).ToString('0.00', $inv)) }
+    if ($p -lt 50) { '<0.01%' } else { '>99.99%' }
 }
 
 # An interval or retention in seconds as words: "15 minutes", "1 hour", "6 hours", "1 day", "1 week", "24 weeks".
@@ -368,16 +392,20 @@ function Get-SummaryVolumeReplication {
 # array itself wasn't read in the last collection); one never judged is Not read. level is the worst tone (crit,
 # warn, ok; na with nothing judged), text a sentence on how many need attention, and note says when it's stale.
 function Get-SummaryReplication {
-    param([string]$Name, $Fleet, [switch]$Stale)
+    # -NothingToProtect: the array's volumes are all replicas or offline (Get-SummaryNothingToProtect), so no collection of
+    # it has anything to report, whatever the judged collections say (they read their volumes in a different round).
+    param([string]$Name, $Fleet, [switch]$Stale, [switch]$NothingToProtect)
 
     $result = [ordered]@{ available = $false; reason = $null }
-    $mine = @($Fleet.collections | Where-Object -FilterScript { $_.array -eq $Name })
+    # A collection with no online volume of its own (empty, or only offline volumes and replicas) has nothing to report.
+    $ofArray = @($Fleet.collections | Where-Object -FilterScript { $_.array -eq $Name })
+    $mine = @($ofArray | Where-Object -FilterScript { -not $NothingToProtect -and -not ($_ -is [System.Collections.IDictionary] -and $_.Contains('memberCount') -and $_['memberCount'] -eq 0) })
     $readError = @($Fleet.errors | Where-Object -FilterScript { $_.array -eq $Name }) | Select-Object -First 1
     if ($mine.Count -eq 0 -and $null -ne $readError) {
         $result.reason = 'The array''s replication couldn''t be read yet ({0}).' -f ([string]$readError.error).TrimEnd('.')
         return $result
     }
-    if ($mine.Count -eq 0 -and @($Fleet.unprotected | ForEach-Object -Process { $_.array }) -notcontains $Name) {
+    if ($ofArray.Count -eq 0 -and @($Fleet.unprotected | ForEach-Object -Process { $_.array }) -notcontains $Name) {
         $result.reason = 'Replication status isn''t known yet: it''s read with the detail data (every few minutes after startup).'
         return $result
     }
@@ -398,6 +426,7 @@ function Get-SummaryReplication {
             interval     = $c.interval
             intervalText = if ($c.interval) { Format-SummaryDuration -Seconds $c.interval } else { $null }
             impacted     = @($c.impacted).Count
+            detail       = Get-FieldValue -Object $c -Name 'detail'
             stale        = [bool]$c.stale -or [bool]$Stale
             judgedAt     = $c.judgedAt
             silence      = if ($null -ne $silence) { [ordered]@{ reason = $silence.reason; untilDate = $silence.untilDate } } else { $null }
@@ -412,7 +441,9 @@ function Get-SummaryReplication {
     $result.counts      = [ordered]@{ total = $collections.Count; critical = $critical; warning = $warning; silenced = @($collections | Where-Object -FilterScript { $null -ne $_.silence }).Count }
     $result.collections = $collections
     $plural = { param([int]$N, [string]$Word) '{0} {1}{2}' -f $N, $Word, $(if ($N -ne 1) { 's' } else { '' }) }
-    $result.text = if ($collections.Count -eq 0) { 'No volume collections of its own to judge (a collection holding only replicas is judged on its upstream array).' }
+    $result.text = if ($collections.Count -eq 0 -and $NothingToProtect) { 'No volumes to replicate: this array has no online volume of its own (every volume is a replica or offline).' }
+        elseif ($collections.Count -eq 0 -and $ofArray.Count) { 'No volumes to replicate: its volume collections hold no online volumes.' }
+        elseif ($collections.Count -eq 0) { 'No volume collections of its own to judge (a collection holding only replicas is judged on its upstream array).' }
         elseif ($critical + $warning) {
             '{0} of {1} need{2} attention: {3}.' -f ($critical + $warning), (& $plural $collections.Count 'volume collection'), $(if ($critical + $warning -eq 1) { 's' } else { '' }),
                 (Join-SummaryList @($(if ($critical) { "$critical critical" }), $(if ($warning) { "$warning warning" })))
@@ -483,10 +514,11 @@ function Get-SummaryPerformance {
     foreach ($e in $script:events) {
         if ([long]$e.t -ge $since -and $e.array -eq $Name -and $e.kind -eq 'performance' -and $e.level -in 'warn', 'crit') { $spikes++ }
     }
+    $coveredDays = if ($null -ne $firstAt) { [math]::Min($SummaryPerfDays, [math]::Round(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $firstAt) / 86400, 1)) } else { 0 }
     [ordered]@{
         window         = $SummaryPerfLabel
         samples        = $n
-        days           = if ($null -ne $firstAt) { [math]::Min($SummaryPerfDays, [math]::Round(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $firstAt) / 86400, 1)) } else { 0 }
+        days           = $coveredDays
         avgIops        = if ($n) { $iopsSum / $n } else { $null }
         peakIops       = if ($n) { $peakIops } else { $null }
         avgThroughput  = if ($n) { $tpSum / $n } else { $null }
@@ -496,7 +528,7 @@ function Get-SummaryPerformance {
         avgQueueDepth  = if ($qdCount) { $qdSum / $qdCount } else { $null }
         peakQueueDepth = if ($qdCount) { $peakQd } else { $null }
         spikes         = $spikes
-        spikeDays      = [math]::Min($SummaryPerfDays, $EventDays)    # the events kept may cover less
+        spikeDays      = [math]::Min($coveredDays, $EventDays)    # the days of data there are, and the events kept may cover less
     }
 }
 
@@ -585,6 +617,7 @@ function Get-SummaryEstate {
             available = $true
             volumes   = $volumes.Count
             count     = $unconnected.Count
+            online    = @($volumes | Where-Object -FilterScript { Test-OnlineNonReplicaVolume -Volume $_ }).Count
             usedBytes = $used
             top       = @($unconnected | Select-Object -First 3 | ForEach-Object -Process { [ordered]@{ name = [string](& $field $_ 'Name'); usedBytes = [double](& $field $_ 'UsedBytes') } })
             # (a replication destination's replicas are offline by design)
@@ -746,7 +779,8 @@ function Get-ExecutiveSummary {
         daysToWarning = if ($forecast) { $forecast.DaysToWarning } else { $null }
         daysToFull    = if ($forecast) { $forecast.DaysToFull } else { $null }
         fullDate      = if ($forecast -and $null -ne $forecast.DaysToFull -and $forecast.DaysToFull -gt 0) { (Get-Date).AddDays($forecast.DaysToFull).ToString('yyyy-MM-dd') } else { $null }
-        windowDays    = $ForecastDays
+        # The days of history the growth rests on (up to -ForecastDays), not the most it could.
+        windowDays    = if ($forecast -and $forecast.WindowDays -ge 1) { [int][math]::Min($ForecastDays, [math]::Round($forecast.WindowDays)) } else { $ForecastDays }
         warningPct    = $WarningPercent
         criticalPct   = $CriticalPercent
     }
@@ -783,7 +817,7 @@ function Get-ExecutiveSummary {
     $fleetProtection = Get-FleetProtection
     $arrayStale = $null -ne $row -and $row.Status -ne 'Up'
     $protection = Get-SummaryProtection -Name $item.Name -VolumeLevel (Get-SummaryVolumeReplication -Name $item.Name -Fleet $fleetProtection -VolumeProtection (Get-VolumeProtection) -Stale:$arrayStale)
-    $protection.replication = Get-SummaryReplication -Name $item.Name -Fleet $fleetProtection -Stale:$arrayStale
+    $protection.replication = Get-SummaryReplication -Name $item.Name -Fleet $fleetProtection -Stale:$arrayStale -NothingToProtect:($null -ne (Get-SummaryNothingToProtect -Protection $protection))
     $estate     = Get-SummaryEstate -Name $item.Name -Row $row -GroupDetails $groupDet -Savings $savings -Protection $protection
 
     # Health the arrays report: unacknowledged alarms and hardware problems.
@@ -924,6 +958,14 @@ function Format-SummaryPeriod {
     if ($n -eq 1) { 'last day' } else { "last $n days" }
 }
 
+# The volumes with no snapshot schedule, from a share row (All data): "21 volumes", or "21 of 22 volumes" when some
+# volume has a schedule, so a share that rounds to 100% (the protected one holds almost or exactly no data) still reads true.
+function Format-SummaryUnprotectedVolumes {
+    param($Row)
+    $n = [int](Get-FieldValue -Object $Row -Name 'unprotectedVolumes'); $of = [int](Get-FieldValue -Object $Row -Name 'volumes')
+    if ($of -gt $n) { '{0} of {1} volumes' -f $n, $of } else { '{0} volume{1}' -f $n, $(if ($n -ne 1) { 's' } else { '' }) }
+}
+
 # A coverage percent in text: whole percent, "0%" for none.
 function Format-SummaryCoverage {
     param([double]$Percent)
@@ -1047,9 +1089,10 @@ function Get-SummaryFinding {
     if ((& $show 'Capacity') -and $sn.available) {
         $lead = if ($sn.pct -ge 40) { 'Snapshots use a large share of capacity.' } elseif ($sn.pct -ge 15) { 'Snapshots use a moderate share of capacity.' } else { 'Snapshot overhead is low.' }
         # Both are after compression but before deduplication, so together they can exceed the used capacity.
-        $text = 'Snapshots are {0}% of the data the array stores: {1} of snapshot data against {2} of volume data (after compression, before deduplication).' -f
-            [math]::Round($sn.pct), (Format-SummarySize -Bytes $sn.snapBytes -Short), (Format-SummarySize -Bytes $sn.volumeBytes -Short)
-        if ($sn.topApp -and $sn.topAppPct -ge 40) {
+        $text = 'Snapshots are {0} of the data the array stores: {1} of snapshot data against {2} of volume data (after compression, before deduplication).' -f
+            (Format-SummaryShare $sn.pct), (Format-SummarySize -Bytes $sn.snapBytes -Short), (Format-SummarySize -Bytes $sn.volumeBytes -Short)
+        # Which application holds them says something only when snapshots are a real share: 99% of next to nothing isn't a finding.
+        if ($sn.topApp -and $sn.topAppPct -ge 40 -and $sn.pct -ge 2) {
             $text += ' {0} holds {1} of the snapshot data{2}.' -f $sn.topApp, $(if ($sn.topAppPct -ge 99.5) { 'all' } else { 'about {0}%' -f [math]::Round($sn.topAppPct) }), $(if ($sn.topRetain) { ", mostly kept for $($sn.topRetain)" } else { '' })
             if ($sn.pct -ge 15) { $text += ' Shorter retention there would free the most space.' }
         }
@@ -1097,7 +1140,17 @@ function Get-SummaryFinding {
             }
         }
         elseif ($all.unprotected -lt 3) {
-            [ordered]@{ lead = 'Snapshot coverage is complete.'; text = 'Every application has at least 97% of its data on a snapshot schedule.' }
+            # Complete only when nothing is unprotected; otherwise nearly, and with the real lowest share (an application can be below the fleet's).
+            $lowest = [double](($prot.apps | ForEach-Object -Process { 100 - [double]$_.unprotected } | Measure-Object -Minimum).Minimum)
+            if ($all.unprotected -le 0) {
+                [ordered]@{ lead = 'Snapshot coverage is complete.'; text = 'Every application has all of its data on a snapshot schedule.' }
+            }
+            else {
+                [ordered]@{
+                    lead = 'Snapshot coverage is nearly complete.'
+                    text = '{0} of all data is on a snapshot schedule; the application with the least has {1} of its data covered.' -f (Format-SummaryCoverage (100 - [double]$all.unprotected)), (Format-SummaryCoverage $lowest)
+                }
+            }
         }
         if ($all.replicated -ge 1) {
             [ordered]@{
@@ -1129,7 +1182,7 @@ function Get-SummaryFinding {
         }
         else {
             $lead = '{0} volume{1} offline.' -f $idle.offline, $(if ($idle.offline -ne 1) { 's are' } else { ' is' })
-            $text = 'Every online volume is connected to a host.'
+            $text = if ($idle.online -eq 1) { 'The 1 online volume is connected to a host.' } elseif ($idle.online) { 'All {0} online volumes are connected to a host.' -f $idle.online } else { 'No volume of its own is online: any others are replicas.' }
         }
         [ordered]@{ lead = $lead; text = $text }
     }
@@ -1216,7 +1269,9 @@ function Get-SummaryProtectionNote {
     $fi = Get-SummaryTopColumn -Shares $all.freq; $ri = Get-SummaryTopColumn -Shares $all.retain
 
     if ($fi -ge 0) {
-        $text = 'Snapshots every {0} are the norm.' -f $prot.freqColumns[$fi].label
+        $coveredText = Format-SummaryCoverage (100 - [double]$all.unprotected)
+        $text = if ($all.unprotected -ge 50) { 'Only {0} of all data has a snapshot schedule; its snapshots are mostly every {1}.' -f $coveredText, $prot.freqColumns[$fi].label }
+                else { 'Snapshots every {0} are the norm.' -f $prot.freqColumns[$fi].label }
         if ($fi -gt 0) {
             $top = @($apps | Where-Object -FilterScript { $_.freq[0] -ge 5 } | Sort-Object -Property @{ Expression = { $_.freq[0] }; Descending = $true } |
                 Select-Object -First 3 | ForEach-Object -Process { '{0} ({1})' -f $_.name, (Format-SummaryShare $_.freq[0]) })
@@ -1228,7 +1283,8 @@ function Get-SummaryProtectionNote {
         $usual = $prot.retainColumns[$ri].label
         $exceptions = @($apps | Where-Object -FilterScript { $t = Get-SummaryTopColumn -Shares $_.retain; $t -ge 0 -and $t -ne $ri })
         $standard = @($apps | Where-Object -FilterScript { (Get-SummaryTopColumn -Shares $_.retain) -eq $ri }).Count
-        $text = '{0} is the standard for {1}.' -f $usual, $(if ($exceptions.Count -eq 0) { 'every application' } elseif ($standard -ge $apps.Count - 1) { 'nearly every application' } else { 'most data' })
+        $text = if ($all.unprotected -ge 50) { 'Of the {0} of all data with a snapshot schedule, {1} is the most common retention.' -f (Format-SummaryCoverage (100 - [double]$all.unprotected)), $usual }
+                else { '{0} is the standard for {1}.' -f $usual, $(if ($exceptions.Count -eq 0) { 'every application' } elseif ($standard -ge $apps.Count - 1) { 'nearly every application' } else { 'most data' }) }
         # Exceptions grouped by the retention they mostly use: "SQL Server (100%) and Default (100%) are kept for 1 week."
         $byBucket = [ordered]@{}
         foreach ($a in $exceptions) {
@@ -1259,11 +1315,16 @@ function Get-SummaryProtectionNote {
     if ($all.replicated -gt 0) { $bits += '{0} of all data is also replicated.' -f (Format-SummaryShare $all.replicated) }
     if ($bits.Count) { [ordered]@{ lead = 'Coverage:'; text = $bits -join ' ' } }
 
-    $text = if ($all.unprotected -le 3) { 'This is negligible, at {0} of all data.' -f $(if ($all.unprotected -le 0) { 'none' } else { (Format-SummaryShare $all.unprotected) }) }
+    $text = if ($all.unprotected -le 0) { 'None. All data has a snapshot schedule.' }
+            elseif ($all.unprotected -le 3) { 'This is negligible, at {0} of all data.' -f (Format-SummaryShare $all.unprotected) }
             else {
                 $worst = $apps | Sort-Object -Property @{ Expression = { $_.unprotected * [math]::Max($_.sharePct, 0.01) }; Descending = $true } | Select-Object -First 1
-                '{0} of all data ({1} volume{2}) has no snapshot schedule; the most is in {3}.' -f (Format-SummaryShare $all.unprotected), $all.unprotectedVolumes,
-                    $(if ($all.unprotectedVolumes -ne 1) { 's' } else { '' }), $worst.name
+                $t = '{0} of all data ({1}) has no snapshot schedule; the most is in {2}.' -f (Format-SummaryShare $all.unprotected), (Format-SummaryUnprotectedVolumes $all), $worst.name
+                if ($all.unprotected -ge 100 -and [int]$all.volumes -gt [int]$all.unprotectedVolumes) {
+                    $left = [int]$all.volumes - [int]$all.unprotectedVolumes
+                    $t += if ($left -eq 1) { ' The other volume has a schedule but holds no data.' } else { " The other $left volumes have a schedule but hold no data." }
+                }
+                $t
             }
     [ordered]@{ lead = 'Unprotected data:'; text = $text }
 }

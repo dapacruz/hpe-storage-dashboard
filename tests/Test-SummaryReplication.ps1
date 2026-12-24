@@ -26,7 +26,7 @@ $source = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 's
 . (Join-Path -Path $source -ChildPath 'Common.ps1')
 
 $wanted = @{
-    'Summary.ps1'      = 'Format-SummaryNumber', 'Format-SummarySize', 'Format-SummaryShare', 'Format-SummaryCoverage', 'Format-SummaryDuration', 'Join-SummaryList', 'Get-SummaryNothingToProtect',
+    'Summary.ps1'      = 'Format-SummaryNumber', 'Format-SummarySize', 'Format-SummaryShare', 'Format-SummaryCoverage', 'Format-SummaryUnprotectedVolumes', 'Format-SummaryDuration', 'Join-SummaryList', 'Get-SummaryNothingToProtect',
                          'Get-SummaryVolumeReplication', 'Get-SummaryReplicationStatus', 'Get-SummaryAppName', 'Get-RetentionBucket', 'Get-SummaryProtection',
                          'Get-SummaryReplication'
     'FleetSummary.ps1' = @('Get-FleetProtectionStatus')
@@ -117,6 +117,18 @@ $r = Get-SummaryReplication -Name 'array-a' -Fleet (New-Fleet -Collections @() -
 Assert-That -Condition (-not $r.available -and $r.reason -like '*couldn''t be read yet (Volume collections could not be read)*') -Message "never read: available $($r.available), reason '$($r.reason)'"
 $r = Get-SummaryReplication -Name 'array-a' -Fleet (New-Fleet -Collections @())
 Assert-That -Condition (-not $r.available -and $r.reason -like '*isn''t known yet*') -Message "not read yet: available $($r.available), reason '$($r.reason)'"
+
+# A collection with no online volume of its own (memberCount 0) isn't reported: the array has none to show, and is known.
+$emptyVc = New-Collection -Name 'vc-empty' -Level 'none'; $emptyVc.memberCount = 0
+$r = Get-SummaryReplication -Name 'array-a' -Fleet (New-Fleet -Collections @($emptyVc))
+Assert-That -Condition ($r.available -and @($r.collections).Count -eq 0 -and $r.text -like 'No volumes to replicate*') -Message "only an empty collection: available $($r.available), $(@($r.collections).Count) collections, expected none"
+$usedVc = New-Collection -Name 'vc-used' -Level 'ok'; $usedVc.memberCount = 2
+$r = Get-SummaryReplication -Name 'array-a' -Fleet (New-Fleet -Collections @($emptyVc, $usedVc))
+Assert-That -Condition (@($r.collections).Count -eq 1 -and $r.collections[0].name -eq 'vc-used') -Message "an empty and a used collection: '$(@($r.collections | ForEach-Object name) -join ',')', expected vc-used"
+
+# An array whose volumes are all replicas or offline (-NothingToProtect) reports no collection, whatever was judged.
+$r = Get-SummaryReplication -Name 'array-a' -Fleet (New-Fleet -Collections @($usedVc)) -NothingToProtect
+Assert-That -Condition ($r.available -and @($r.collections).Count -eq 0 -and $r.text -like 'No volumes to replicate*') -Message "nothing to protect: available $($r.available), $(@($r.collections).Count) collections, expected none"
 
 # ----- The fleet status grid's protection level, and its Needs attention items ---------------------------------
 # An array's summary as far as these read it: its unprotected share, and its replication.

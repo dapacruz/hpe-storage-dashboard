@@ -34,7 +34,7 @@
       "sched_name": "sched-6h-3",
       "creation_time": 1796777059,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-1-1",
@@ -67,7 +67,7 @@
       "sched_name": "sched-6h-3",
       "creation_time": 1796755459,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-3-2",
@@ -78,7 +78,7 @@
       "sched_name": "sched-6h-3",
       "creation_time": 1796733859,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-2-1",

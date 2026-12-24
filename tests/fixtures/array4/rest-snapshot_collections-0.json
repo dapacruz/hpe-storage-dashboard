@@ -12,7 +12,7 @@
       "sched_name": "sched-6h-1",
       "creation_time": 1796777109,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-2-0",
@@ -23,7 +23,7 @@
       "sched_name": "sched-1d-2",
       "creation_time": 1796777109,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-3-0",
@@ -67,7 +67,7 @@
       "sched_name": "sched-6h-1",
       "creation_time": 1796755509,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-1-2",
@@ -78,7 +78,7 @@
       "sched_name": "sched-6h-1",
       "creation_time": 1796733909,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-2-1",
@@ -89,7 +89,7 @@
       "sched_name": "sched-1d-2",
       "creation_time": 1796690709,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     },
     {
       "id": "id-snapcoll-2-2",
@@ -100,7 +100,7 @@
       "sched_name": "sched-1d-2",
       "creation_time": 1796604309,
       "is_replica": false,
-      "repl_status": "completed"
+      "repl_status": "complete"
     }
   ]
 }

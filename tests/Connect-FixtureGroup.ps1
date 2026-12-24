@@ -228,7 +228,7 @@ New-Module -Name HPEFixtureArray -ArgumentList $entry.Value.fixture, $faults -Sc
         $age = if ($script:activeFaults -contains 'replcritical') { 30 }
                elseif (@($script:activeFaults | Where-Object -FilterScript { $_ -in 'replbehind', 'partnerpaused', 'partnerdown' }).Count) { 14 }
                else { 0 }
-        if ($age -and $RequestParams['repl_status'] -eq 'completed') {
+        if ($age -and $RequestParams['repl_status'] -eq 'complete') {
             $behind = Get-FixtureBehindSchedule
             if ($null -ne $behind -and $RequestParams['sched_id'] -eq $behind.Id) {
                 $rows = @($rows | Select-Object -First 1)

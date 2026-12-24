@@ -38,7 +38,17 @@ function size(bytes, short = false) {
   const d = !short ? 2 : Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2;
   return `${num(v, d)} ${unit}`;
 }
-const share = p => p == null ? 'n/a' : p <= 0 ? '–' : p < 2 ? '<2%' : `${Math.round(p)}%`;
+// A share: the real value at either end so columns still add up (see Format-SummaryShare in Summary.ps1).
+const share = p => {
+  if (p == null) return 'n/a';
+  if (p <= 0) return '–';
+  if (p >= 100) return '100%';
+  const edge = Math.min(p, 100 - p);
+  if (edge >= 2) return `${Math.round(p)}%`;
+  if (edge >= 0.1) return `${p.toFixed(1)}%`;
+  if (edge >= 0.01) return `${p.toFixed(2)}%`;
+  return p < 50 ? '<0.01%' : '>99.99%';
+};
 const lat = us => us == null ? 'n/a' : `${num(us / 1000, us < 10000 ? 2 : 1)} ms`;
 const period = days => { const n = Math.max(1, Math.round(days || 0)); return n === 1 ? 'last day' : `last ${n} days`; };
 const longDate = iso => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -288,7 +298,7 @@ function renderArray(s, { edit = false, id = '' } = {}) {
       page.append(el('p', 'muted', 'Volumes are grouped into applications by their performance policy\'s application category. Each value is the share ' +
         'of that application\'s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'));
       page.append(protectionTable(prot));
-      page.append(el('p', 'legend', '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume\'s collection, ' +
+      page.append(el('p', 'legend', '"–" = none   ·   "<0.01%" = next to nothing   ·   Frequency is the shortest snapshot interval of the volume\'s collection, ' +
         'retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.'));
       if (prot.excluded?.text) page.append(el('p', 'legend', prot.excluded.text));
       page.append(el('h3', '', 'What the table shows'));
@@ -341,7 +351,8 @@ function replicationStatus(rep) {
   for (const c of rows) {
     const tr = el('tr');
     const status = el('td', `lvl ${c.tone}`, c.status + (c.stale ? ' (stale)' : ''));
-    const note = c.silence ? `Silenced: ${c.silence.reason}, until ${new Date(`${c.silence.untilDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : '';
+    const detail = c.detail ? `${c.detail} ` : '';
+    const note = detail + (c.silence ? `Silenced: ${c.silence.reason}, until ${new Date(`${c.silence.untilDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : '');
     tr.append(el('td', 'name', c.name), el('td', '', c.partner || '—'), status, el('td', '', c.reason || ''),
       el('td', 'num', c.lagText ? `${c.lagText}${c.intervalText ? ` (every ${c.intervalText})` : ''}` : '—'), el('td', 'num', String(c.impacted)), el('td', 'muted', note));
     tb.append(tr);
@@ -479,9 +490,10 @@ function donut(sv) {
 }
 
 function grouped(title, axisTitle, cats, apps, valuesOf) {
+  // With no snapshot schedules there are no columns: still draw the chart, one empty column, so every array's charts match.
+  if (!cats.length) { cats = ['No snapshot schedules']; valuesOf = () => [0]; }
   const W = 940, H = 280, x0 = 46, x1 = W - 10, y0 = H - 62, y1 = 12;
   const { fig, s } = chartFrame(title, 'Applications derived from the volume performance policy' + (axisTitle ? `  ·  ${axisTitle}` : ''), W, H);
-  if (!cats.length) { fig.append(el('p', 'muted', 'No snapshot schedules.')); return fig; }
   const y = axis(s, { x0, x1, y0, y1, max: 100, ticks: 4, fmt: v => String(v), label: '% of app data' });
   const slot = (x1 - x0) / cats.length, bw = Math.min(slot * 0.8 / apps.length, 56), inner = bw * apps.length;
   cats.forEach((c, ci) => {
@@ -612,7 +624,12 @@ function renderFleet(f, hrefOf, combined) {
       tr.append(td);
     }
     if (shown('SupportCases')) tr.append(el('td', 'num', String(r.cases)));
-    if (shown('Recommendation')) tr.append(el('td', 'rec', r.recommendation));
+    if (shown('Recommendation')) {
+      // One line per action, so several read as a short list instead of a run-on paragraph.
+      const td = el('td', 'rec');
+      for (const a of (r.actions?.length ? r.actions : [r.recommendation])) td.append(el('div', '', a));
+      tr.append(td);
+    }
     tb.append(tr);
   }
   t.append(tb);
@@ -916,7 +933,7 @@ $('arrayPick').addEventListener('change', e => {
   arrayName = name;
   history.replaceState(null, '', withHide(`?array=${encodeURIComponent(arrayName)}`, hideChoice));
   $('notes').reset();
-  load();
+  post('api/summary/reset-support', { array: arrayName }).catch(() => {}).then(load);
 });
 $('notes').addEventListener('submit', async e => {
   e.preventDefault();
@@ -948,5 +965,13 @@ $('mailForm').addEventListener('submit', async e => {
   }
 });
 
-loadArrays();
-load();
+// Support cases start from the default each time a summary page is opened by hand (the server's own page loads for
+// PDFs and email carry hide= and keep what was entered).
+async function start() {
+  if (!params.has('hide')) {
+    try { await post('api/summary/reset-support', fleetMode ? { fleet: true } : { array: arrayName }); } catch { /* shown as saved */ }
+  }
+  loadArrays();
+  reload();
+}
+start();

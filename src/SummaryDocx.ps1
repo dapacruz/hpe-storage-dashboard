@@ -36,7 +36,7 @@ function New-DocxRun {
 
 # One paragraph of runs. Spacing is in points.
 function New-DocxParagraph {
-    param([string[]]$Runs, [string]$Style, [string]$Align, $Before, $After, [switch]$KeepNext, [switch]$Tight, [double]$LineExact)
+    param([string[]]$Runs, [string]$Style, [string]$Align, $Before, $After, [switch]$KeepNext, [switch]$Tight, [double]$LineExact, [int]$Hanging)
     $props = ''
     if ($Style) { $props += "<w:pStyle w:val=""$Style""/>" }
     if ($KeepNext) { $props += '<w:keepNext/>' }
@@ -46,6 +46,8 @@ function New-DocxParagraph {
     if ($LineExact) { $spacing += ' w:line="{0}" w:lineRule="exact"' -f [math]::Round($LineExact * 20) }    # points
     elseif ($Tight) { $spacing += ' w:line="240" w:lineRule="auto"' }
     if ($spacing) { $props += "<w:spacing$spacing/>" }
+    # -Hanging: twips the lines after the first are indented by (the first starts at the margin; a tab reaches the indent).
+    if ($Hanging) { $props += '<w:ind w:left="{0}" w:hanging="{0}"/>' -f $Hanging }
     if ($Align) { $props += "<w:jc w:val=""$Align""/>" }
     if ($props) { $props = "<w:pPr>$props</w:pPr>" }
     '<w:p>{0}{1}</w:p>' -f $props, ($Runs -join '')
@@ -482,11 +484,11 @@ function New-DocxReplicationStatus {
     $cell = { param($t, $wd, $align = 'left', $fill, [string]$color) New-DocxCell -Width $wd -Fill $fill -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $t -Size 8.5 -Color $color -NoProof) -Align $align -Before 2 -After 2 -Tight) }
     $trows = @((& $head 'Volume collection' $w[0]) + (& $head 'Partner' $w[1]) + (& $head 'Status' $w[2]) + (& $head 'Why' $w[3]) + (& $head 'Lag' $w[4] 'right') + (& $head 'Impacted volumes' $w[5] 'right') + (& $head 'Note' $w[6]))
     foreach ($r in $rows) {
-        $note = if ($null -ne $r.silence) {
+        $note = $(if ($r.detail) { "$($r.detail) " } else { '' }) + $(if ($null -ne $r.silence) {
             $until = [datetime]::MinValue
             'Silenced: {0}, until {1}' -f $r.silence.reason, $(if ([datetime]::TryParseExact([string]$r.silence.untilDate, 'yyyy-MM-dd', $script:invariant, 'None', [ref]$until)) { $until.ToString('d MMM yyyy', $script:invariant) } else { $r.silence.untilDate })
         }
-        else { '' }
+        else { '' })
         $lag = if ($r.lagText) { $r.lagText + $(if ($r.intervalText) { " (every $($r.intervalText))" } else { '' }) } else { [string][char]0x2014 }
         $trows += (& $cell $r.name $w[0]) + (& $cell $(if ($r.partner) { $r.partner } else { [string][char]0x2014 }) $w[1]) +
                   (& $cell ($r.status + $(if ($r.stale) { ' (stale)' } else { '' })) $w[2] 'left' $script:FleetLevelFill[[string]$r.tone]) +
@@ -672,7 +674,7 @@ function New-SummaryDocxBody {
     if ($prot.available) {
         [void]$body.Append((& $muted 'Volumes are grouped into applications by their performance policy''s application category. Each value is the share of that application''s data (used space, volumes and snapshots) in the category. Darker cells mean a larger share.'))
         [void]$body.Append((New-DocxProtectionTable -Protection $prot))
-        [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text '"–" = none   ·   "<2%" = a sliver   ·   Frequency is the shortest snapshot interval of the volume''s collection, retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.' -Color $c.Muted -Size 8)))
+        [void]$body.Append((New-DocxParagraph -Before 4 -Runs (New-DocxRun -Text '"–" = none   ·   "<0.01%" = next to nothing   ·   Frequency is the shortest snapshot interval of the volume''s collection, retention the longest. Replicated, local only and unprotected add up to 100%; unprotected is shaded orange.' -Color $c.Muted -Size 8)))
         $excluded = Get-FieldValue -Object $prot -Name 'excluded'
         $excludedText = if ($null -ne $excluded) { Get-FieldValue -Object $excluded -Name 'text' }
         if ($excludedText) { [void]$body.Append((New-DocxParagraph -Before 2 -Runs (New-DocxRun -Text $excludedText -Color $c.Muted -Size 8))) }
@@ -718,7 +720,8 @@ function New-SummaryDocxBody {
                 @{ title = 'Disaster recovery'; cats = @('Unprotected', 'Local only', 'Replicated'); values = { param($a) $a.unprotected, $a.local, $a.replicated }; axis = '' }
             )
             foreach ($set in $sets) {
-                if ($set.cats.Count -eq 0) { continue }
+                # With no snapshot schedules there are no columns: still draw the chart, one empty column, as the page does.
+                if ($set.cats.Count -eq 0) { $set.cats = @('No snapshot schedules'); $set.values = { param($a) 0.0 } }
                 $charts.Add((New-DocxGroupedChart -Title $set.title -Subtitle ('Applications derived from the volume performance policy' + $(if ($set.axis) { "  ·  $($set.axis)" } else { '' })) -Categories $set.cats -Series (& $seriesOf $set.values)))
                 [void]$body.Append((New-DocxParagraph -After 6 -Runs (New-DocxChartDrawing -RelationshipId "rIdChart$($charts.Count)" -Id $charts.Count -Width 9.6 -Height 2.9)))
             }
