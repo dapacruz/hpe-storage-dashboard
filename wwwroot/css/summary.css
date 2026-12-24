@@ -141,6 +141,8 @@ table.grid { font-size: 11px; border-collapse: separate; border-spacing: 2px; }
 table.grid th { background: var(--head-bg); color: #fff; text-align: left; padding: 5px 6px; font-weight: 700; }
 table.grid td { padding: 5px 6px; vertical-align: top; }
 table.grid td.name { font-weight: 700; }
+table.grid td.rec { width: 32%; }
+table.grid td.rec div + div { margin-top: 3px; padding-top: 3px; border-top: 1px dotted var(--border, #ccd); }
 table.grid td.lvl.ok { background: var(--lvl-ok); }
 table.grid td.lvl.warn { background: var(--lvl-warn); }
 table.grid td.lvl.crit { background: var(--lvl-crit); }

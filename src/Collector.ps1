@@ -734,6 +734,17 @@ $collector = {
                                 $times = @($newest | ForEach-Object -Process { (& $readProp $_ 'creation_time') -as [long] } | Where-Object -FilterScript { $null -ne $_ })
                                 if ($times.Count) { ($times | Measure-Object -Maximum).Maximum -as [long] } else { $null }
                             }
+                            # For a replicating schedule with no completed replica found: the newest snapshot collection of
+                            # any replication status, so the summary can say what the array does hold for it.
+                            $readNewestAny = {
+                                param([string]$SchedId)
+                                try {
+                                    $any = [System.Collections.Generic.List[object]]::new()
+                                    & $readRestPages $toolkit 'snapshot_collections/detail' @{ sched_id = $SchedId; sortBy = '-creation_time'; pageSize = 1; fields = @('id', 'creation_time', 'repl_status') } { param($Rows) $any.AddRange([object[]]$Rows); $true }
+                                    if ($any.Count) { [ordered]@{ At = (& $readProp $any[0] 'creation_time') -as [long]; Status = [string](& $readProp $any[0] 'repl_status') } }
+                                }
+                                catch { $null }
+                            }
                             # Volumes per collection, upstream copies (not downstream replicas) apart: a collection with
                             # only downstream replicas belongs to the partner's protection, not this array's.
                             # Every volume, in a collection or not (AllVolumes), for impacted and unprotected volumes:
@@ -770,6 +781,15 @@ $collector = {
                                 if ([string](& $readProp $sched 'volcoll_or_prottmpl_type') -ne 'volume_collection') { continue }
                                 $schedId = [string](& $readProp $sched 'id')
                                 $partner = & $readProp $sched 'downstream_partner'
+                                # A snapshot collection's repl_status reads "complete" once it has replicated on the arrays seen ("completed" is
+                                # tried too, in case a release spells it so).
+                                $lastReplicated = $null
+                                if ($partner) {
+                                    foreach ($done in 'complete', 'completed') {
+                                        $lastReplicated = & $readNewest @{ sched_id = $schedId; repl_status = $done }
+                                        if ($null -ne $lastReplicated) { break }
+                                    }
+                                }
                                 [ordered]@{
                                     Id             = $schedId
                                     Name           = & $readProp $sched 'name'
@@ -784,7 +804,8 @@ $collector = {
                                     Retain         = & $readProp $sched 'num_retain'    # snapshots kept; 0 protects nothing (Test-SnapshotSchedule)
                                     Created        = (& $readProp $sched 'creation_time') -as [long]
                                     LastSnapshot   = & $readNewest @{ sched_id = $schedId }
-                                    LastReplicated = if ($partner) { & $readNewest @{ sched_id = $schedId; repl_status = 'completed' } } else { $null }
+                                    LastReplicated = $lastReplicated
+                                    NewestAny      = if ($partner -and $null -eq $lastReplicated) { & $readNewestAny $schedId } else { $null }
                                 }
                             })
                             $protectionInfo.Partners = @(foreach ($rp in (& $readRestList $toolkit 'replication_partners/detail' @('id', 'name', 'paused', 'is_alive'))) {

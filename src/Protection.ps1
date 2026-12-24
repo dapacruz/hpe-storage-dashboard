@@ -238,6 +238,7 @@ function Get-ArrayProtection {
         if (-not $byCollection.ContainsKey($vc)) { $byCollection[$vc] = [System.Collections.Generic.List[object]]::new() }
         $byCollection[$vc].Add($v)
     }
+    $hasVolumes = if ($Protection -is [System.Collections.IDictionary]) { $Protection.Contains('Volumes') } else { $null -ne $Protection.PSObject.Properties['Volumes'] }
     $partners  = @{}
     foreach ($p in @(Get-FieldValue -Object $Protection -Name 'Partners')) {
         if ($null -ne $p) { $partners[[string](Get-FieldValue -Object $p -Name 'Name')] = $p }
@@ -276,7 +277,7 @@ function Get-ArrayProtection {
             # is about), so an on-time line doesn't switch between snapshot age and replication lag from round to round.
             $worst = @($replication, $snapshot) | Where-Object -FilterScript { $null -ne $_ } | Sort-Object -Property $script:ProtectionWorstFirst -Stable | Select-Object -First 1
             if ($null -ne $replication -and $worst.level -notin 'critical', 'warning' -and $replication.level -eq $worst.level) { $worst = $replication }
-            $row = [ordered]@{ name = Get-FieldValue -Object $schedule -Name 'Name'; partner = $partner }
+            $row = [ordered]@{ name = Get-FieldValue -Object $schedule -Name 'Name'; partner = $partner; newestAny = Get-FieldValue -Object $schedule -Name 'NewestAny' }
             foreach ($key in $worst.Keys) { $row[$key] = $worst[$key] }
             $row.snapshot    = $snapshot
             $row.replication = $replication
@@ -337,6 +338,14 @@ function Get-ArrayProtection {
         }
         $impacted = @($memberRows | Where-Object -FilterScript { $_.impacted } | ForEach-Object -Process { [ordered]@{ name = $_.name; lag = $_.lag; outlier = $_.outlier } })
 
+        # No volume exposed (the collection is empty, or holds only offline volumes and replicas) is no problem, however
+        # late its schedules are: nothing is left unprotected. Only when the volumes were read, so a cache without them isn't taken for empty.
+        if ($exposed -and -not $impacted.Count -and $hasVolumes) {
+            $level = 'none'
+            $worst = @{ level = 'none'; problem = $null; lag = $null; judgedLag = $null; interval = $null; warnAt = $null; critAt = $null }
+            $reason = $partnerProblem
+        }
+
         [ordered]@{
             array       = $Array
             name        = Get-FieldValue -Object $collection -Name 'Name'
@@ -344,10 +353,21 @@ function Get-ArrayProtection {
             partnerHealth = $health
             impacted    = $impacted
             members     = @($memberRows)
+            memberCount = $members.Count    # online volumes of its own: none, and there is nothing in it to report
             reason      = $reason
             synchronous = $synchronous
             syncState   = if ($synchronous) { Get-FieldValue -Object $collection -Name 'SyncState' } else { $null }
             level       = $level
+            # Why a replication problem has no lag: no completed replica was found for the schedule, and what the array does
+            # hold for it (its newest snapshot collection, any replication status).
+            detail      = $(if ($level -in 'critical', 'warning' -and $worst.problem -eq 'replication' -and $null -eq $worst.lag) {
+                    $ns = @($judged | Where-Object -FilterScript { $null -ne $_.replication -and $null -eq $_.replication.lag })[0]
+                    $any = if ($null -ne $ns) { $ns.newestAny } else { $null }
+                    if ($null -ne $any -and $null -ne $any.At) {
+                        'No completed replica found for schedule {0}; its newest snapshot collection is {1} old, replication status "{2}".' -f $ns.name, (Format-DurationText -Seconds ([math]::Max(0, $now - [long]$any.At))), $any.Status
+                    }
+                    elseif ($null -ne $ns) { 'No completed replica found for schedule {0}, and no snapshot collection of it was found.' -f $ns.name }
+                })
             problem     = $worst.problem
             lag         = $worst.lag
             judgedLag   = $worst.judgedLag

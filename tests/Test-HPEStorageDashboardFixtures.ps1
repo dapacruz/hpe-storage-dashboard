@@ -582,7 +582,7 @@ try {
     Assert-That -Condition ($map30.slotSeconds -eq 14400 -and $map30.columns -ge 180) -Message "/api/perfmap?hours=720 has $($map30.columns) columns of $($map30.slotSeconds) s"
     Assert-That -Condition ($null -ne $row30 -and @($row30.values[66..126] | Where-Object -FilterScript { $null -ne $_ }).Count -ge 55) -Message "/api/perfmap?hours=720 doesn't show $oldTarget's history from 8-20 days ago"
     $oldSummary = Get-Api -Path ('/api/summary?array=' + [uri]::EscapeDataString($oldTarget))
-    Assert-That -Condition ($oldSummary.performance.days -ge 19 -and $oldSummary.performance.spikeDays -eq 30) -Message "The summary for $oldTarget covers $($oldSummary.performance.days) days (spikes over $($oldSummary.performance.spikeDays)); expected ~20 of 30"
+    Assert-That -Condition ($oldSummary.performance.days -ge 19 -and [math]::Abs($oldSummary.performance.spikeDays - $oldSummary.performance.days) -lt 1) -Message "The summary for $oldTarget covers $($oldSummary.performance.days) days (spikes over $($oldSummary.performance.spikeDays)); expected ~20, the same for both, not the 30 it could"
     $volMonth = Get-Api -Path ('/api/volumeseries?hours=720&array={0}&name={1}' -f [uri]::EscapeDataString($oldTarget), [uri]::EscapeDataString($oldVolume))
     $volOld   = @($volMonth.points | Where-Object -FilterScript { $_[0] -lt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 3 * 86400 })
     Assert-That -Condition ($volMonth.interval -eq 7200 -and $volOld.Count -ge 30) -Message "/api/volumeseries?hours=720 has $($volOld.Count) points older than 3 days from the old-layout volhist.bin; expected ~36"

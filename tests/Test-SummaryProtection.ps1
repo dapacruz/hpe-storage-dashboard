@@ -25,8 +25,11 @@ $ErrorActionPreference = 'Stop'
 $source = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src'
 . (Join-Path -Path $source -ChildPath 'Common.ps1')
 
+# Get-FleetChangeRow reads the area names the file defines outside any function.
+$FleetHideAreas = @{ Capacity = 'capacity'; Performance = 'performance'; Protection = 'protection'; NimbleOS = 'software'; Health = 'health'; Recommendation = 'recommendation' }
+
 $wanted = @{
-    'Summary.ps1'      = 'Format-SummaryNumber', 'Format-SummarySize', 'Format-SummaryDuration', 'Format-SummaryRate', 'Get-RetentionBucket',
+    'Summary.ps1'      = 'Format-SummaryNumber', 'Format-SummaryShare', 'Format-SummaryUnprotectedVolumes', 'Format-SummarySize', 'Format-SummaryDuration', 'Format-SummaryRate', 'Get-RetentionBucket',
                          'Join-SummaryList', 'Get-SummaryAppName', 'Get-SummaryProtection', 'Get-SummaryNothingToProtect'
     'FleetSummary.ps1' = @('Get-FleetChangeRow')
 }
@@ -114,8 +117,22 @@ foreach ($case in @(
         @{ Name = 'same basis'; Before = @{ arrays = 2; unprotectedPct = 6.0; protectionBasis = 'online' }; Want = @('6.0%', ([char]0x2212 + '2.0 pts')) }
         @{ Name = 'older day'; Before = @{ arrays = 2; unprotectedPct = 30.0 }; Want = @('—', '—') }
     )) {
-    $row = @(Get-FleetChangeRow -Change @{ before = $case.Before; now = $now }) | Where-Object -FilterScript { $_.label -eq 'Unprotected data' }
+    $row = @(Get-FleetChangeRow -Hide @() -Change @{ before = $case.Before; now = $now }) | Where-Object -FilterScript { $_.label -eq 'Unprotected data' }
     Assert-That -Condition ($null -ne $row -and $row.before -eq $case.Want[0] -and $row.change -eq $case.Want[1] -and $row.now -eq '4.0%') -Message "month over month, $($case.Name): unprotected data '$($row.before)' to '$($row.now)', change '$($row.change)'; expected '$($case.Want[0])' to '4.0%', '$($case.Want[1])'"
+}
+
+# Shares show their real value at both ends, so unprotected never reads 100% while some data is protected.
+foreach ($case in @(@(0, '–'), @(0.004, '<0.01%'), @(0.04, '0.04%'), @(0.4, '0.4%'), @(1.3, '1.3%'), @(52.4, '52%'), @(98.7, '98.7%'), @(99.6, '99.6%'), @(99.96, '99.96%'), @(99.995, '>99.99%'), @(100, '100%'))) {
+    $got = Format-SummaryShare $case[0]
+    $checks++
+    if ($got -ne $case[1]) { $problems.Add("Format-SummaryShare $($case[0]) is '$got', expected '$($case[1])'") }
+}
+
+# The unprotected volumes as a count of all the volumes when some have a schedule ("21 of 22 volumes").
+foreach ($case in @(@(21, 22, '21 of 22 volumes'), @(22, 22, '22 volumes'), @(1, 1, '1 volume'), @(0, 5, '0 of 5 volumes'))) {
+    $got = Format-SummaryUnprotectedVolumes @{ unprotectedVolumes = $case[0]; volumes = $case[1] }
+    $checks++
+    if ($got -ne $case[2]) { $problems.Add("Format-SummaryUnprotectedVolumes $($case[0]) of $($case[1]) is '$got', expected '$($case[2])'") }
 }
 
 if ($problems.Count) {

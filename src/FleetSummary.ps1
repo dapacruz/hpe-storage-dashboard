@@ -118,6 +118,13 @@ function Get-FleetArrayStatus {
         & $item 'warn' 'recommendation' ('InfoSight recommends: {0}.' -f $typedAction) $rec.headline
     }
 
+    # The Action column: the recommendation (capacity, NimbleOS, or what was typed in), then what the protection, performance
+    # and health items above say to do, so a red or amber cell always has its action. "None needed" gives way to them.
+    $hiddenHere = @($Hide | ForEach-Object -Process { $FleetHideAreas[$_] } | Where-Object -FilterScript { $_ })
+    $extra = @($items | Where-Object -FilterScript { $_.area -in 'protection', 'performance', 'health' -and $_.action -and $_.area -notin $hiddenHere } | ForEach-Object -Process { [string]$_.action } | Select-Object -Unique)
+    # One line each in the table. The recommendation's own words can already name an action (Add capacity, update NimbleOS).
+    $actions = @(@(if ($rec.kind -ne 'none' -or -not $extra.Count) { [string]$rec.headline }) + @($extra | Where-Object -FilterScript { $rec.kind -eq 'none' -or "$($rec.headline)" -notmatch [regex]::Escape($_) }) | Where-Object -FilterScript { $_ })
+
     [ordered]@{
         row = [ordered]@{
             array          = $s.array
@@ -130,7 +137,8 @@ function Get-FleetArrayStatus {
             software       = [ordered]@{ level = $osLevel; text = $osText }
             health         = [ordered]@{ level = $healthLevel; text = $healthText }
             cases          = $s.support.cases
-            recommendation = $rec.headline
+            recommendation = $actions -join '; '
+            actions        = $actions
             recKind        = $rec.kind
             # For the charts
             capacityBytes  = $cap.capacityBytes
@@ -175,7 +183,7 @@ function Get-FleetProtectionStatus {
     $unprotected = if ($prot.available) { [double]$prot.all.unprotected } else { $null }
     $shareLevel = if ($null -eq $unprotected) { 'na' } elseif ($unprotected -ge $script:FleetUnprotectedCrit) { 'crit' } elseif ($unprotected -ge $script:FleetUnprotectedWarn) { 'warn' } else { 'ok' }
     if ($shareLevel -in 'crit', 'warn') {
-        & $item $shareLevel ('{0} of the data ({1} volume{2}) has no snapshot schedule.' -f (Format-SummaryShare $unprotected), $prot.all.unprotectedVolumes, $(if ($prot.all.unprotectedVolumes -ne 1) { 's' } else { '' })) 'Add the volumes to a protection schedule'
+        & $item $shareLevel ('{0} of the data ({1}) has no snapshot schedule.' -f (Format-SummaryShare $unprotected), (Format-SummaryUnprotectedVolumes $prot.all)) 'Add the volumes to a protection schedule'
     }
     $replLevel = if ($null -ne $repl -and $repl.available) { $repl.level } else { 'na' }
     $rank  = @{ crit = 0; warn = 1; ok = 2; na = 3 }
@@ -254,6 +262,8 @@ function Get-FleetExecutiveSummary {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param([object[]]$Summaries, [switch]$IncludeArrays, [string[]]$Hide)
     $Hide = if ($PSBoundParameters.ContainsKey('Hide')) { ConvertTo-SummaryHide -Value $Hide } else { $script:SummaryHideDefault }
+    # An empty list comes out of the if as $null, and piping $null runs a loop body once with $_ unset.
+    if ($null -eq $Hide) { $Hide = [string[]]@() }
 
     if ($null -eq $Summaries) {
         $Summaries = @(foreach ($item in $inventory) { $s = Get-ExecutiveSummary -Name $item.Name -Hide $Hide; if ($null -ne $s) { $s } })
@@ -328,7 +338,7 @@ function Get-FleetExecutiveSummary {
             within180     = @($rows | Where-Object -FilterScript { $null -ne $_.daysToFull -and $_.daysToFull -le $FleetRunwayWarnDays }).Count
             warningPct    = $WarningPercent
             criticalPct   = $CriticalPercent
-            windowDays    = $ForecastDays
+            windowDays    = $(if ($withCap.Count) { [int](@($withCap | ForEach-Object -Process { [double]$_.capacity.windowDays }) | Measure-Object -Maximum).Maximum } else { $ForecastDays })
         }
         savings     = [ordered]@{
             arrays     = $withSv.Count
@@ -662,14 +672,14 @@ function New-FleetSummaryDocx {
     }
     # The columns shown: heading, relative width, and the row's status (Key) or a cell of its own.
     $columns = @(
-        @{ Head = 'Array'; Width = 1500; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (& $nameRun ([ordered]@{ name = $r.array; group = $r.group }) -Bold -Size 8.5) -Before 2 -After 2 -Tight) } }
-        if (& $shown 'Capacity') { @{ Head = 'Capacity'; Width = 1200; Key = 'capacity' } }
-        if (& $shown 'Performance') { @{ Head = 'Performance'; Width = 1300; Key = 'performance' } }
-        if (& $shown 'Protection') { @{ Head = 'Protection'; Width = 1200; Key = 'protection' } }
+        @{ Head = 'Array'; Width = 1300; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (& $nameRun ([ordered]@{ name = $r.array; group = $r.group }) -Bold -Size 8.5) -Before 2 -After 2 -Tight) } }
+        if (& $shown 'Capacity') { @{ Head = 'Capacity'; Width = 1150; Key = 'capacity' } }
+        if (& $shown 'Performance') { @{ Head = 'Performance'; Width = 1500; Key = 'performance' } }
+        if (& $shown 'Protection') { @{ Head = 'Protection'; Width = 1500; Key = 'protection' } }
         if (& $shown 'NimbleOS') { @{ Head = 'NimbleOS'; Width = 1350; Key = 'software' } }
-        if (& $shown 'Health') { @{ Head = 'Health'; Width = 1000; Key = 'health' } }
-        if (& $shown 'SupportCases') { @{ Head = 'Cases'; Width = 700; Align = 'right'; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text ([string]$r.cases) -Size 8) -Align right -Before 2 -After 2 -Tight) } } }
-        if (& $shown 'Recommendation') { @{ Head = 'Action'; Width = 1398; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text $r.recommendation -Size 8) -Before 2 -After 2 -Tight) } } }
+        if (& $shown 'Health') { @{ Head = 'Health'; Width = 850; Key = 'health' } }
+        if (& $shown 'SupportCases') { @{ Head = 'Cases'; Width = 800; Align = 'right'; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs (New-DocxParagraph -Runs (New-DocxRun -Text ([string]$r.cases) -Size 8) -Align right -Before 2 -After 2 -Tight) } } }
+        if (& $shown 'Recommendation') { @{ Head = 'Action'; Width = 1900; Cell = { param($r, [int]$w) New-DocxCell -Width $w -Paragraphs @(foreach ($a in @($r.actions)) { New-DocxParagraph -Runs ((New-DocxRun -Text ([string][char]0x2022) -Size 8) + '<w:r><w:tab/></w:r>' + (New-DocxRun -Text $a -Size 8)) -Hanging 150 -Before 2 -After 2 -Tight }) } } }
     )
     $total = ($columns | ForEach-Object -Process { $_['Width'] } | Measure-Object -Sum).Sum
     $widths = @($columns | ForEach-Object -Process { [int]($_['Width'] * 9648 / $total) })

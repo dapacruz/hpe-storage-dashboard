@@ -33,7 +33,8 @@ if ($PerfHistoryFile -and (Test-Path -LiteralPath $PerfHistoryFile -PathType Lea
     try {
         $savedPerf = Get-Content -LiteralPath $PerfHistoryFile -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
         # version 1 files had only the fleet samples, under 'samples'
-        $fleetSaved = if ($savedPerf.ContainsKey('fleet')) { $savedPerf['fleet'] } else { $savedPerf['samples'] }
+        # @(): a file holding one sample would otherwise come out of the if as that sample's numbers, not a list of one sample.
+        $fleetSaved = @(if ($savedPerf.ContainsKey('fleet')) { $savedPerf['fleet'] } else { $savedPerf['samples'] })
         foreach ($sample in @($fleetSaved)) {
             if ($null -eq $sample) { continue }
             $p = [double[]]@($sample[0], $sample[1], $sample[2], $sample[3])
