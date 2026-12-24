@@ -235,7 +235,7 @@ function Invoke-DashboardRequest {
     Write-Verbose ('{0} {1}' -f $request.HttpMethod, $request.Url.PathAndQuery)
 
     try {
-        $postRoutes = '/api/summary/notes', '/api/summary/reset-support', '/api/summary/email', '/api/protection/silence'
+        $postRoutes = '/api/summary/notes', '/api/summary/reset-notes', '/api/summary/email', '/api/protection/silence'
         if ($request.HttpMethod -ne 'GET' -and -not ($request.HttpMethod -eq 'POST' -and $path -in $postRoutes)) {
             Send-HttpResponse -Context $Context -StatusCode 405 -Body 'Method not allowed'
             return
@@ -373,12 +373,12 @@ function Invoke-DashboardRequest {
                 Write-DashboardLog -Message "Executive summary notes saved for $name."
                 Send-HttpResponse -Context $Context -ContentType $json -Body ($saved | ConvertTo-Json -Compress)
             }
-            '/api/summary/reset-support' {
+            '/api/summary/reset-notes' {
                 try {
                     $body  = Read-JsonBody -Request $request
                     $names = if ([bool]$body['fleet']) { @($inventory.Name) } else { @([string]$body['array']) }
                     if (@($names | Where-Object -FilterScript { $inventory.Name -notcontains $_ }).Count) { throw [System.ArgumentException]::new('Unknown array.') }
-                    Reset-SummarySupportCase -Name $names
+                    Reset-SummaryNote -Name $names
                 }
                 catch {
                     Send-HttpResponse -Context $Context -StatusCode 400 -Body $_.Exception.Message

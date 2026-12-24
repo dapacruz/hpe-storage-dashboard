@@ -86,18 +86,17 @@ function Set-SummaryNote {
     Get-SummaryNote -Name $Name
 }
 
-# Back to the default for the support cases (count 0, text "No open support cases.") of the named arrays, keeping
-# every other note: they are opened afresh each time a summary page is opened. Saves only when something changed.
-function Reset-SummarySupportCase {
+# Every note of the named arrays back to blank (support cases 0 and its default text, no recommendation, CPU or extra
+# findings): opening a summary starts from nothing, and what is typed in is for that view. Saves only when something
+# was there.
+function Reset-SummaryNote {
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)] [string[]]$Name)
 
     $changed = $false
     foreach ($n in $Name) {
-        $saved = $null
-        if (-not $script:summaryNotes.TryGetValue($n, [ref]$saved) -or $saved -isnot [System.Collections.IDictionary]) { continue }
-        foreach ($field in 'supportCases', 'supportNotes') {
-            if ($saved.Contains($field) -and $PSCmdlet.ShouldProcess($n, "Reset $field")) { $saved.Remove($field); $changed = $true }
+        if ($script:summaryNotes.ContainsKey($n) -and $PSCmdlet.ShouldProcess($n, 'Clear the executive summary notes')) {
+            [void]$script:summaryNotes.Remove($n); $changed = $true
         }
     }
     if ($changed) { Save-SummaryNotesFile }
@@ -147,10 +146,10 @@ function Format-SummaryShare {
     if ($p -le 0) { return '–' }
     if ($p -ge 100) { return '100%' }
     $edge = [math]::Min($p, 100 - $p)
-    if ($edge -ge 2) { return '{0}%' -f [math]::Round($p) }
+    if ($edge -ge 2) { return '{0}%' -f [math]::Round($p, [MidpointRounding]::AwayFromZero) }
     $inv = [cultureinfo]::InvariantCulture
-    if ($edge -ge 0.1) { return '{0}%' -f ([math]::Round($p, 1).ToString('0.0', $inv)) }
-    if ($edge -ge 0.01) { return '{0}%' -f ([math]::Round($p, 2).ToString('0.00', $inv)) }
+    if ($edge -ge 0.1) { return '{0}%' -f ([math]::Round($p, 1, [MidpointRounding]::AwayFromZero).ToString('0.0', $inv)) }
+    if ($edge -ge 0.01) { return '{0}%' -f ([math]::Round($p, 2, [MidpointRounding]::AwayFromZero).ToString('0.00', $inv)) }
     if ($p -lt 50) { '<0.01%' } else { '>99.99%' }
 }
 
@@ -1390,8 +1389,9 @@ function Get-SummaryPageUrl {
     $hostName = if ($ListenAddress -in '+', '*', '0.0.0.0', '') { 'localhost' } else { $ListenAddress }
     # hide= always says which sections to leave out (empty: none), so the page never falls back to a browser's choice.
     $hideQuery = '&hide=' + (@($Hide) -join ',')
-    if ($Fleet) { return 'http://{0}:{1}/summary.html?fleet=1&all=1{2}' -f $hostName, $Port, $hideQuery }
-    'http://{0}:{1}/summary.html?array={2}{3}' -f $hostName, $Port, [uri]::EscapeDataString($Name), $hideQuery
+    # keep=1: the server's own load (PDF or email), which must see the notes as entered and never resets them.
+    if ($Fleet) { return 'http://{0}:{1}/summary.html?fleet=1&all=1{2}&keep=1' -f $hostName, $Port, $hideQuery }
+    'http://{0}:{1}/summary.html?array={2}{3}&keep=1' -f $hostName, $Port, [uri]::EscapeDataString($Name), $hideQuery
 }
 
 # Starts a headless browser printing one summary page (an array's, or with -Fleet the fleet's) to a PDF file;
